@@ -1,4 +1,5 @@
 import com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension
+import org.gradle.api.tasks.testing.Test
 import java.io.FileInputStream
 import java.util.Properties
 
@@ -10,6 +11,7 @@ plugins {
     alias(libs.plugins.crashlytics)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.roborazzi.plugin)
+    alias(libs.plugins.compose.compiler)
 }
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
@@ -17,7 +19,7 @@ if (localPropertiesFile.exists()) localProperties.load(FileInputStream(localProp
 
 android {
     namespace = "com.weathersync"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.weathersync"
@@ -57,6 +59,31 @@ android {
                 "proguard-rules.pro"
             )
         }
+        create("localDemo") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".localdemo"
+            matchingFallbacks += "debug"
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            configure<CrashlyticsExtension> {
+                mappingFileUploadEnabled = false
+                nativeSymbolUploadEnabled = false
+            }
+            ndk.abiFilters += setOf("arm64-v8a", "x86_64")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            listOf(
+                "WEB_CLIENT_ID",
+                "GEMINI_API_KEY",
+                "OPENAI_API_KEY",
+                "INTERSTITIAL_AD_UNIT_ID",
+                "HOME_PROMO_AD_UNIT_ID",
+                "ACTIVITY_PLANNING_PROMO_AD_UNIT_ID"
+            ).forEach { buildConfigField("String", it, "\"\"") }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
@@ -67,9 +94,6 @@ android {
     }
     buildFeatures {
         compose = true
-    }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.1"
     }
     packaging {
         resources {
@@ -82,6 +106,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.tracing)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
@@ -101,7 +126,8 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.analytics)
     implementation(libs.firebase.crashlytics)
-    implementation(libs.firebase.crashlytics.ndk)
+    debugImplementation(libs.firebase.crashlytics.ndk)
+    releaseImplementation(libs.firebase.crashlytics.ndk)
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
 
@@ -118,13 +144,12 @@ dependencies {
     implementation(libs.ktor.serialization.json)
     implementation(libs.ktor.client.logging)
     implementation(libs.ktor.client.cio)
-    implementation(libs.ktor.client.mock)
+    testImplementation(libs.ktor.client.mock)
     implementation(libs.ktor.client.content.negotiation)
 
     // room
     implementation(libs.room.runtime)
-    implementation(libs.androidx.espresso.intents)
-    annotationProcessor(libs.room.compiler)
+    androidTestImplementation(libs.androidx.espresso.intents)
     ksp(libs.room.compiler)
     implementation(libs.room.ktx)
     implementation(libs.gson)
@@ -136,6 +161,7 @@ dependencies {
     implementation(libs.koin)
 
     // AI
+    implementation(libs.litertlm)
     implementation(libs.generative.ai)
     implementation(libs.openai.client)
 
@@ -153,8 +179,9 @@ dependencies {
     implementation(libs.play.review)
     implementation(libs.play.review.ktx)
 
-    implementation(libs.kotlin.test.junit)
-    implementation(libs.androidx.junit.ktx)
+    testImplementation(libs.kotlin.test.junit)
+    testImplementation(libs.androidx.junit.ktx)
+    testImplementation(libs.androidx.espresso.intents)
     testImplementation(libs.room.testing)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
@@ -175,5 +202,27 @@ dependencies {
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.ui.test.junit4)
     debugImplementation(libs.androidx.ui.tooling)
-    implementation(libs.androidx.ui.test.manifest)
+    debugImplementation(libs.androidx.ui.test.manifest)
+}
+
+tasks.matching { it.name == "processLocalDemoGoogleServices" }.configureEach {
+    enabled = false
+}
+
+configurations.configureEach {
+    if (name == "localDemoRuntimeClasspath") {
+        exclude(group = "com.google.firebase")
+        exclude(group = "com.google.ai.client.generativeai")
+        exclude(group = "com.aallam.openai")
+        exclude(group = "com.android.billingclient")
+        exclude(group = "com.google.android.play")
+        exclude(group = "com.google.android.gms", module = "play-services-auth")
+        exclude(group = "com.google.android.gms", module = "play-services-ads")
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    if (name == "testLocalDemoUnitTest") {
+        filter.includeTestsMatching("com.weathersync.features.activityPlanning.local.*")
+    }
 }

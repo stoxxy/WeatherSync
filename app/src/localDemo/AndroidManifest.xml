@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission tools:node="removeAll" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <permission tools:node="removeAll" />
+    <queries tools:node="removeAll" />
+
+    <application
+        android:name=".features.activityPlanning.local.DemoApplication"
+        android:allowBackup="false"
+        android:label="WeatherSync Local"
+        android:usesCleartextTraffic="false"
+        tools:remove="android:dataExtractionRules,android:fullBackupContent"
+        tools:replace="android:name,android:allowBackup,android:label">
+        <activity tools:node="removeAll" />
+        <service tools:node="removeAll" />
+        <receiver tools:node="removeAll" />
+        <provider tools:node="removeAll" />
+        <meta-data tools:node="removeAll" />
+        <meta-data
+            android:name="com.google.android.gms.version"
+            android:value="@integer/google_play_services_version" />
+        <property tools:node="removeAll" />
+        <activity
+            android:name="androidx.activity.ComponentActivity"
+            android:exported="false" />
+        <activity
+            android:name=".features.activityPlanning.local.DemoActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

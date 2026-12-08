@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.logging.Logging
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
@@ -19,10 +20,15 @@ interface WeatherRepository {
     val timezone: ZoneId
         get() = ZoneId.systemDefault()
 
-    fun getHttpClient(engine: HttpClientEngine) =
+    fun getHttpClient(engine: HttpClientEngine, networkLogging: Boolean = true) =
         HttpClient(engine) {
             expectSuccess = true
-            install(Logging)
+            if (networkLogging) install(Logging)
+            install(HttpTimeout) {
+                connectTimeoutMillis = 15_000
+                requestTimeoutMillis = 30_000
+                socketTimeoutMillis = 30_000
+            }
             install(ContentNegotiation) {
                 json(Json {
                     ignoreUnknownKeys = true

@@ -21,16 +21,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import com.weathersync.R
 import com.weathersync.common.ui.CustomButton
 import com.weathersync.common.ui.CustomCircularProgressIndicator
@@ -49,10 +54,14 @@ fun PlanYourActivityComposable(
     refreshing: Boolean,
     forecastDays: Int?,
     output: String?,
+    maxInputLength: Int = maxActivityInputLength,
+    generationEnabled: Boolean = true,
     onIntent: (ActivityPlanningIntent) -> Unit
 ) {
     val horizontalDividerPadding = dimensionResource(id = R.dimen.horizontal_divider_padding)
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val text = textFieldState.value
     val inputError = textFieldState.error
     val isErrorNotEmpty = inputError != null && inputError !is UIText.Empty
@@ -67,9 +76,15 @@ fun PlanYourActivityComposable(
                     onValueChange = { onIntent(ActivityPlanningIntent.Input(it)) },
                     isError = isErrorNotEmpty,
                     maxLines = 13,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }),
                     supportingText = {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             // error will not be displayed if no input was made
@@ -77,9 +92,15 @@ fun PlanYourActivityComposable(
                                 Text(text = inputError!!.asString(context),
                                     modifier = Modifier.weight(0.5f))
                             }
-                            Text(text = "${text.length} / $maxActivityInputLength",
-                                modifier = Modifier.weight(0.5f),
+                            Text(text = "${text.length} / $maxInputLength",
+                                modifier = Modifier.weight(1f),
                                 textAlign = TextAlign.End)
+                            TextButton(onClick = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            }) {
+                                Text(stringResource(R.string.local_hide_keyboard))
+                            }
                         }
                     },
                     placeholder = {
@@ -94,9 +115,13 @@ fun PlanYourActivityComposable(
                         .testTag("ActivityTextField"),
                 )
             }
-            CustomButton(enabled = inputError is UIText.Empty && !refreshing,
+            CustomButton(enabled = inputError is UIText.Empty && !refreshing && generationEnabled,
                 text = stringResource(id = R.string.find_optimal_times),
-                onClick = { onIntent(ActivityPlanningIntent.GenerateRecommendations) })
+                onClick = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    onIntent(ActivityPlanningIntent.GenerateRecommendations)
+                })
             if (!output.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(horizontalDividerPadding))
                 Box(

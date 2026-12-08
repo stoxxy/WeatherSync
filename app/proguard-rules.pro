@@ -6,3 +6,10 @@
 
 -dontwarn android.media.LoudnessCodecController$OnLoudnessCodecUpdateListener
 -dontwarn android.media.LoudnessCodecController
+-dontwarn org.slf4j.impl.StaticLoggerBinder
+
+# LiteRT-LM's JNI layer resolves Kotlin configuration getters such as
+# SamplerConfig.getTopK() by their original Java names. R8 cannot see those
+# native lookups and otherwise removes or renames the methods, causing ART to
+# abort the whole process while creating a conversation.
+-keep class com.google.ai.edge.litertlm.** { *; }

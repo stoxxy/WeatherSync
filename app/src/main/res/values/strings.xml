@@ -33,6 +33,37 @@
     <string name="could_not_plan_activities">Could not plan provided activities</string>
     <string name="could_not_refresh_limits">Could not refresh limits</string>
 
+    <string name="local_import_model">Import .litertlm model</string>
+    <string name="local_replace_model">Replace local model</string>
+    <string name="local_on_device_ai">On-device AI</string>
+    <string name="local_current_location">current location</string>
+    <string name="local_forecast_notice">Only Refresh sends your coordinates to Open-Meteo. Importing the model and generating recommendations stay on this device.</string>
+    <string name="local_refresh">Refresh %1$d-day forecast</string>
+    <string name="local_location_permission_required">Location permission is required only to refresh weather.</string>
+    <string name="local_open_settings">Open app settings</string>
+    <string name="local_saved_forecast">Saved %1$d-day forecast for %2$s · %3$s</string>
+    <string name="local_profile">Safety profile</string>
+    <string name="local_profile_general">General</string>
+    <string name="local_profile_drone">Drone</string>
+    <string name="local_drone_limit">Your drone’s maximum safe wind (km/h)</string>
+    <string name="local_drone_rules" formatted="false">Hard filter: no fog or precipitation, rain probability at most 10%, and no wind above your aircraft limit. The model cannot select rejected hours.</string>
+    <string name="local_backend">Inference backend</string>
+    <string name="local_backend_cpu">CPU</string>
+    <string name="local_backend_gpu">GPU</string>
+    <string name="local_activity">Activity</string>
+    <string name="local_hide_keyboard">Hide keyboard</string>
+    <string name="local_generate">Generate locally</string>
+    <string name="local_none">No safe matching hour was found.</string>
+    <string name="local_result">%1$s · %2$.1f %3$s · wind %4$.1f %5$s · rain %6$d%% · %8$s (WMO %7$d)</string>
+    <string name="local_metrics">Cold inference: %1$d ms · model init: %2$d ms · first token: %3$d ms\nPrefill: %4$d tok @ %5$.1f tok/s · decode: %6$d tok @ %7$.1f tok/s · sampled PSS: %8$d MB</string>
+    <string name="local_cache_error">Could not read the saved forecast.</string>
+    <string name="local_import_error">Could not import the selected model.</string>
+    <string name="local_forecast_error">Could not refresh the forecast.</string>
+    <string name="local_stale">The saved forecast is older than six hours.</string>
+    <string name="local_generation_error">Local inference failed.</string>
+    <string name="local_runtime_error">This model or inference backend is not supported on the device.</string>
+    <string name="local_memory_error">Not enough free memory to load this model safely.</string>
+
     <string name="theme">Theme</string>
     <string name="could_not_switch_theme">Could not switch theme</string>
     <string name="could_not_load_units">Could not load units</string>

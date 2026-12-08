@@ -9,11 +9,15 @@ import com.weathersync.features.activityPlanning.domain.ActivityPlanningAIReposi
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningRepository
 import com.weathersync.features.activityPlanning.ForecastRepository
 import com.weathersync.features.activityPlanning.presentation.ActivityPlanningViewModel
+import com.weathersync.features.activityPlanning.local.LocalPlannerStore
+import com.weathersync.features.activityPlanning.local.LocalPlannerViewModel
 import io.ktor.client.engine.cio.CIO
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 
 val activityPlanningModule = module {
+    single { LocalPlannerStore(androidContext()) }
+    factory { LocalPlannerViewModel(get(), get()) }
     factory {
         ActivityPlanningViewModel(
             activityPlanningRepository = get(),

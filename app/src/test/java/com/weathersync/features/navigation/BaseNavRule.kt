@@ -91,6 +91,14 @@ class BaseNavRule: TestWatcher() {
             factory { mockk<WeatherUnitsManager>(relaxed = true) }
         }
         val activityPlanningModule = module {
+            factory {
+                com.weathersync.features.activityPlanning.local.LocalPlannerViewModel(
+                    com.weathersync.features.activityPlanning.local.LocalPlannerStore(
+                        ApplicationProvider.getApplicationContext()
+                    ),
+                    mockk(relaxed = true)
+                )
+            }
             factory { ActivityPlanningViewModel(
                 activityPlanningRepository = mockk(relaxed = true),
                 analyticsManager = mockk(relaxed = true),

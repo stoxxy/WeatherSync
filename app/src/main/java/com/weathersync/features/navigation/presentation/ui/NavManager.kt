@@ -163,9 +163,7 @@ fun NavManagerContent(
                 composable(Route.ActivityPlanning.route,
                     enterTransition = { enterTransition },
                     exitTransition = { exitTransition }) {
-                    ActivityPlanningScreen(
-                        onNavigateToPremium = { navController.navigate(Route.Premium.route) }
-                    )
+                    ActivityPlanningScreen()
                 }
                 composable(Route.Settings.route,
                     enterTransition = { enterTransition },

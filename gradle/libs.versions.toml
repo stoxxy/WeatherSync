@@ -1,6 +1,6 @@
 [versions]
-agp = "8.5.2"
-kotlin = "1.9.0"
+agp = "8.10.1"
+kotlin = "2.2.21"
 coreKtx = "1.13.1"
 junit = "4.13.2"
 junitVersion = "1.2.1"
@@ -12,8 +12,8 @@ mockk = "1.13.12"
 junitKtx = "1.2.1"
 roborazzi = "1.25.0"
 ktor = "2.3.12"
-room = "2.6.1"
-ksp = "1.9.10-1.0.13"
+room = "2.7.2"
+ksp = "2.2.21-2.0.4"
 navigationCompose = "2.8.1"
 espressoIntents = "3.6.1"
 playReview = "2.0.2"
@@ -35,11 +35,12 @@ androidx-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
 androidx-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 androidx-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
+androidx-tracing = { module = "androidx.tracing:tracing", version = "1.1.0" }
 androidx-material3 = { group = "androidx.compose.material3", name = "material3" }
 androidx-material-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
 
 navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigationCompose" }
-kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.6.3" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.9.0" }
 
 play-services-auth = { module = "com.google.android.gms:play-services-auth", version = "21.2.0" }
 firebase-bom = { module = "com.google.firebase:firebase-bom", version = "33.3.0" }
@@ -58,11 +59,12 @@ ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
 
-play-services-location = { module = "com.google.android.gms:play-services-location", version = "21.3.0" }
+play-services-location = { module = "com.google.android.gms:play-services-location", version = "21.4.0" }
 accompanist-permissions = { module = "com.google.accompanist:accompanist-permissions", version = "0.36.0" }
 
 generative-ai = { module = "com.google.ai.client.generativeai:generativeai", version = "0.7.0" }
 openai-client = { module = "com.aallam.openai:openai-client", version = "3.8.2" }
+litertlm = { module = "com.google.ai.edge.litertlm:litertlm-android", version = "0.16.1" }
 
 koin = { module = "io.insert-koin:koin-androidx-compose", version = "4.0.0" }
 
@@ -105,3 +107,4 @@ google-services = { id = "com.google.gms.google-services", version = "4.4.2" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 roborazzi-plugin = { id = "io.github.takahirom.roborazzi", version.ref = "roborazzi" }
 ksp-plugin = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
