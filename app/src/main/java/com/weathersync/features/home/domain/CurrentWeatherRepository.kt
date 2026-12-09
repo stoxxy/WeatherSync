@@ -45,6 +45,7 @@ class CurrentWeatherRepository(
             time = responseBody.currentWeather.time,
             weatherCode = responseBody.currentWeather.weatherCode
         )
+        currentWeatherDAO.saveObservation(currentWeather)
         return currentWeather
     }
     private fun convertTemperature(temp: Double, from: String, to: String): Double {

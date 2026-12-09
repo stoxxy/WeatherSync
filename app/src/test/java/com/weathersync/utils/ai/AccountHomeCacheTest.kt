@@ -19,7 +19,13 @@ class AccountHomeCacheTest {
         val weather = CurrentWeather(locality = "Wrocław", tempUnit = "°C", windSpeedUnit = "km/h", temp = 2.0, windSpeed = 4.0, weatherCode = 45)
         val suggestions = Suggestions(whatToBring = listOf("Kurtka"))
         first.saveSnapshot(weather, suggestions)
+        first.saveObservation(weather)
         assertEquals(suggestions, first.getSuggestions())
+        val changed = weather.copy(weatherCode = 95)
+        first.saveObservation(changed)
+        assertEquals(changed, first.getWeather())
+        assertNull(first.getSuggestions())
+        first.saveSnapshot(changed, suggestions)
         assertNull(AccountHomeCache(dao, "B") { "B|pl|1|gemma3" }.getWeather())
         token = "A|en|2|gemma4"
         assertNull(first.getSuggestions())

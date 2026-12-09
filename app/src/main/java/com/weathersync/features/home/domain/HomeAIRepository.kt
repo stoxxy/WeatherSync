@@ -18,10 +18,9 @@ class HomeAIRepository(
         isLimitReached: Boolean,
         isSubscribed: IsSubscribed,
         currentWeather: CurrentWeather): Suggestions {
-        if (isLimitReached) {
-            val saved = currentWeatherDAO.readSnapshot()
-            return saved?.second?.takeIf { saved.first == currentWeather } ?: Suggestions()
-        }
+        val saved = currentWeatherDAO.readSnapshot()
+        if (saved?.first == currentWeather) saved.second?.let { return it }
+        if (isLimitReached) return Suggestions()
         val prompt = constructSuggestionsPrompt(currentWeather)
         val plainText = aiClientProvider.getAIClient(isSubscribed).generate(
             generationOptions = GenerationOptions(

@@ -22,6 +22,7 @@ internal class HomeContext(private val read: () -> String?) {
 
 interface HomeCache {
     suspend fun mayReuseWeatherWithoutRefresh(): Boolean = true
+    suspend fun saveObservation(weather: CurrentWeather) {}
     suspend fun getWeather(): CurrentWeather?
     suspend fun getSuggestions(): Suggestions?
     suspend fun readSnapshot(): Pair<CurrentWeather, Suggestions?>?
@@ -42,6 +43,12 @@ interface HomeSnapshotDao {
     suspend fun get(owner: String): HomeSnapshot?
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(snapshot: HomeSnapshot)
+
+    @androidx.room.Transaction
+    suspend fun updateObservation(observation: HomeSnapshot) {
+        val previous = get(observation.owner)
+        if (previous?.weather != observation.weather || previous.contextKey != observation.contextKey) put(observation)
+    }
 }
 
 /** The owner is captured when the feature is created, including for writes finishing after sign-out. */
@@ -57,7 +64,7 @@ internal class AccountHomeCache(
         val row = owner?.let { dao.get(it) } ?: return null
         return runCatching {
             val weather = Json.decodeFromString<CurrentWeather>(row.weather)
-            val suggestions = if (key == row.contextKey) Json.decodeFromString<Suggestions>(row.suggestions) else null
+            val suggestions = if (key == row.contextKey && row.suggestions.isNotEmpty()) Json.decodeFromString<Suggestions>(row.suggestions) else null
             weather to suggestions
         }.getOrNull()
     }
@@ -65,6 +72,11 @@ internal class AccountHomeCache(
     override suspend fun getWeather() = readSnapshot()?.first
     override suspend fun mayReuseWeatherWithoutRefresh() = getSuggestions() != null
     override suspend fun getSuggestions() = readSnapshot()?.second
+
+    override suspend fun saveObservation(weather: CurrentWeather) {
+        if (owner == null || originalKey == null || originalKey != contextKey()) return
+        dao.updateObservation(HomeSnapshot(owner, originalKey, Json.encodeToString(weather), ""))
+    }
 
     override suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions) {
         if (owner == null || originalKey == null || originalKey != contextKey()) return
