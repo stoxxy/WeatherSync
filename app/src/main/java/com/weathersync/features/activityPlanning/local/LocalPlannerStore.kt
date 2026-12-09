@@ -105,6 +105,8 @@ internal class InsufficientMemoryException(
 internal class LocalPlannerStore(private val context: Context) {
     private val lock = Mutex()
     private val forecastLock = Mutex()
+    // Accessed only under the engine lock. The private model is replaced by atomic rename.
+    private var checkedE2B: Pair<String, Boolean>? = null
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val modelFile = File(context.noBackupFilesDir, "planner.litertlm")
     private val forecastFile = File(context.noBackupFilesDir, "planner_forecast.json")
@@ -148,7 +150,9 @@ internal class LocalPlannerStore(private val context: Context) {
     }
 
     suspend fun saveForecast(snapshot: SavedForecast) = withContext(Dispatchers.IO) {
-        require(snapshot.data.hourly.hasAlignedColumns()) { "Incomplete forecast" }
+        require(snapshot.data.hourly.hasAlignedColumns() && snapshot.data.hourly.time.all {
+            runCatching { LocalDateTime.parse(it) }.isSuccess
+        }) { "Incomplete forecast" }
         forecastLock.withLock {
             val temporary = File(context.noBackupFilesDir, "planner-forecast-${System.currentTimeMillis()}.tmp")
             temporary.writeText(json.encodeToString(snapshot))
@@ -273,7 +277,7 @@ internal class LocalPlannerStore(private val context: Context) {
         manager.getMemoryInfo(info)
         // The standard E2B mobile package maps embeddings and loads multimedia towers on demand.
         // Its disk size is not a text-only resident-memory estimate. Keep OS headroom.
-        val estimatedPeak = if (file.length() == 2_588_147_712L) {
+        val estimatedPeak = if (isKnownE2B(file)) {
             1_733_000_000L + info.threshold
         } else {
             max(file.length() * MODEL_MEMORY_MULTIPLIER, ONE_GIB)
@@ -284,6 +288,25 @@ internal class LocalPlannerStore(private val context: Context) {
                 requiredMb = estimatedPeak / MEBIBYTE
             )
         }
+    }
+
+    private fun isKnownE2B(file: File): Boolean {
+        if (file.length() != 2_588_147_712L) return false
+        val signature = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+        checkedE2B?.takeIf { it.first == signature }?.let { return it.second }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        val known = hash == "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
+        checkedE2B = signature to known
+        return known
     }
 
     private fun modelCacheDirectory(file: File, backend: InferenceBackend): File {

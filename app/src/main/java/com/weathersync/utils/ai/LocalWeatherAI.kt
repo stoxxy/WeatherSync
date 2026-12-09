@@ -93,14 +93,23 @@ internal class LocalWeatherAI(
                 return "${times[id].format(formatter)}$end · ${w.temp.value} ${w.temp.unit} · ${w.windSpeed.value} ${w.windSpeed.unit} · ${w.precipProb.value}${w.precipProb.unit}\n${item.reason}"
             }
             if (!multipass && candidates.isNotEmpty()) {
-                val ids = compactHours(candidates, times, rows)
+                // Keep a reserve for the chat template, Unicode requests and the answer.
+                // UTF-8 bytes give a conservative sizing heuristic without a second prefill.
+                val directive = "Select up to three distinct suitable starts. For a broad request give 2-3 if available. " +
+                    "Respect time, duration and place. Each line: id|short qualitative reason in the request language. " +
+                    "INVALID for an unintelligible request or wrong place. NONE|short explanation if no suitable start."
+                val preface = "$heading\nWindow hours: $duration\n$columns\n"
+                var ids = compactHours(candidates, times, rows)
+                var prompt = preface + table(ids)
+                val minimum = candidates.distinctBy { times[it].toLocalDate() }.size.coerceAtMost(ids.size)
+                while (ids.size > minimum && (directive + prompt).toByteArray().size > 816) {
+                    ids = compactHours(candidates, times, rows, ids.size - 1)
+                    prompt = preface + table(ids)
+                }
                 val choices = ids.joinToString("|")
                 val line = "($choices)\\|[^\\r\\n|]+"
                 val reply = engine.answer(
-                    "Select up to three distinct suitable starts. For a broad request give 2-3 if available. " +
-                        "Respect requested time, duration and place. Each line: id|short qualitative reason in the request language. " +
-                        "INVALID for an unintelligible request or wrong place. NONE|short explanation if no suitable start.",
-                    "$heading\nWindow hours: $duration\n$columns\n${table(ids)}", 144,
+                    directive, prompt, 144,
                     "INVALID|NONE\\|[^\\r\\n|]+|$line(\\n$line){0,2}"
                 )
                 return@withTextEngine when {

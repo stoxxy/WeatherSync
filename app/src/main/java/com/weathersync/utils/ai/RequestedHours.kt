@@ -81,5 +81,8 @@ private val dayParts = listOf(
 internal fun durationHours(activity: String): Int {
     val durations = Regex("""(?i)(?<![\p{L}\d.,])(\d{1,3})[ -]*(?:hours?|hrs?|godzin(?:y|ę)?|час(?:а|ов)?)(?![\p{L}\d])""")
         .findAll(activity).toList()
-    return durations.singleOrNull()?.groupValues?.get(1)?.toInt()?.coerceAtLeast(1) ?: 1
+    val match = durations.singleOrNull() ?: return 1
+    val prefix = activity.take(match.range.first).trimEnd().lowercase(Locale.ROOT)
+    if (Regex("""(?:^|\s)(?:in|after|within|za|po|через|спустя|за)$""").containsMatchIn(prefix)) return 1
+    return match.groupValues[1].toInt().coerceAtLeast(1)
 }

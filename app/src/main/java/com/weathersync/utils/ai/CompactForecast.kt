@@ -22,7 +22,8 @@ internal fun compactHours(ids: List<Int>, times: List<LocalDateTime>, rows: List
     val byDay = ids.groupBy { times[it].toLocalDate() }.values
     fun add(index: Int) { if (selected.size < budget) selected.add(index) }
     // Reserve room for every day before filling the remaining slots with rare conditions.
-    byCondition.take((budget - byDay.size).coerceAtLeast(1)).forEach { add(it[it.size / 2]) }
+    // One representative of the rarest condition still belongs to one of the covered days.
+    byCondition.take((budget - byDay.size + 1).coerceAtLeast(1)).forEach { add(it[it.size / 2]) }
     byDay.forEach { day ->
         if (day.none(selected::contains)) add(day[day.size / 2])
     }

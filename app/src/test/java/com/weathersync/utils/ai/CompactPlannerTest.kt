@@ -39,6 +39,9 @@ class CompactPlannerTest {
 
     @Test fun validatesReasonsAndDuration() {
         assertEquals(2, durationHours("A 2-hour walk tomorrow"))
+        assertEquals(1, durationHours("Go for a walk in 2 hours"))
+        assertEquals(1, durationHours("Spacer za 2 godziny"))
+        assertEquals(1, durationHours("Начать через 2 часа"))
         assertEquals(3, durationHours("spacer przez 3 godziny"))
         assertEquals(2, durationHours("гулять 2 часа"))
         assertEquals(listOf(3, 5), parseExplainedHours("3|Dry path\n5|Calmer winds", listOf(3,5)).map { it.id })
