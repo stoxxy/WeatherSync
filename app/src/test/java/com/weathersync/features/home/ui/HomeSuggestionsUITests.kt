@@ -56,11 +56,11 @@ class HomeSuggestionsUITests {
             // advance permission check
             waitForIdle()
             homeBaseRule.advance(this@runTest)
-            assertTrue(homeBaseRule.crashlyticsExceptionSlot.captured is ClientRequestException)
+            assertEquals(ClientRequestException::class.java.simpleName, homeBaseRule.crashlyticsExceptionSlot.captured.message)
 
             assertSuggestionsUI(homeBaseRule.viewModel.uiState.value.suggestions, displayed = false)
             assertSnackbarTextEquals(R.string.could_not_generate_suggestions, snackbarScope)
-            onNodeWithTag("SuggestionsProgress").assertIsDisplayed()
+            onNodeWithTag("SuggestionsProgress").assertDoesNotExist()
         }
     }
 

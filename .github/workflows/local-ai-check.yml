@@ -23,9 +23,14 @@ jobs:
           python3 - <<'PY'
           import base64, json, os, pathlib
           if os.environ.get("APP_CONFIG"):
-              pathlib.Path("app/google-services.json").write_bytes(base64.b64decode(os.environ["APP_CONFIG"]))
-              with open(os.environ["GITHUB_ENV"], "a") as out:
-                  print("APP_CONFIGURED=true", file=out)
+              config = base64.b64decode(os.environ["APP_CONFIG"])
+              pathlib.Path("app/google-services.json").write_bytes(config)
+              clients = [c for c in json.loads(config)["client"] if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.weathersync"]
+              web_id = next((o["client_id"] for c in clients for o in c.get("oauth_client", []) if o.get("client_type") == 3), None)
+              if web_id:
+                  pathlib.Path("local.properties").write_text("WEB_CLIENT_ID=" + web_id + "\n")
+                  with open(os.environ["GITHUB_ENV"], "a") as out:
+                      print("APP_CONFIGURED=true", file=out)
               raise SystemExit(0)
           project = {"project_number":"1234567890","project_id":"weathersync-ci","storage_bucket":"weathersync-ci.appspot.com"}
           client = {"client_info":{"mobilesdk_app_id":"1:1234567890:android:0123456789abcdef","android_client_info":{"package_name":"com.weathersync"}},"api_key":[{"current_key":"ci-placeholder"}]}
@@ -33,6 +38,8 @@ jobs:
           PY
       - name: Compile app and tests, then run unit tests
         run: bash gradlew --no-daemon assembleDebug compileDebugUnitTestKotlin testDebugUnitTest
+      - name: Check full app with R8
+        run: bash gradlew --no-daemon :app:minifyReleaseWithR8
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && env.APP_CONFIGURED == 'true' && hashFiles('app/build/outputs/apk/debug/*.apk') != '' }}
         with:

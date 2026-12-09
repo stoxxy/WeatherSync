@@ -151,7 +151,7 @@ class ActivityPlanningUITests {
                 uiContent = {
                     ActivityPlanningScreen(viewModel = activityPlanningBaseRule.viewModel)
                 }) {
-                performActivityPlanning(error = status.description)
+                performActivityPlanning(error = ClientRequestException::class.java.simpleName)
                 assertUrlAndDatesAreCorrect()
             }
         }
@@ -167,22 +167,24 @@ class ActivityPlanningUITests {
                 uiContent = {
                     ActivityPlanningScreen(viewModel = activityPlanningBaseRule.viewModel)
                 }) {
-                performActivityPlanning(error = status.description)
+                performActivityPlanning(error = ClientRequestException::class.java.simpleName)
                 assertUrlAndDatesAreCorrect()
             }
         }
     }
     @Test
-    fun generateRecommendations_geocoderException_error() = runTest {
+    fun generateRecommendations_geocoderException_usesAvailableCoordinates() = runTest {
         activityPlanningBaseRule.apply {
             setupForecastRepository(geocoderException = testHelper.testException)
-            setupActivityPlanningRepository(isSubscribed = false)
+            setupActivityPlanningRepository(isSubscribed = false, generatedSuggestions = activityPlanningSuggestions)
             setupViewModel()
             setContentWithSnackbar(composeRule = composeRule, snackbarScope = snackbarScope,
                 uiContent = {
                     ActivityPlanningScreen(viewModel = viewModel)
                 }) {
-                performActivityPlanning(error = testHelper.testException.message)
+                performActivityPlanning()
+                onNodeWithText(activityPlanningSuggestions).assertIsDisplayed()
+                assertSnackbarIsNotDisplayed(snackbarScope)
             }
         }
     }
@@ -196,7 +198,7 @@ class ActivityPlanningUITests {
                 uiContent = {
                     ActivityPlanningScreen(viewModel = viewModel)
                 }) {
-                performActivityPlanning(error = testHelper.testException.message)
+                performActivityPlanning(error = testHelper.testException.javaClass.simpleName)
             }
         }
     }
@@ -212,7 +214,7 @@ class ActivityPlanningUITests {
                 uiContent = {
                     ActivityPlanningScreen(viewModel = viewModel)
                 }) {
-                performActivityPlanning(error = HttpStatusCode.Forbidden.description)
+                performActivityPlanning(error = ClientRequestException::class.java.simpleName)
             }
         }
     }
@@ -235,9 +237,8 @@ class ActivityPlanningUITests {
             error?.let { e ->
                 onNodeWithText(activityPlanningBaseRule.activityPlanningSuggestions).assertIsNotDisplayed()
                 val exception = activityPlanningBaseRule.testHelper.exceptionSlot.captured
-                exception.apply { if (this is ClientRequestException) assertEquals(e, this.response.status.description)
-                else assertEquals(e, this.message)
-                }
+                assertEquals(e, exception.message)
+                assertEquals(null, exception.cause)
                 assertSnackbarTextEquals(R.string.could_not_plan_activities, snackbarScope)
             }
         }

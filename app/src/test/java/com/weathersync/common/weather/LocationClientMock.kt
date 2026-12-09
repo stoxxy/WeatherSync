@@ -2,14 +2,16 @@ package com.weathersync.common.weather
 
 import android.location.Address
 import android.location.Location
+import android.os.SystemClock
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.tasks.OnFailureListener
 import com.google.android.gms.tasks.OnSuccessListener
 import com.google.android.gms.tasks.Task
 import com.weathersync.utils.weather.LocationClient
-import com.weathersync.features.home.getMockedWeather
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import java.util.Locale
 
 data class LocationInfo(
     val city: String = "Wroclaw",
@@ -22,9 +24,11 @@ fun mockLocationClient(
     geocoderException: Exception? = null,
     lastLocationException: Exception? = null
 ): LocationClient {
-    val location = mockk<Location> {
-        every { latitude } returns locationInfo.latitude
-        every { longitude } returns locationInfo.longitude
+    if (SystemClock.elapsedRealtimeNanos() == 0L) SystemClock.sleep(1)
+    val location = Location("test").apply {
+        latitude = locationInfo.latitude
+        longitude = locationInfo.longitude
+        elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
     }
     val task = mockk<Task<Location>>()
     every { task.addOnSuccessListener(any()) } answers {
@@ -40,22 +44,18 @@ fun mockLocationClient(
     val fusedLocationProviderClient = mockk<FusedLocationProviderClient> {
         every { lastLocation } returns task
     }
-    val addresses = mockk<List<Address>> {
-        every { isNullOrEmpty() } returns false
-        every { get(0) } returns mockk {
-            every { locality } returns locationInfo.city
-            every { countryName } returns locationInfo.country
-        }
-    }
+    val addresses = listOf(Address(Locale.ENGLISH).apply {
+        locality = locationInfo.city
+        countryName = locationInfo.country
+    })
     return LocationClient(
         fusedLocationProviderClient = fusedLocationProviderClient,
         geocoder = mockk {
-            every { getFromLocation(getMockedWeather(fetchedWeatherUnits).latitude, getMockedWeather(
-                fetchedWeatherUnits
-            ).longitude, 1) } answers {
+            every { getFromLocation(locationInfo.latitude, locationInfo.longitude, 1) } answers {
                 if (geocoderException != null) throw geocoderException
                 addresses
             }
-        }
+        },
+        geocodingDispatcher = Dispatchers.Unconfined
     )
 }

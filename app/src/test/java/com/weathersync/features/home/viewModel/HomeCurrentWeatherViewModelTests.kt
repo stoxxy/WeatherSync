@@ -120,13 +120,17 @@ class HomeCurrentWeatherViewModelTests {
         }
     }
     @Test
-    fun fetchCurrentWeather_geocoderError_error() = runTest {
+    fun fetchCurrentWeather_geocoderError_keepsCurrentCoordinates() = runTest {
         homeBaseRule.apply {
             setupWeatherRepository(geocoderException = homeBaseRule.exception)
-            setupHomeRepository(isSubscribed = false)
+            setupHomeRepository(isSubscribed = false, generatedSuggestions = testSuggestions)
             setupViewModel()
+            viewModel.handleIntent(HomeIntent.GetCurrentWeather)
+            advance(this@runTest)
+            assertEquals(CustomResult.Success, viewModel.uiState.value.currentWeatherFetchResult)
+            assertEquals("Current location", viewModel.uiState.value.currentWeather?.locality)
+            assertFalse(crashlyticsExceptionSlot.isCaptured)
         }
-        performErrorWeatherFetch(homeBaseRule.exception.javaClass.simpleName)
     }
     @Test
     fun fetchCurrentWeather_errorResponseStatus_error() = runTest {

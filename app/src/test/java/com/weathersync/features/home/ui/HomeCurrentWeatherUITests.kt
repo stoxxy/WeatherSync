@@ -195,20 +195,20 @@ class HomeCurrentWeatherUITests {
     }
 
     @Test
-    fun fetchCurrentWeather_geocoderError() = runTest {
+    fun fetchCurrentWeather_geocoderError_displaysWeatherWithFallbackLocality() = runTest {
         homeBaseRule.apply {
             manageLocationPermission(grant = true)
             setupWeatherRepository(geocoderException = homeBaseRule.exception)
-            setupHomeRepository(isSubscribed = false)
+            setupHomeRepository(isSubscribed = false, generatedSuggestions = testSuggestions)
             setupViewModel()
         }
         setContentWithSnackbar(composeRule = composeRule, snackbarScope = snackbarScope, uiContent = {
             HomeScreen(viewModel = homeBaseRule.viewModel)
         }) {
             performWeatherAndSuggestionsFetch(testScope = this@runTest)
-            assertEquals(null, homeBaseRule.viewModel.uiState.value.currentWeather)
-            assertSnackbarTextEquals(R.string.could_not_fetch_current_weather, snackbarScope = snackbarScope)
-            onNodeWithTag("CurrentWeatherProgress").assertIsDisplayed()
+            val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather().copy(locality = "Current location")
+            assertCorrectCurrentWeatherUI(weather)
+            assertSnackbarIsNotDisplayed(snackbarScope)
         }
     }
     @Test

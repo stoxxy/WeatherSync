@@ -87,15 +87,15 @@ class ActivityPlanningViewModelTests {
         activityPlanningBaseRule.assertUrlAndDatesAreCorrect()
     }
     @Test
-    fun generateRecommendations_geocoderException_error() = runTest {
+    fun generateRecommendations_geocoderException_usesAvailableCoordinates() = runTest {
         activityPlanningBaseRule.apply {
             setupForecastRepository(geocoderException = activityPlanningBaseRule.testHelper.testException)
-            setupActivityPlanningRepository(isSubscribed = false)
+            setupActivityPlanningRepository(isSubscribed = false, generatedSuggestions = activityPlanningSuggestions)
             setupViewModel()
         }
         performActivityPlanning(this,
             isSubscribed = false,
-            success = false)
+            success = true)
     }
     @Test
     fun generateRecommendations_lastLocationException_error() = runTest {

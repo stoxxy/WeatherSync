@@ -64,7 +64,8 @@ class ActivityPlanningViewModel(
                 updateLimitsRefreshResult(CustomResult.InProgress)
                 val isSubscribed = activityPlanningRepository.isSubscribed()
                 val saved = activityPlanningRepository.cachedForecast(isSubscribed)
-                _uiState.update { it.copy(savedLabel = saved?.first) }
+                _uiState.update { it.copy(savedLabel = saved?.first,
+                    useSaved = it.useSaved && saved != null && it.savedLabel == saved.first) }
                 val limit = activityPlanningRepository.calculateLimit(isSubscribed = isSubscribed)
                 if (limit.isReached) analyticsManager.logEvent(FirebaseEvent.ACTIVITY_PLANNING_LIMIT,
                     showInterstitialAd = null,
@@ -76,7 +77,8 @@ class ActivityPlanningViewModel(
                 updateLimitsRefreshResult(CustomResult.Success)
             } catch (e: Exception) {
                 _uiEvent.emit(ActivityPlanningUIEvent.ShowSnackbar(UIText.StringResource(R.string.could_not_refresh_limits)))
-                analyticsManager.recordException(e)
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName))
                 updateLimitsRefreshResult(CustomResult.Error)
             }
         }
@@ -123,6 +125,7 @@ class ActivityPlanningViewModel(
                 }
                 updateGenerationResult(CustomResult.Success)
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 _uiEvent.emit(ActivityPlanningUIEvent.ShowSnackbar(UIText.StringResource(com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_plan_activities))))
                 analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName))
                 updateGenerationResult(CustomResult.Error)

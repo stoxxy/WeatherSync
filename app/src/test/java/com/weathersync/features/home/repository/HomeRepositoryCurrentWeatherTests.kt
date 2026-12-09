@@ -75,11 +75,11 @@ class HomeRepositoryCurrentWeatherTests {
         assertEquals(insertedWeather.windSpeed * 0.621371, fetchedWeather.windSpeed, 0.1)
     }
 
-    @Test(expected = TestException::class)
-    fun getCurrentWeather_geocoderError_error() = runTest {
+    @Test
+    fun getCurrentWeather_geocoderError_keepsWeatherWithFallbackLocality() = runTest {
         homeBaseRule.setupWeatherRepository(geocoderException = homeBaseRule.exception)
-        getWeather(isSubscribed = false)
-        assertEquals(null, homeBaseRule.currentWeatherLocalDB.currentWeatherDao().getWeather())
+        val expected = getMockedWeather(fetchedWeatherUnits).toCurrentWeather().copy(locality = "Current location")
+        assertEquals(expected, getWeather(isSubscribed = false))
     }
 
     @Test(expected = ClientRequestException::class)

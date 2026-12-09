@@ -25,6 +25,7 @@ import org.junit.Test
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 
+@org.junit.runner.RunWith(androidx.test.ext.junit.runners.AndroidJUnit4::class)
 class OnDeviceActivityPlanningUITest {
     @get:Rule
     val composeRule = createComposeRule()

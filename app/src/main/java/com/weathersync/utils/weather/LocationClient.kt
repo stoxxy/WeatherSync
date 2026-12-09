@@ -13,6 +13,7 @@ import com.google.android.gms.location.Priority
 import com.weathersync.features.home.data.Coordinates
 import com.weathersync.utils.LocationRequestException
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -22,12 +23,13 @@ import kotlin.coroutines.resumeWithException
 
 class LocationClient(
     private val fusedLocationProviderClient: FusedLocationProviderClient,
-    private val geocoder: Geocoder
+    private val geocoder: Geocoder,
+    private val geocodingDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     @SuppressLint("MissingPermission")
     suspend fun getCoordinates(): Coordinates {
         val location = getLocation()
-        val locality = withContext(Dispatchers.IO) { getLocality(location) }
+        val locality = withContext(geocodingDispatcher) { getLocality(location) }
         return Coordinates(
             locality = locality,
             lat = location.latitude,
