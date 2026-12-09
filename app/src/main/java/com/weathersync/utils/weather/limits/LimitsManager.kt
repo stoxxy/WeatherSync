@@ -67,8 +67,7 @@ class LimitManager(
             val isLocalWeatherFresh = savedWeather?.time?.let { time ->
                 weatherUpdater.isLocalWeatherFresh(time)
             } ?: false
-            if (isLocalWeatherFresh && (currentWeatherDAO !is com.weathersync.features.home.data.db.AccountHomeCache ||
-                    currentWeatherDAO.getSuggestions() != null)) return Limit(isReached = true)
+            if (isLocalWeatherFresh && currentWeatherDAO.mayReuseWeatherWithoutRefresh()) return Limit(isReached = true)
         }
         val realDateTime = timeAPI.getRealDateTime()
         val currentTime = Timestamp(realDateTime)

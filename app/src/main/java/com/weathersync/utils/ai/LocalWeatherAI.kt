@@ -21,8 +21,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-import java.util.Locale
 
 internal fun localErrorResource(error: Exception, fallback: Int): Int = when (error) {
     is com.weathersync.features.activityPlanning.local.MissingLocalModel -> com.weathersync.R.string.local_model_setup
@@ -31,7 +29,11 @@ internal fun localErrorResource(error: Exception, fallback: Int): Int = when (er
 }
 
 @OptIn(ExperimentalApi::class)
-internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
+internal class LocalWeatherAI(
+    private val store: LocalPlannerStore,
+    private val nowAtRequest: () -> LocalDateTime = LocalDateTime::now,
+    private val multipass: Boolean = com.weathersync.BuildConfig.MULTIPASS_PLANNER
+) : AIClient {
     private val priority = InferencePriority()
 
     override suspend fun generate(generationOptions: GenerationOptions): String = priority.home {
@@ -51,10 +53,9 @@ internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
     private suspend fun generatePlan(activity: String, forecast: Forecast, use24h: Boolean): String {
         require(activity.isNotBlank() && forecast.forecast.isNotEmpty())
         val rows = forecast.forecast
-        val now = LocalDateTime.now()
+        val now = nowAtRequest()
         val formatter = DateTimeFormatter.ofPattern(if (use24h) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd hh:mm a")
-        val displayFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(Locale.getDefault())
-        val times = rows.map { LocalDateTime.parse(it.time.value.toString(), displayFormat) }
+        val times = rows.map { LocalDateTime.parse(it.time.value.toString()) }
         require(times.any { it >= now }) { "Forecast has expired" }
         val duration = durationHours(activity)
         val valid = rows.indices.filter { rows[it].usable() }.toSet()
@@ -91,7 +92,7 @@ internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
                 val end = if (duration > 1) " – " + times[id].plusHours(duration.toLong()).format(formatter) else ""
                 return "${times[id].format(formatter)}$end · ${w.temp.value} ${w.temp.unit} · ${w.windSpeed.value} ${w.windSpeed.unit} · ${w.precipProb.value}${w.precipProb.unit}\n${item.reason}"
             }
-            if (!com.weathersync.BuildConfig.MULTIPASS_PLANNER && candidates.isNotEmpty()) {
+            if (!multipass && candidates.isNotEmpty()) {
                 val ids = compactHours(candidates, times, rows)
                 val choices = ids.joinToString("|")
                 val line = "($choices)\\|[^\\r\\n|]+"

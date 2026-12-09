@@ -21,6 +21,7 @@ internal class HomeContext(private val read: () -> String?) {
 }
 
 interface HomeCache {
+    suspend fun mayReuseWeatherWithoutRefresh(): Boolean = true
     suspend fun getWeather(): CurrentWeather?
     suspend fun getSuggestions(): Suggestions?
     suspend fun readSnapshot(): Pair<CurrentWeather, Suggestions?>?
@@ -62,6 +63,7 @@ internal class AccountHomeCache(
     }
 
     override suspend fun getWeather() = readSnapshot()?.first
+    override suspend fun mayReuseWeatherWithoutRefresh() = getSuggestions() != null
     override suspend fun getSuggestions() = readSnapshot()?.second
 
     override suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions) {

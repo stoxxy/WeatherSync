@@ -40,11 +40,7 @@ class ForecastRepository(
     suspend fun getForecast(forecastDates: ForecastDates): OpenMeteoForecast {
         val forecast = getHourlyForecast(forecastDates)
         saveSnapshot(forecast, forecastDates.days)
-        return forecast.copy(
-            hourly = forecast.hourly.copy(
-                time = forecast.hourly.time.map(::convertToCorrectDateFormat)
-            )
-        )
+        return forecast
     }
 
     suspend fun getHourlyForecast(forecastDates: ForecastDates): OpenMeteoForecast {

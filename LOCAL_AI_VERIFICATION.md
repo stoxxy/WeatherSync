@@ -5,9 +5,9 @@ Base on GitHub: `6250592` (original cloud product before the MVP: `1c77a25`). Us
 | Flow | Earlier MVP | Full app on this branch |
 |---|---|---|
 | Home | Original cloud client on the full app | Current weather and three local suggestion lists. Room snapshot can appear before billing, forecast retrieval and generation finish. |
-| Activity Planning | One ID or NONE, demo-specific activity and wind profiles | Original input up to 400 characters, entitlement-controlled 2 or 7 days, premium navigation and ad flow. All eligible hours compete in batches. The model picks up to three, then explains each. Code fills the displayed times and measurements from the forecast. |
-| Model | Planner-owned picker | One atomic import in Settings shared by both features. One CPU engine per request, shared lock, conversation closed between batches. |
-| Weather | Snapshot and manual refresh | Fetch current forecast by default. Previous forecast requires explicit selection and displays its place and fetch time. Billing, quota, sign-in and weather refresh can still require network. |
+| Activity Planning | One ID or NONE, demo-specific activity and wind profiles | Original input up to 400 characters, entitlement-controlled 2 or 7 days, premium navigation and ad flow. Kotlin scans the forecast, filters explicit time constraints, checks contiguous rows for recognized durations and selects up to 12 starts. One model call returns up to three start IDs with reasons. The previous multipass strategy is available for comparison. Code fills the displayed times and measurements from the forecast. |
+| Model | Planner-owned picker | One atomic import in Settings shared by both features. One CPU engine per request, shared engine lock, native cancellation of a Home request for interactive planning, separate forecast-file lock. |
+| Weather | Snapshot and manual refresh | Fetch current forecast by default. Previous forecast requires explicit selection and displays its place and fetch time. Reject snapshots aged 24 hours or more, future fetch times and expired horizons. Billing, quota, sign-in and weather refresh can still require network. |
 | Telemetry | Product and benchmark paths differed | Keep event counts and ad triggers. Omit activity text, recommendation bodies and weather JSON from generation events and error reports. |
 
 ## Full-app test on Galaxy A34
@@ -19,4 +19,26 @@ Base on GitHub: `6250592` (original cloud product before the MVP: `1c77a25`). Us
 5. Repeat with Gemma 4 E2B IT in text-only CPU mode. Use equal inputs and output requirements. Capture anonymous debug timing lines with `adb logcat -s WeatherSyncAI:I`. Record availability before launch, app PSS during inference, cold and repeat latency, first-token latency if instrumented, output quality, failures and battery/temperature conditions. Measure both screens separately. Only adopt E2B as default after device results. The E2B preflight for the known 2,588,147,712-byte export uses a provisional memory estimate and the OS reserve. Validate before extending it to other exports.
 6. Re-test a minified full build with the device's signing configuration. Log any JNI, serialization, memory or model errors with the build SHA. Keep benchmark logs free of location, personal activity text and device identifiers.
 
-Prior MVP v7 measured about 17.1 seconds on CPU and 36.0 seconds on GPU on the A34 for a short selector response. The full planner evaluates every batch and generates text, so both runtime and output quality require fresh measurements. Cloud comparisons should replay the same weather snapshot on the original revision.
+Prior MVP v7 measured about 17.1 seconds on CPU and 36.0 seconds on GPU on the A34 for a short selector response. The compact planner returns reasons in its first response, so both runtime and output quality require fresh measurements. Cloud comparisons should replay the same weather snapshot on the original revision.
+
+## Repeatable comparison on the connected phone
+
+1. Use the same debug signing key as the installed full app. Check that `adb devices -l` shows the Galaxy A34. Install the current full app, import the model in Settings and generate once in Activity Planning with fresh weather. This supplies a real saved forecast in the full app's private storage. A seven-day snapshot requires the corresponding entitlement.
+2. With the phone connected, run the opt-in instrumented test from the project directory:
+
+   ```bash
+   bash gradlew :app:connectedDebugAndroidTest \
+     -Pandroid.testInstrumentationRunnerArguments.class=com.weathersync.LocalAIComparisonTest \
+     -Pandroid.testInstrumentationRunnerArguments.weatherBenchmark=true \
+     -Pandroid.testInstrumentationRunnerArguments.repeats=1
+   ```
+
+3. Export the measurements locally:
+
+   ```bash
+   adb exec-out run-as com.weathersync cat no_backup/local-ai-comparison.csv > local-ai-comparison.csv
+   ```
+
+The test appends one row for Home and one per planner strategy on each repetition. Both strategies use the same local model, saved forecast, fixed reference time and `walking` request. The Home fixture uses the first forecast row as a fixed input to the real Home suggestion repository. Each invocation opens a new engine. OS and backend caches may persist. Planner order alternates across repetitions. The CSV includes file SHA-256, forecast fetch time, horizon, elapsed time, sampled peak process PSS, result count and error status. It measures the AI portion of each flow. Measure UI startup, account checks and weather fetch separately using the normal screens. A 200 ms sampling interval can miss short-lived memory peaks.
+
+Repeat under comparable battery and thermal conditions and with the same snapshot for the second model. For the interactive comparison build the alternative with `bash gradlew :app:assembleDebug -PbenchmarkMultipass=true`. Inspect the actual explanations against the source records. Include a final-day request, one rare Sunday fog window, no qualifying hour, a two-hour activity followed by bad weather and a revised forecast that reverses an earlier recommendation. A suitable hour surviving compression and a useful answer from the model are separate quality checks. No new device measurements are claimed by these instructions.

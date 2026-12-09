@@ -113,7 +113,7 @@ Note:The strict enforcement of both the specified date range and the exact time 
 
 #Notes
 -Always utilize the language of the given Activity (this includes naming of weather units).
--Always ensure weather details are referenced comprehensively for each suggested time. 
+-Always ensure weather details are referenced comprehensively for each suggested time.
 -Focus on providing useful, actionable insights concerning activity times, strictly within the specified timeframe.
 -Comprehensive consideration of all dates within the specified date window is necessary, yet recommendations should be limited to the times most suitable.
 -Make sure strict adherence to the user's given date is maintained while evaluating and suggesting activity times.

@@ -142,8 +142,7 @@ internal class LocalPlannerStore(private val context: Context) {
         val parsed = saved.data.hourly.time.map { runCatching { LocalDateTime.parse(it) }.getOrNull() ?: return null }
         if (parsed.none { it >= now } || !saved.data.hourly.hasAlignedColumns()) return null
         val display = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(java.util.Locale.getDefault())
-        val data = saved.data.copy(locality = saved.locality, hourly = saved.data.hourly.copy(
-            time = parsed.map { it.format(display) }))
+        val data = saved.data.copy(locality = saved.locality)
         val label = "${saved.locality} · ${LocalDateTime.ofInstant(saved.fetchedAt, zone).format(display)}"
         return label to data.toForecast(saved.days)
     }
