@@ -102,9 +102,11 @@ class HomeCurrentWeatherViewModelTests {
 
     @Test
     fun getCurrentWeather_localLimitReached_localWeatherIsNotNull() = runTest {
-        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().insertWeather(getMockedWeather(
-            fetchedWeatherUnits
-        ).toCurrentWeather())
+        val observed = java.time.LocalDateTime.now(homeBaseRule.testClock).minusMinutes(5)
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(
+            getMockedWeather(fetchedWeatherUnits).toCurrentWeather().copy(time = observed.toString()),
+            homeBaseRule.testSuggestions
+        )
 
         homeBaseRule.viewModel.handleIntent(HomeIntent.GetCurrentWeather)
         homeBaseRule.advance(this)

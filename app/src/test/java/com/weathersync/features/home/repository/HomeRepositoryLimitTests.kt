@@ -83,7 +83,8 @@ class HomeRepositoryLimitTests: BaseLimitTest {
         val dao = homeBaseRule.currentWeatherLocalDB.currentWeatherDao()
         assertEquals(null, dao.getWeather())
 
-        dao.insertWeather(getMockedWeather(fetchedWeatherUnits).toCurrentWeather())
+        val observed = java.time.LocalDateTime.now(homeBaseRule.testClock).minusMinutes(5)
+        dao.saveSnapshot(getMockedWeather(fetchedWeatherUnits).toCurrentWeather().copy(time = observed.toString()), homeBaseRule.testSuggestions)
         val secondLimit = calculateLimit(isSubscribed = true)
         coVerify { homeBaseRule.weatherUpdater.isLocalWeatherFresh(any()) }
         // verify that the remote limits check was not performed if local weather is fresh
