@@ -47,12 +47,21 @@ class ActivityPlanningUITests {
     @Test
     fun generateRecommendations_notSubscribed_successAdsShown() = runTest {
         activityPlanningBaseRule.apply {
+            val completion = kotlinx.coroutines.CompletableDeferred<String>()
+            io.mockk.coEvery {
+                activityPlanningRepository.generateRecommendations(any(), any(), any())
+            } coAnswers { completion.await() }
             subscriptionInfoDatastore.setIsSubscribed(false)
             setContentWithSnackbar(composeRule = composeRule, snackbarScope = snackbarScope,
                 uiContent = {
                     ActivityPlanningScreen(viewModel = viewModel)
                 }) {
-                performActivityPlanning()
+                performActivityPlanning {
+                    onNodeWithText(getString(R.string.find_optimal_times)).assertDoesNotExist()
+                    onNodeWithText(getString(R.string.planning_activities)).assertIsDisplayed()
+                    onNodeWithTag("ActivityPlannerProgress").assertIsDisplayed()
+                    completion.complete(activityPlanningSuggestions)
+                }
                 assertUrlAndDatesAreCorrect()
 
                 // post advancement checks
@@ -77,7 +86,7 @@ class ActivityPlanningUITests {
                 uiContent = {
                     ActivityPlanningScreen(viewModel = viewModel)
                 }) {
-                performActivityPlanning(expectGeneration = false)
+                performActivityPlanning()
 
                 // post advancement checks
                 onNodeWithText(activityPlanningSuggestions).assertDoesNotExist()
@@ -102,7 +111,7 @@ class ActivityPlanningUITests {
                 uiContent = {
                     ActivityPlanningScreen(viewModel = viewModel)
                 }) {
-                performActivityPlanning(expectGeneration = false)
+                performActivityPlanning()
 
                 // post advancement checks
                 onNodeWithText(activityPlanningSuggestions).assertDoesNotExist()
@@ -219,7 +228,7 @@ class ActivityPlanningUITests {
         }
     }
 
-    private fun TestScope.performActivityPlanning(error: String? = null, expectGeneration: Boolean = true) {
+    private fun TestScope.performActivityPlanning(error: String? = null, whileGenerating: (() -> Unit)? = null) {
         composeRule.apply {
             val inputText = "Some text"
             val textField = onNodeWithTag("ActivityTextField")
@@ -227,12 +236,18 @@ class ActivityPlanningUITests {
             button.assertIsDisplayed().assertIsNotEnabled()
             textField.assertIsDisplayed().performTextReplacement(inputText)
 
-            // post click check
+            // Initial billing/limit refresh can still be active when the field first accepts text.
+            waitUntil(10_000) {
+                this@performActivityPlanning.testScheduler.runCurrent()
+                !button.fetchSemanticsNode().config.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)
+            }
             button.performClick()
-            if (expectGeneration) {
-                button.assertIsNotDisplayed()
-                onNodeWithText(getString(R.string.planning_activities)).assertIsDisplayed()
-                onNodeWithTag("ActivityPlannerProgress").assertIsDisplayed()
+            if (whileGenerating != null) {
+                waitUntil(10_000) {
+                    this@performActivityPlanning.testScheduler.runCurrent()
+                    activityPlanningBaseRule.viewModel.uiState.value.generationResult == com.weathersync.utils.CustomResult.InProgress
+                }
+                whileGenerating()
             }
 
             activityPlanningBaseRule.advance(this@performActivityPlanning)
@@ -260,7 +275,7 @@ class ActivityPlanningUITests {
             uiContent = {
                 ActivityPlanningScreen(viewModel = activityPlanningBaseRule.viewModel)
             }) {
-            performActivityPlanning(expectGeneration = false)
+            performActivityPlanning()
 
             // post advancement checks
             onNodeWithText(activityPlanningBaseRule.activityPlanningSuggestions).assertIsNotDisplayed()
