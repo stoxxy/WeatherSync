@@ -156,7 +156,9 @@ fun NavManagerContent(
                 composable(Route.Home.route,
                     enterTransition = { enterTransition },
                     exitTransition = { exitTransition }) {
+                    val context = org.koin.compose.koinInject<com.weathersync.features.home.data.db.HomeContext>()
                     HomeScreen(
+                        viewModel = koinViewModel(key = context.token()),
                         onNavigateToPremium = { navController.navigate(Route.Premium.route) }
                     )
                 }

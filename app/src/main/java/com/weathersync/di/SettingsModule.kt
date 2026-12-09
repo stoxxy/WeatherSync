@@ -11,10 +11,13 @@ import org.koin.dsl.module
 
 val settingsModule = module {
     single { ThemeManager(dataStore = androidContext().themeDatastore) }
-    factory { SettingsRepository(
+    factory {
+        val prefs = androidContext().getSharedPreferences("home-unit-revisions", android.content.Context.MODE_PRIVATE)
+        SettingsRepository(
         auth = Firebase.auth,
         themeManager = get(),
-        weatherUnitsManager = get())
+        weatherUnitsManager = get(),
+        unitsChanged = { uid -> prefs.edit().putLong(uid, System.currentTimeMillis()).apply() })
     }
     factory {
         val store = get<com.weathersync.features.activityPlanning.local.LocalPlannerStore>()

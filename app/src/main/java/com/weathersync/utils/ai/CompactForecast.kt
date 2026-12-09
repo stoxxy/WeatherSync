@@ -4,7 +4,7 @@ import com.weathersync.features.activityPlanning.data.SingleForecast
 import java.time.LocalDateTime
 import kotlin.math.abs
 
-private fun SingleForecast.number(value: Any) = (value as? Number)?.toDouble()
+private fun number(value: Any) = (value as? Number)?.toDouble()
 internal fun SingleForecast.usable(): Boolean {
     val amounts = listOf(temp, windSpeed, precipProb, humidity, visibility, apparentTemp, pressure)
     if (!amounts.all { number(it.value)?.isFinite() == true }) return false
@@ -28,6 +28,19 @@ internal fun compactHours(ids: List<Int>, times: List<LocalDateTime>, rows: List
     }
     byCondition.forEach { group ->
         if (group.none(selected::contains)) add(group[group.size / 2])
+    }
+    // Preserve isolated numerical extrema even if the provider keeps the same WMO code.
+    val factors: List<(SingleForecast) -> Double> = listOf(
+        { number(it.windSpeed.value)!! }, { number(it.precipProb.value)!! },
+        { number(it.temp.value)!! }, { number(it.visibility.value)!! }
+    )
+    for (factor in factors) {
+        val groups = ids.groupBy { factor(rows[it]) }.toSortedMap()
+        if (groups.size > 1) {
+            for (extreme in listOf(groups.getValue(groups.firstKey()), groups.getValue(groups.lastKey()))) {
+                if (extreme.size == 1) add(extreme.single())
+            }
+        }
     }
     while (selected.size < budget) {
         add(ids.maxBy { id -> selected.minOf { abs(it - id) } })

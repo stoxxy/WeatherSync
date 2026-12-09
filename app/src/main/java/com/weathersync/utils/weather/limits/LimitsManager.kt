@@ -9,7 +9,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.weathersync.features.home.domain.WeatherUpdater
-import com.weathersync.features.home.data.db.CurrentWeatherDAO
+import com.weathersync.features.home.data.db.HomeCache
 import com.weathersync.utils.TimeAPI
 import com.weathersync.utils.subscription.IsSubscribed
 import kotlinx.coroutines.tasks.await
@@ -51,7 +51,7 @@ enum class FirestoreLimitCollection(val collectionName: String) {
 class LimitManager(
     auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
-    private val currentWeatherDAO: CurrentWeatherDAO,
+    private val currentWeatherDAO: HomeCache,
     private val weatherUpdater: WeatherUpdater,
     private val timeAPI: TimeAPI
 ) {
@@ -67,7 +67,8 @@ class LimitManager(
             val isLocalWeatherFresh = savedWeather?.time?.let { time ->
                 weatherUpdater.isLocalWeatherFresh(time)
             } ?: false
-            if (isLocalWeatherFresh) return Limit(isReached = true)
+            if (isLocalWeatherFresh && (currentWeatherDAO !is com.weathersync.features.home.data.db.AccountHomeCache ||
+                    currentWeatherDAO.getSuggestions() != null)) return Limit(isReached = true)
         }
         val realDateTime = timeAPI.getRealDateTime()
         val currentTime = Timestamp(realDateTime)

@@ -30,7 +30,8 @@ class ActivityPlanningViewModel(
     private val activityPlanningRepository: ActivityPlanningRepository,
     private val analyticsManager: AnalyticsManager,
     private val nextUpdateTimeFormatter: NextUpdateTimeFormatter,
-    subscriptionInfoDatastore: SubscriptionInfoDatastore
+    subscriptionInfoDatastore: SubscriptionInfoDatastore,
+    private val isCurrent: () -> Boolean = { true }
 ): ViewModel() {
     private val _uiState = MutableStateFlow(ActivityPlanningUIState())
     val uiState = _uiState.asStateFlow()
@@ -115,7 +116,15 @@ class ActivityPlanningViewModel(
                         activity = input,
                         isSubscribed = isSubscribed,
                         forecast = forecast)
+                    if (!isCurrent()) return@launch
+                    if (suggestions.isBlank()) {
+                        _uiState.update { it.copy(generatedText = null) }
+                        _uiEvent.emit(ActivityPlanningUIEvent.ShowSnackbar(UIText.StringResource(R.string.local_invalid_request)))
+                        updateGenerationResult(CustomResult.Error)
+                        return@launch
+                    }
                     activityPlanningRepository.recordTimestamp()
+                    if (!isCurrent()) return@launch
                     analyticsManager.logEvent(
                         event = FirebaseEvent.PLAN_ACTIVITIES,
                         showInterstitialAd = !isSubscribed)

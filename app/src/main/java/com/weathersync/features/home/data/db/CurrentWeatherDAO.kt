@@ -9,25 +9,25 @@ import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.Suggestions
 
 @Dao
-interface CurrentWeatherDAO {
+interface CurrentWeatherDAO : HomeCache {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertWeather(currentWeather: CurrentWeather)
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSuggestions(suggestions: Suggestions)
 
     @Query("SELECT * FROM CurrentWeather")
-    suspend fun getWeather(): CurrentWeather?
+    override suspend fun getWeather(): CurrentWeather?
     @Query("SELECT * FROM Suggestions")
-    suspend fun getSuggestions(): Suggestions?
+    override suspend fun getSuggestions(): Suggestions?
 
     @androidx.room.Transaction
-    suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions) {
+    override suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions) {
         insertWeather(weather)
         insertSuggestions(suggestions)
     }
 
     @androidx.room.Transaction
-    suspend fun readSnapshot(): Pair<CurrentWeather, Suggestions?>? =
+    override suspend fun readSnapshot(): Pair<CurrentWeather, Suggestions?>? =
         getWeather()?.let { it to getSuggestions() }
 
     @Query("DELETE FROM CURRENTWEATHER")

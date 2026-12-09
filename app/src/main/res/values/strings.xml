@@ -114,4 +114,5 @@
     <string name="could_not_fetch_subscription_info">Could not fetch subscription info</string>
     <string name="could_not_update_purchases">Could not update purchases</string>
     <string name="could_not_complete_purchase">Could not complete purchase</string>
+    <string name="local_invalid_request">Describe an activity for the location shown in the forecast.</string>
 </resources>

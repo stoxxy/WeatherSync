@@ -109,6 +109,8 @@ internal class LocalPlannerStore(private val context: Context) {
     private val modelFile = File(context.noBackupFilesDir, "planner.litertlm")
     private val forecastFile = File(context.noBackupFilesDir, "planner_forecast.json")
 
+    fun modelRevision() = "${modelFile.length()}-${modelFile.lastModified()}"
+
     fun hasModel(): Boolean = modelFile.isFile && modelFile.length() > MODEL_PREFIX_SIZE
 
     suspend fun importModel(uri: Uri): Unit = withContext(Dispatchers.IO) {

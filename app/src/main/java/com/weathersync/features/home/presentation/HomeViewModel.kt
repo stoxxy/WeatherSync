@@ -32,7 +32,8 @@ class HomeViewModel(
     private val homeRepository: HomeRepository,
     private val analyticsManager: AnalyticsManager,
     private val nextUpdateTimeFormatter: NextUpdateTimeFormatter,
-    subscriptionInfoDatastore: SubscriptionInfoDatastore
+    subscriptionInfoDatastore: SubscriptionInfoDatastore,
+    private val isCurrent: () -> Boolean = { true }
 ): ViewModel() {
     private val _uiState = MutableStateFlow(HomeUIState())
     val uiState = _uiState.asStateFlow()
@@ -65,6 +66,7 @@ class HomeViewModel(
             try {
                 if (!refresh && uiState.value.currentWeather == null) {
                     homeRepository.cachedSnapshot()?.let { (weather, suggestions) ->
+                        if (!isCurrent()) return@launch
                         _uiState.update { it.copy(currentWeather = weather, suggestions = suggestions, showingSavedWeather = true) }
                     }
                 }
@@ -80,6 +82,7 @@ class HomeViewModel(
                     formattedNextUpdateTime = formattedNextUpdateTime) }
 
                 val weather = homeRepository.getCurrentWeather(isLimitReached = limit.isReached)
+                if (!isCurrent()) return@launch
                 analyticsManager.logEvent(event = FirebaseEvent.FETCH_CURRENT_WEATHER,
                     showInterstitialAd = !isSubscribed,
                     "is_limit_reached" to limit.isReached.toString())
@@ -92,6 +95,7 @@ class HomeViewModel(
                     isSubscribed = isSubscribed,
                     currentWeather = weather)
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(R.string.could_not_fetch_current_weather)))
                 analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName), "Is refreshing: $refresh")
                 updateMethod(CustomResult.Error)
@@ -109,18 +113,21 @@ class HomeViewModel(
                 isLimitReached = isLimitReached,
                 isSubscribed = isSubscribed,
                 currentWeather = currentWeather)
+            if (!isCurrent()) return
             // add timestamp only if current weather fetch and suggestions generation are successful
             // and if the limit is not reached
             if (!isLimitReached) homeRepository.recordTimestamp()
             analyticsManager.logEvent(event = FirebaseEvent.GENERATE_SUGGESTIONS,
                 showInterstitialAd = null,
                 "is_limit_reached" to isLimitReached.toString())
-            homeRepository.insertWeatherAndSuggestions(
+            if (!isLimitReached) homeRepository.insertWeatherAndSuggestions(
                 currentWeather = currentWeather,
                 suggestions = suggestions)
+            if (!isCurrent()) return
             _uiState.update { it.copy(suggestions = suggestions) }
             updateSuggestionsGenerationResult(CustomResult.Success)
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             val message = com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_generate_suggestions)
             _uiState.update { it.copy(suggestionsError = message) }
             _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(message)))

@@ -36,11 +36,11 @@ internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
 
     override suspend fun generate(generationOptions: GenerationOptions): String = priority.home {
         store.withTextEngine { engine ->
-        engine.answer(
-            generationOptions.systemInstructions + "\nReturn only JSON with three string arrays: " +
-                "recommendedActivities, unrecommendedActivities, whatToBring. Give 1-2 short items in each.",
-            generationOptions.prompt, 192
-        )
+            engine.answer(
+                generationOptions.systemInstructions + "\nReturn only JSON with three string arrays: " +
+                    "recommendedActivities, unrecommendedActivities, whatToBring. Give 1-2 short items in each.",
+                generationOptions.prompt, 192
+            )
         }
     }
 

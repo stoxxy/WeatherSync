@@ -1,0 +1,71 @@
+package com.weathersync.features.home.data.db
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import com.weathersync.features.home.data.CurrentWeather
+import com.weathersync.features.home.data.Suggestions
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@androidx.room.Database(entities = [HomeSnapshot::class], version = 1, exportSchema = false)
+internal abstract class AccountWeatherDB : androidx.room.RoomDatabase() {
+    abstract fun homeSnapshots(): HomeSnapshotDao
+}
+
+internal class HomeContext(private val read: () -> String?) {
+    fun token() = read()
+}
+
+interface HomeCache {
+    suspend fun getWeather(): CurrentWeather?
+    suspend fun getSuggestions(): Suggestions?
+    suspend fun readSnapshot(): Pair<CurrentWeather, Suggestions?>?
+    suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions)
+}
+
+@Entity
+data class HomeSnapshot(
+    @PrimaryKey val owner: String,
+    val contextKey: String,
+    val weather: String,
+    val suggestions: String
+)
+
+@Dao
+interface HomeSnapshotDao {
+    @Query("SELECT * FROM HomeSnapshot WHERE owner = :owner")
+    suspend fun get(owner: String): HomeSnapshot?
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(snapshot: HomeSnapshot)
+}
+
+/** The owner is captured when the feature is created, including for writes finishing after sign-out. */
+internal class AccountHomeCache(
+    private val dao: HomeSnapshotDao,
+    private val owner: String?,
+    private val contextKey: () -> String?
+) : HomeCache {
+    private val originalKey = contextKey()
+
+    override suspend fun readSnapshot(): Pair<CurrentWeather, Suggestions?>? {
+        val key = contextKey() ?: return null
+        val row = owner?.let { dao.get(it) } ?: return null
+        return runCatching {
+            val weather = Json.decodeFromString<CurrentWeather>(row.weather)
+            val suggestions = if (key == row.contextKey) Json.decodeFromString<Suggestions>(row.suggestions) else null
+            weather to suggestions
+        }.getOrNull()
+    }
+
+    override suspend fun getWeather() = readSnapshot()?.first
+    override suspend fun getSuggestions() = readSnapshot()?.second
+
+    override suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions) {
+        if (owner == null || originalKey == null || originalKey != contextKey()) return
+        dao.put(HomeSnapshot(owner, originalKey, Json.encodeToString(weather), Json.encodeToString(suggestions)))
+    }
+}

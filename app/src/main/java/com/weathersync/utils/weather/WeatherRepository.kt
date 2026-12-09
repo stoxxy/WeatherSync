@@ -20,7 +20,7 @@ interface WeatherRepository {
     val timezone: ZoneId
         get() = ZoneId.systemDefault()
 
-    fun getHttpClient(engine: HttpClientEngine, networkLogging: Boolean = true) =
+    fun getHttpClient(engine: HttpClientEngine, networkLogging: Boolean = false) =
         HttpClient(engine) {
             expectSuccess = true
             if (networkLogging) install(Logging)

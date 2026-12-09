@@ -77,7 +77,7 @@ class ActivityPlanningUITests {
                 uiContent = {
                     ActivityPlanningScreen(viewModel = viewModel)
                 }) {
-                performActivityPlanning()
+                performActivityPlanning(expectGeneration = false)
 
                 // post advancement checks
                 onNodeWithText(activityPlanningSuggestions).assertDoesNotExist()
@@ -102,7 +102,7 @@ class ActivityPlanningUITests {
                 uiContent = {
                     ActivityPlanningScreen(viewModel = viewModel)
                 }) {
-                performActivityPlanning()
+                performActivityPlanning(expectGeneration = false)
 
                 // post advancement checks
                 onNodeWithText(activityPlanningSuggestions).assertDoesNotExist()
@@ -219,7 +219,7 @@ class ActivityPlanningUITests {
         }
     }
 
-    private fun TestScope.performActivityPlanning(error: String? = null) {
+    private fun TestScope.performActivityPlanning(error: String? = null, expectGeneration: Boolean = true) {
         composeRule.apply {
             val inputText = "Some text"
             val textField = onNodeWithTag("ActivityTextField")
@@ -228,9 +228,12 @@ class ActivityPlanningUITests {
             textField.assertIsDisplayed().performTextReplacement(inputText)
 
             // post click check
-            button.performClick().assertIsNotDisplayed()
-            onNodeWithText(getString(R.string.planning_activities)).assertIsDisplayed()
-            onNodeWithTag("ActivityPlannerProgress").assertIsDisplayed()
+            button.performClick()
+            if (expectGeneration) {
+                button.assertIsNotDisplayed()
+                onNodeWithText(getString(R.string.planning_activities)).assertIsDisplayed()
+                onNodeWithTag("ActivityPlannerProgress").assertIsDisplayed()
+            }
 
             activityPlanningBaseRule.advance(this@performActivityPlanning)
 
@@ -257,7 +260,7 @@ class ActivityPlanningUITests {
             uiContent = {
                 ActivityPlanningScreen(viewModel = activityPlanningBaseRule.viewModel)
             }) {
-            performActivityPlanning()
+            performActivityPlanning(expectGeneration = false)
 
             // post advancement checks
             onNodeWithText(activityPlanningBaseRule.activityPlanningSuggestions).assertIsNotDisplayed()

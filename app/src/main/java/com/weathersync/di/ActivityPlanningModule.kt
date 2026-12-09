@@ -19,7 +19,10 @@ val activityPlanningModule = module {
     single { LocalPlannerStore(androidContext()) }
     factory { LocalPlannerViewModel(get(), get()) }
     factory {
+        val auth = FirebaseAuth.getInstance()
+        val owner = auth.currentUser?.uid
         ActivityPlanningViewModel(
+            isCurrent = { owner != null && owner == auth.currentUser?.uid },
             activityPlanningRepository = get(),
             analyticsManager = get(),
             nextUpdateTimeFormatter = get(),
@@ -45,14 +48,15 @@ val activityPlanningModule = module {
     }
     factory {
         val store = get<LocalPlannerStore>()
+        val auth = FirebaseAuth.getInstance()
+        val owner = auth.currentUser?.uid
         ForecastRepository(
             engine = CIO.create(),
             locationClient = get(),
             weatherUnitsManager = get()
         ).apply {
             saveSnapshot = { data, days ->
-                val owner = FirebaseAuth.getInstance().currentUser?.uid
-                if (owner != null) store.saveForecast(SavedForecast(data, data.locality, ZoneId.systemDefault().id, Instant.now(), days, owner))
+                if (owner != null && auth.currentUser?.uid == owner) store.saveForecast(SavedForecast(data, data.locality, ZoneId.systemDefault().id, Instant.now(), days, owner))
             }
         }
     }

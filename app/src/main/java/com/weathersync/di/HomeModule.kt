@@ -2,12 +2,17 @@ package com.weathersync.di
 
 import android.location.Geocoder
 import androidx.room.Room
+import com.google.firebase.auth.FirebaseAuth
+import com.weathersync.features.home.data.db.AccountHomeCache
+import com.weathersync.features.home.data.db.HomeCache
+import com.weathersync.features.home.data.db.AccountWeatherDB
+import com.weathersync.features.home.data.db.HomeContext
+import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.google.android.gms.location.LocationServices
 import com.weathersync.features.home.domain.HomeAIRepository
 import com.weathersync.features.home.domain.HomeRepository
 import com.weathersync.utils.weather.LocationClient
 import com.weathersync.features.home.domain.WeatherUpdater
-import com.weathersync.features.home.data.db.CurrentWeatherLocalDB
 import com.weathersync.features.home.presentation.HomeViewModel
 import com.weathersync.features.home.domain.CurrentWeatherRepository
 import io.ktor.client.engine.cio.CIO
@@ -17,11 +22,15 @@ import java.time.Clock
 import java.util.Locale
 
 val homeModule = module {
-    factory { HomeViewModel(
+    factory {
+        val scope = get<HomeContext>()
+        val start = scope.token()
+        HomeViewModel(
         homeRepository = get(),
         analyticsManager = get(),
         nextUpdateTimeFormatter = get(),
-        subscriptionInfoDatastore = get()
+        subscriptionInfoDatastore = get(),
+        isCurrent = { start != null && scope.token() == start }
     ) }
     factory { HomeRepository(
         limitManager = get(),
@@ -43,11 +52,23 @@ val homeModule = module {
         aiClientProvider = get(),
         currentWeatherDAO = get()
     ) }
-    single { Room.databaseBuilder(
-        androidContext(),
-        CurrentWeatherLocalDB::class.java,
-        "current_weather_database"
-    ).fallbackToDestructiveMigration().build()
-        .currentWeatherDao() }
+    single {
+        val auth = FirebaseAuth.getInstance()
+        val model = get<LocalPlannerStore>()
+        val prefs = androidContext().getSharedPreferences("home-unit-revisions", android.content.Context.MODE_PRIVATE)
+        HomeContext {
+            auth.currentUser?.uid?.let { uid ->
+                listOf(uid, Locale.getDefault().toLanguageTag(), prefs.getLong(uid, 0), model.modelRevision()).joinToString("|")
+            }
+        }
+    }
+    factory<HomeCache> {
+        val context = get<HomeContext>()
+        val owner = FirebaseAuth.getInstance().currentUser?.uid
+        AccountHomeCache(get<AccountWeatherDB>().homeSnapshots(), owner) {
+            context.token()?.takeIf { FirebaseAuth.getInstance().currentUser?.uid == owner }
+        }
+    }
+    single { Room.databaseBuilder(androidContext(), AccountWeatherDB::class.java, "home_snapshots").build() }
     single { WeatherUpdater(clock = Clock.systemDefaultZone(), minutes = 60) }
 }

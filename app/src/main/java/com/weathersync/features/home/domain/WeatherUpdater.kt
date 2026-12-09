@@ -12,9 +12,9 @@ class WeatherUpdater(
     fun isLocalWeatherFresh(time: String): Boolean {
         val formatter = DateTimeFormatter.ISO_DATE_TIME
         val currDate = LocalDateTime.now(clock)
-        val formattedInputTime = LocalDateTime.parse(time, formatter)
+        val formattedInputTime = runCatching { LocalDateTime.parse(time, formatter) }.getOrNull() ?: return false
         val duration = Duration.between(formattedInputTime, currDate)
-        val isFresh = duration.toMinutes() < minutes
+        val isFresh = !duration.isNegative && duration.toMinutes() < minutes
         return isFresh
     }
 }

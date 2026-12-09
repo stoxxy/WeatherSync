@@ -22,14 +22,14 @@ enum class ForecastDays(val days: Int) {
 class ForecastRepository(
     engine: HttpClientEngine,
     private val locationClient: LocationClient,
-    networkLogging: Boolean = true,
+    networkLogging: Boolean = false,
     private val selectedUnits: suspend () -> SelectedWeatherUnits
 ): WeatherRepository {
     constructor(
         engine: HttpClientEngine,
         locationClient: LocationClient,
         weatherUnitsManager: WeatherUnitsManager
-    ) : this(engine, locationClient, true, weatherUnitsManager::getUnits)
+    ) : this(engine, locationClient, false, weatherUnitsManager::getUnits)
 
     private val httpClient = getHttpClient(engine, networkLogging)
 

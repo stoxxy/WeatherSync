@@ -2,7 +2,7 @@ package com.weathersync.features.home.domain
 
 import com.weathersync.features.home.data.CurrentOpenMeteoWeather
 import com.weathersync.features.home.data.CurrentWeather
-import com.weathersync.features.home.data.db.CurrentWeatherDAO
+import com.weathersync.features.home.data.db.HomeCache
 import com.weathersync.features.settings.data.WeatherUnit
 import com.weathersync.utils.weather.LocationClient
 import com.weathersync.utils.weather.WeatherUnitsManager
@@ -14,7 +14,7 @@ import io.ktor.client.request.get
 class CurrentWeatherRepository(
     engine: HttpClientEngine,
     private val locationClient: LocationClient,
-    private val currentWeatherDAO: CurrentWeatherDAO,
+    private val currentWeatherDAO: HomeCache,
     private val weatherUnitsManager: WeatherUnitsManager
     ): WeatherRepository {
     private val httpClient = getHttpClient(engine)
@@ -47,7 +47,6 @@ class CurrentWeatherRepository(
         )
         return currentWeather
     }
-    suspend fun insertWeather(currentWeather: CurrentWeather) = currentWeatherDAO.insertWeather(currentWeather)
     private fun convertTemperature(temp: Double, from: String, to: String): Double {
         return when (from to to) {
             WeatherUnit.Temperature.Celsius.unitName to WeatherUnit.Temperature.Fahrenheit.unitName -> (temp * 9 / 5) + 32
