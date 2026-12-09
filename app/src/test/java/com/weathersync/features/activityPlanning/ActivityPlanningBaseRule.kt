@@ -122,10 +122,8 @@ class ActivityPlanningBaseRule: TestWatcher() {
             statusCode = httpStatusCode,
             responseValue = generatedContent ?: ""
         )
-        return ActivityPlanningAIRepository(
-            aiClientProvider = aiClientProvider,
-            is24HourFormat = true
-        )
+        val reference = com.weathersync.features.activityPlanning.domain.CloudPlanningReference(aiClientProvider, true)
+        return ActivityPlanningAIRepository(reference::generateRecommendations)
     }
     fun setupForecastRepository(
         units: List<WeatherUnit> = fetchedWeatherUnits,

@@ -16,6 +16,10 @@ import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.weathersync.features.activityPlanning.data.OpenMeteoForecast
+import com.weathersync.features.activityPlanning.data.Forecast
+import com.weathersync.features.activityPlanning.data.toForecast
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -52,7 +56,8 @@ internal data class SavedForecast(
     val zone: String,
     @Serializable(with = InstantAsStringSerializer::class)
     val fetchedAt: Instant,
-    val days: Int
+    val days: Int,
+    val owner: String? = null
 ) {
     fun isFresh(now: Instant = Instant.now()): Boolean {
         val age = Duration.between(fetchedAt, now)
@@ -106,7 +111,7 @@ internal class LocalPlannerStore(private val context: Context) {
 
     fun hasModel(): Boolean = modelFile.isFile && modelFile.length() > MODEL_HEADER.size
 
-    suspend fun importModel(uri: Uri) = withContext(Dispatchers.IO) {
+    suspend fun importModel(uri: Uri): Unit = withContext(Dispatchers.IO) {
         lock.withLock {
             val temporary = File(context.noBackupFilesDir, "planner-${System.currentTimeMillis()}.importing")
             var installed = false
@@ -134,6 +139,20 @@ internal class LocalPlannerStore(private val context: Context) {
             if (!forecastFile.isFile) return@withLock null
             runCatching { json.decodeFromString<SavedForecast>(forecastFile.readText()) }.getOrNull()
         }
+    }
+
+    suspend fun savedPlan(days: Int, owner: String?): Pair<String, Forecast>? {
+        val saved = readForecast() ?: return null
+        val zone = ZoneId.systemDefault()
+        if (owner == null || saved.owner != owner || saved.zone != zone.id || saved.days > days) return null
+        val now = LocalDateTime.now(zone)
+        if (saved.fetchedAt.isAfter(Instant.now()) ||
+            saved.data.hourly.time.none { LocalDateTime.parse(it) >= now }) return null
+        val display = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(java.util.Locale.getDefault())
+        val data = saved.data.copy(locality = saved.locality, hourly = saved.data.hourly.copy(
+            time = saved.data.hourly.time.map { LocalDateTime.parse(it).format(display) }))
+        val label = "${saved.locality} · ${LocalDateTime.ofInstant(saved.fetchedAt, zone).format(display)}"
+        return label to data.toForecast(saved.days)
     }
 
     suspend fun saveForecast(snapshot: SavedForecast) = withContext(Dispatchers.IO) {

@@ -20,6 +20,16 @@ interface CurrentWeatherDAO {
     @Query("SELECT * FROM Suggestions")
     suspend fun getSuggestions(): Suggestions?
 
+    @androidx.room.Transaction
+    suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions) {
+        insertWeather(weather)
+        insertSuggestions(suggestions)
+    }
+
+    @androidx.room.Transaction
+    suspend fun readSnapshot(): Pair<CurrentWeather, Suggestions?>? =
+        getWeather()?.let { it to getSuggestions() }
+
     @Query("DELETE FROM CURRENTWEATHER")
     suspend fun deleteWeather()
     @Query("DELETE FROM SUGGESTIONS")

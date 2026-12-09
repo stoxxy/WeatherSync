@@ -50,6 +50,7 @@ class ActivityPlanningViewModel(
         when (intent) {
             is ActivityPlanningIntent.RefreshLimits -> refreshLimits()
             is ActivityPlanningIntent.GenerateRecommendations -> generateRecommendations()
+            is ActivityPlanningIntent.UseSaved -> _uiState.update { it.copy(useSaved = intent.selected) }
             is ActivityPlanningIntent.Input -> performInput(intent.text)
             is ActivityPlanningIntent.NavigateToPremium -> viewModelScope.launch {
                 _uiEvent.emit(ActivityPlanningUIEvent.NavigateToPremium)
@@ -62,6 +63,8 @@ class ActivityPlanningViewModel(
             try {
                 updateLimitsRefreshResult(CustomResult.InProgress)
                 val isSubscribed = activityPlanningRepository.isSubscribed()
+                val saved = activityPlanningRepository.cachedForecast(isSubscribed)
+                _uiState.update { it.copy(savedLabel = saved?.first) }
                 val limit = activityPlanningRepository.calculateLimit(isSubscribed = isSubscribed)
                 if (limit.isReached) analyticsManager.logEvent(FirebaseEvent.ACTIVITY_PLANNING_LIMIT,
                     showInterstitialAd = null,
@@ -95,7 +98,17 @@ class ActivityPlanningViewModel(
                     formattedNextGenerationTime = formattedNextGenerationTime) }
 
                 if (!limit.isReached) {
-                    val forecast = activityPlanningRepository.getForecast(isSubscribed = isSubscribed)
+                    val state = _uiState.value
+                    val forecast = if (state.useSaved) {
+                        val snapshot = activityPlanningRepository.cachedForecast(isSubscribed)
+                        require(snapshot != null && snapshot.first == state.savedLabel) { "Saved forecast changed" }
+                        snapshot.second
+                    } else {
+                        activityPlanningRepository.getForecast(isSubscribed = isSubscribed).also {
+                            val saved = activityPlanningRepository.cachedForecast(isSubscribed)
+                            _uiState.update { current -> current.copy(savedLabel = saved?.first) }
+                        }
+                    }
                     val suggestions = activityPlanningRepository.generateRecommendations(
                         activity = input,
                         isSubscribed = isSubscribed,
@@ -130,6 +143,8 @@ class ActivityPlanningViewModel(
         _uiState.update { it.copy(generationResult = result) }
 }
 data class ActivityPlanningUIState(
+    val savedLabel: String? = null,
+    val useSaved: Boolean = false,
     val activityTextFieldState: TextFieldState = TextFieldState(),
     val limit: Limit = Limit(isReached = true),
     val formattedNextGenerationTime: String? = null,

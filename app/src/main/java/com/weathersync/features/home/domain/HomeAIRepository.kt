@@ -36,6 +36,10 @@ class HomeAIRepository(
             .all { items -> items.isNotEmpty() && items.all(String::isNotBlank) }) { "Incomplete local suggestions" }
         return suggestions
     }
+    suspend fun cachedSnapshot() = currentWeatherDAO.readSnapshot()
+    suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions) =
+        currentWeatherDAO.saveSnapshot(weather, suggestions)
+
     suspend fun insertSuggestions(suggestions: Suggestions) = currentWeatherDAO.insertSuggestions(suggestions)
     private fun constructSuggestionsPrompt(currentWeather: CurrentWeather) =
         """Temperature: ${currentWeather.temp} ${currentWeather.tempUnit},

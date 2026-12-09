@@ -21,13 +21,18 @@ class ActivityPlanningRepository(
     private val subscriptionManager: SubscriptionManager,
     private val forecastRepository: ForecastRepository,
     private val activityPlanningGeminiRepository: ActivityPlanningAIRepository,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val cached: suspend (Int) -> Pair<String, Forecast>? = { null }
 ) {
     suspend fun isSubscribed() = subscriptionManager.initBillingClient()
     suspend fun calculateLimit(isSubscribed: IsSubscribed) =
         limitManager.calculateLimit(
             isSubscribed = isSubscribed,
             generationType = GenerationType.ActivityRecommendations)
+
+    suspend fun cachedForecast(isSubscribed: IsSubscribed) = withContext(dispatcher) {
+        cached(if (isSubscribed) ForecastDays.PREMIUM.days else ForecastDays.REGULAR.days)
+    }
 
     suspend fun recordTimestamp() = limitManager.recordTimestamp(GenerationType.ActivityRecommendations)
 

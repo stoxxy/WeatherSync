@@ -31,11 +31,11 @@ class HomeRepository(
         withContext(dispatcher) {
             currentWeatherRepository.getCurrentWeather(isLimitReached)
         }
+    suspend fun cachedSnapshot() = withContext(dispatcher) { homeAIRepository.cachedSnapshot() }
     suspend fun insertWeatherAndSuggestions(
         currentWeather: CurrentWeather,
         suggestions: Suggestions) = withContext(dispatcher) {
-        currentWeatherRepository.insertWeather(currentWeather)
-        homeAIRepository.insertSuggestions(suggestions)
+        homeAIRepository.saveSnapshot(currentWeather, suggestions)
     }
     suspend fun generateSuggestions(
         isLimitReached: Boolean,

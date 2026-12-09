@@ -63,6 +63,11 @@ class HomeViewModel(
         updateMethod(CustomResult.InProgress)
         viewModelScope.launch {
             try {
+                if (!refresh && uiState.value.currentWeather == null) {
+                    homeRepository.cachedSnapshot()?.let { (weather, suggestions) ->
+                        _uiState.update { it.copy(currentWeather = weather, suggestions = suggestions, showingSavedWeather = true) }
+                    }
+                }
                 val isSubscribed = homeRepository.isSubscribed()
 
                 val limit = homeRepository.calculateLimit(isSubscribed = isSubscribed, refresh = refresh)
@@ -78,7 +83,7 @@ class HomeViewModel(
                 analyticsManager.logEvent(event = FirebaseEvent.FETCH_CURRENT_WEATHER,
                     showInterstitialAd = !isSubscribed,
                     "is_limit_reached" to limit.isReached.toString())
-                _uiState.update { it.copy(currentWeather = weather,
+                _uiState.update { it.copy(currentWeather = weather, showingSavedWeather = limit.isReached,
                     suggestions = it.suggestions.takeIf { _ -> it.currentWeather == weather }) }
 
                 updateMethod(CustomResult.Success)
@@ -131,6 +136,7 @@ class HomeViewModel(
 }
 data class HomeUIState(
     val currentWeather: CurrentWeather? = null,
+    val showingSavedWeather: Boolean = false,
     val suggestions: Suggestions? = null,
     val limit: Limit = Limit(isReached = true),
     val formattedNextUpdateTime: String? = null,

@@ -93,11 +93,7 @@ fun ActivityPlanningScreen(
 }
 
 /**
- * Production activity-planning flow. It keeps the original screen layout but delegates weather
- * preprocessing and recommendation generation to the on-device LiteRT-LM implementation.
- *
- * The cloud implementation above remains available for regression tests and thesis comparison,
- * but production navigation deliberately resolves this no-argument overload.
+ * Experimental screen retained for comparison with the original planner.
  */
 @Composable
 internal fun ActivityPlanningScreen(
@@ -294,6 +290,7 @@ internal fun OnDeviceActivityPlanningScreenContent(
                         keyboardController?.hide()
                         onGenerate()
                     }
+                    is ActivityPlanningIntent.UseSaved,
                     ActivityPlanningIntent.NavigateToPremium,
                     ActivityPlanningIntent.RefreshLimits -> Unit
                 }
@@ -356,6 +353,14 @@ fun ActivityPlanningScreenContent(
             formattedNextGenerationTime?.let {
                 NextGenerationComponent(nextUpdateTime = stringResource(id = R.string.next_generation_available_at, it)) {
                     if (showBannerAds == true) UpgradeToPremium(onClick = { onIntent(ActivityPlanningIntent.NavigateToPremium) })
+                }
+            }
+            uiState.savedLabel?.let { label ->
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(checked = uiState.useSaved,
+                        enabled = !uiState.generationResult.isInProgress(),
+                        onCheckedChange = { onIntent(ActivityPlanningIntent.UseSaved(it)) })
+                    Text(stringResource(R.string.local_use_snapshot, label))
                 }
             }
             PlanYourActivityComposable(

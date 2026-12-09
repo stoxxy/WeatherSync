@@ -15,6 +15,7 @@ import kotlinx.coroutines.ensureActive
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Locale
 
 internal fun localErrorResource(error: Exception, fallback: Int): Int = when (error) {
     is com.weathersync.features.activityPlanning.local.MissingLocalModel -> com.weathersync.R.string.local_model_setup
@@ -37,7 +38,7 @@ internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
         val rows = forecast.forecast
         val now = LocalDateTime.now()
         val formatter = DateTimeFormatter.ofPattern(if (use24h) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd hh:mm a")
-        val displayFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
+        val displayFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(Locale.getDefault())
         val times = rows.map { LocalDateTime.parse(it.time.value.toString(), displayFormat) }
         val candidates = rows.indices.filter { times[it] >= now.withMinute(0).withSecond(0).withNano(0) }
         require(candidates.isNotEmpty()) { "Forecast has expired" }
@@ -57,20 +58,13 @@ internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
                         "Return NONE for no suitable hour or invalid request. Return only IDs separated by commas.",
                     "$heading\n$columns\n${table(ids)}", 24, pattern
                 )
-                if (answer == "NONE") return emptyList()
-                return answer.split(',').map { it.trim().toInt() }.distinct().also { selected ->
-                    require(selected.size in 1..3 && selected.all { it in ids })
-                }
+                return parseForecastSelection(answer, ids)
             }
-            var pool = candidates
-            while (pool.size > 12) {
-                pool = pool.chunked(12).flatMap { shortlist(it) }
-            }
-            val chosen = if (pool.isEmpty()) emptyList() else shortlist(pool)
+            val chosen = rankForecastHours(candidates, ::shortlist)
             if (chosen.isEmpty()) {
                 engine.answer("Explain briefly in the language of the request that there is no suitable forecast hour. Do not invent conditions.", heading, 64)
             } else {
-                chosen.joinToString("\n\n") { id ->
+                chosen.map { id ->
                     val reason = engine.answer(
                         "Give one brief reason for doing this activity in the supplied conditions. Use the request's language. " +
                             "Describe the conditions qualitatively. The app supplies exact dates and numbers.",
@@ -78,7 +72,7 @@ internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
                     )
                     val w = rows[id]
                     "${times[id].format(formatter)} · ${w.temp.value} ${w.temp.unit} · ${w.windSpeed.value} ${w.windSpeed.unit} · ${w.precipProb.value}%\n$reason"
-                }
+                }.joinToString("\n\n")
             }
         }
     }

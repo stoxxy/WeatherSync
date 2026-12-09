@@ -16,16 +16,28 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Configure an isolated build-only Firebase project
+      - name: Configure Firebase for the full app build
+        env:
+          APP_CONFIG: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           python3 - <<'PY'
-          import json, pathlib
+          import base64, json, os, pathlib
+          if os.environ.get("APP_CONFIG"):
+              pathlib.Path("app/google-services.json").write_bytes(base64.b64decode(os.environ["APP_CONFIG"]))
+              with open(os.environ["GITHUB_ENV"], "a") as out:
+                  print("APP_CONFIGURED=true", file=out)
+              raise SystemExit(0)
           project = {"project_number":"1234567890","project_id":"weathersync-ci","storage_bucket":"weathersync-ci.appspot.com"}
           client = {"client_info":{"mobilesdk_app_id":"1:1234567890:android:0123456789abcdef","android_client_info":{"package_name":"com.weathersync"}},"api_key":[{"current_key":"ci-placeholder"}]}
           pathlib.Path("app/google-services.json").write_text(json.dumps({"project_info":project,"client":[client],"configuration_version":"1"}))
           PY
       - name: Compile app and tests, then run unit tests
         run: bash gradlew --no-daemon assembleDebug compileDebugUnitTestKotlin testDebugUnitTest
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && env.APP_CONFIGURED == 'true' && hashFiles('app/build/outputs/apk/debug/*.apk') != '' }}
+        with:
+          name: WeatherSync-local-ai-debug
+          path: app/build/outputs/apk/debug/*.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

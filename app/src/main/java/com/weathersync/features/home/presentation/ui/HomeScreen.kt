@@ -90,18 +90,21 @@ fun HomeScreenContent(
                     if (showBannerAds == true) UpgradeToPremium(onClick = { onIntent(HomeIntent.NavigateToPremium) })
                 }
             }
+            if (uiState.showingSavedWeather) {
+                Text(stringResource(R.string.local_saved_conditions, uiState.currentWeather?.time.orEmpty()))
+            }
             CurrentWeatherComposable(
                 weather = uiState.currentWeather,
-                isFetchInProgress = listOf(uiState.currentWeatherFetchResult, uiState.currentWeatherRefreshResult).any { it.isInProgress() })
+                isFetchInProgress = uiState.currentWeather == null && listOf(uiState.currentWeatherFetchResult, uiState.currentWeatherRefreshResult).any { it.isInProgress() })
             RecommendedActivitiesComposable(
                 recommendedActivities = suggestions?.recommendedActivities,
                 unrecommendedActivities = suggestions?.unrecommendedActivities,
-                isGenerationSuccessful = uiState.suggestionsGenerationResult.isSuccess()
+                isGenerationSuccessful = suggestions != null || uiState.suggestionsGenerationResult.isSuccess()
             )
             if (showBannerAds == true) BannerAdView(adBannerType = AdBannerType.Home)
             WhatToWearComposable(
                 recommendations = suggestions?.whatToBring,
-                isGenerationSuccessful = uiState.suggestionsGenerationResult.isSuccess()
+                isGenerationSuccessful = suggestions != null || uiState.suggestionsGenerationResult.isSuccess()
             )
         }
     }

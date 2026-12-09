@@ -34,6 +34,8 @@
     <string name="could_not_refresh_limits">Could not refresh limits</string>
 
     <string name="local_importing_model">Importing local model…</string>
+    <string name="local_use_snapshot">Use saved forecast · %1$s</string>
+    <string name="local_saved_conditions">Saved weather · %1$s</string>
     <string name="local_model_setup">Import a .litertlm model in Settings to generate recommendations.</string>
     <string name="local_import_model">Import .litertlm model</string>
     <string name="local_replace_model">Replace local model</string>
