@@ -243,6 +243,8 @@ internal class LocalPlannerStore(private val context: Context) {
         lock.withLock {
             if (!hasModel()) throw MissingLocalModel()
             requireMemoryHeadroom()
+            ExperimentalFlags.enableBenchmark = com.weathersync.BuildConfig.DEBUG
+            val started = SystemClock.elapsedRealtime()
             val engine = Engine(EngineConfig(
                 modelPath = modelFile.absolutePath,
                 backend = Backend.CPU(),
@@ -251,8 +253,16 @@ internal class LocalPlannerStore(private val context: Context) {
             ))
             try {
                 engine.initialize()
+                if (com.weathersync.BuildConfig.DEBUG) android.util.Log.i("WeatherSyncAI",
+                    "CPU initMs=${SystemClock.elapsedRealtime() - started} modelBytes=${modelFile.length()}")
                 block(engine)
+            } catch (e: OutOfMemoryError) {
+                throw IllegalStateException("Local inference exhausted memory", e)
+            } catch (e: LinkageError) {
+                throw IllegalStateException("Local inference runtime unavailable", e)
             } finally {
+                if (com.weathersync.BuildConfig.DEBUG) android.util.Log.i("WeatherSyncAI",
+                    "requestMs=${SystemClock.elapsedRealtime() - started} sampledPssKiB=${Debug.getPss()}")
                 if (engine.isInitialized()) engine.close()
             }
         }

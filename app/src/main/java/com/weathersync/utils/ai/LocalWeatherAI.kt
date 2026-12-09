@@ -89,6 +89,11 @@ internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
         return createConversation(config).use { conversation ->
             val message = if (pattern == null) conversation.sendMessage(prompt)
                 else conversation.sendMessage(prompt, responseFormat = ResponseFormat.regex(pattern))
+            if (com.weathersync.BuildConfig.DEBUG) {
+                val metrics = conversation.getBenchmarkInfo()
+                android.util.Log.i("WeatherSyncAI", "firstTokenSec=${metrics.timeToFirstTokenInSecond} " +
+                    "inputTokens=${metrics.lastPrefillTokenCount} outputTokens=${metrics.lastDecodeTokenCount}")
+            }
             message.toString().trim().also { require(it.isNotBlank()) { "The local model returned empty text" } }
         }
     }

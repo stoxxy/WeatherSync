@@ -102,6 +102,7 @@ class HomeViewModel(
         isLimitReached: Boolean,
         isSubscribed: IsSubscribed,
         currentWeather: CurrentWeather) {
+        _uiState.update { it.copy(suggestionsError = null) }
         updateSuggestionsGenerationResult(CustomResult.InProgress)
         try {
             val suggestions = homeRepository.generateSuggestions(
@@ -120,7 +121,9 @@ class HomeViewModel(
             _uiState.update { it.copy(suggestions = suggestions) }
             updateSuggestionsGenerationResult(CustomResult.Success)
         } catch (e: Exception) {
-            _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_generate_suggestions))))
+            val message = com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_generate_suggestions)
+            _uiState.update { it.copy(suggestionsError = message) }
+            _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(message)))
             analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName))
             updateSuggestionsGenerationResult(CustomResult.Error)
         }
@@ -137,6 +140,7 @@ class HomeViewModel(
 data class HomeUIState(
     val currentWeather: CurrentWeather? = null,
     val showingSavedWeather: Boolean = false,
+    val suggestionsError: Int? = null,
     val suggestions: Suggestions? = null,
     val limit: Limit = Limit(isReached = true),
     val formattedNextUpdateTime: String? = null,

@@ -96,13 +96,14 @@ fun HomeScreenContent(
             CurrentWeatherComposable(
                 weather = uiState.currentWeather,
                 isFetchInProgress = uiState.currentWeather == null && listOf(uiState.currentWeatherFetchResult, uiState.currentWeatherRefreshResult).any { it.isInProgress() })
-            RecommendedActivitiesComposable(
+            uiState.suggestionsError?.let { Text(stringResource(it)) }
+            if (uiState.suggestionsError == null || suggestions != null) RecommendedActivitiesComposable(
                 recommendedActivities = suggestions?.recommendedActivities,
                 unrecommendedActivities = suggestions?.unrecommendedActivities,
                 isGenerationSuccessful = suggestions != null || uiState.suggestionsGenerationResult.isSuccess()
             )
             if (showBannerAds == true) BannerAdView(adBannerType = AdBannerType.Home)
-            WhatToWearComposable(
+            if (uiState.suggestionsError == null || suggestions != null) WhatToWearComposable(
                 recommendations = suggestions?.whatToBring,
                 isGenerationSuccessful = suggestions != null || uiState.suggestionsGenerationResult.isSuccess()
             )

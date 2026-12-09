@@ -5,10 +5,6 @@ import com.google.firebase.auth.FirebaseAuth
 import com.weathersync.features.activityPlanning.local.SavedForecast
 import java.time.Instant
 import java.time.ZoneId
-import com.google.ai.client.generativeai.GenerativeModel
-import com.google.ai.client.generativeai.type.content
-import com.google.ai.client.generativeai.type.generationConfig
-import com.weathersync.BuildConfig
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningAIRepository
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningRepository
 import com.weathersync.features.activityPlanning.ForecastRepository
@@ -33,12 +29,13 @@ val activityPlanningModule = module {
     factory {
         val store = get<LocalPlannerStore>()
         ActivityPlanningRepository(
-        limitManager = get(),
-        subscriptionManager = get(),
-        forecastRepository = get(),
-        activityPlanningGeminiRepository = get(),
-        cached = { days -> store.savedPlan(days, FirebaseAuth.getInstance().currentUser?.uid) }
-    ) }
+            limitManager = get(),
+            subscriptionManager = get(),
+            forecastRepository = get(),
+            activityPlanningGeminiRepository = get(),
+            cached = { days -> store.savedPlan(days, FirebaseAuth.getInstance().currentUser?.uid) }
+        )
+    }
     factory {
         val ai = get<com.weathersync.utils.ai.LocalWeatherAI>()
         val context = androidContext()
@@ -60,15 +57,3 @@ val activityPlanningModule = module {
         }
     }
 }
-private fun getGenerativeModel(): GenerativeModel =
-    GenerativeModel(
-        modelName = "gemini-1.5-flash-latest",
-        apiKey = BuildConfig.GEMINI_API_KEY,
-        generationConfig = generationConfig {
-            maxOutputTokens = 800
-        },
-        systemInstruction = content { text(
-            """
-               """.trimMargin()
-        ) }
-    )

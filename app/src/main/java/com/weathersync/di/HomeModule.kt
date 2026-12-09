@@ -2,10 +2,7 @@ package com.weathersync.di
 
 import android.location.Geocoder
 import androidx.room.Room
-import com.google.ai.client.generativeai.GenerativeModel
-import com.google.ai.client.generativeai.type.generationConfig
 import com.google.android.gms.location.LocationServices
-import com.weathersync.BuildConfig
 import com.weathersync.features.home.domain.HomeAIRepository
 import com.weathersync.features.home.domain.HomeRepository
 import com.weathersync.utils.weather.LocationClient
@@ -54,12 +51,3 @@ val homeModule = module {
         .currentWeatherDao() }
     single { WeatherUpdater(clock = Clock.systemDefaultZone(), minutes = 60) }
 }
-
-private fun getGenerativeModel(): GenerativeModel =
-    GenerativeModel(
-        modelName = "gemini-1.5-flash-latest",
-        apiKey = BuildConfig.GEMINI_API_KEY,
-        generationConfig = generationConfig {
-            maxOutputTokens = 800
-        }
-    )
