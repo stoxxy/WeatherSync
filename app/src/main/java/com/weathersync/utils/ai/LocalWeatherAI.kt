@@ -40,8 +40,8 @@ internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
         val formatter = DateTimeFormatter.ofPattern(if (use24h) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd hh:mm a")
         val displayFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(Locale.getDefault())
         val times = rows.map { LocalDateTime.parse(it.time.value.toString(), displayFormat) }
-        val candidates = rows.indices.filter { times[it] >= now.withMinute(0).withSecond(0).withNano(0) }
-        require(candidates.isNotEmpty()) { "Forecast has expired" }
+        require(times.any { it >= now }) { "Forecast has expired" }
+        val candidates = requestedHours(activity, now, times)
         val heading = "Local time: ${now.withSecond(0).withNano(0)}. Place: ${forecast.locality}. Request: $activity"
         val unit = rows.first()
         val columns = "id,date/hour,temp(${unit.temp.unit}),wind(${unit.windSpeed.unit}),rain%,humidity%,WMO,visibility(${unit.visibility.unit})"

@@ -83,7 +83,7 @@ class ActivityPlanningViewModelTests {
         performActivityPlanning(this,
             isSubscribed = false,
             success = false,
-            message = status.description)
+            message = ClientRequestException::class.java.simpleName)
         activityPlanningBaseRule.assertUrlAndDatesAreCorrect()
     }
     @Test
@@ -164,9 +164,8 @@ class ActivityPlanningViewModelTests {
         }
         message?.let { m ->
             val exception = activityPlanningBaseRule.testHelper.exceptionSlot.captured
-            exception.apply { if (this is ClientRequestException) assertEquals(m, this.response.status.description)
-            else assertEquals(m, this.message)
-            }
+            assertEquals(m, exception.message)
+            assertEquals(null, exception.cause)
         }
     }
 }

@@ -15,6 +15,14 @@ class ForecastSelectionTest {
         assertEquals(listOf(165, 166, 167), chosen)
     }
 
+    @Test fun polishMinuteConstraintFiltersBeforeInference() {
+        val now = java.time.LocalDateTime.parse("2026-12-09T15:15")
+        val times = (0L until 49L).map { now.toLocalDate().atStartOfDay().plusHours(it) }
+        val candidates = requestedHours("Spacer jutro po 16:30", now, times)
+        assertEquals((41..47).toList(), candidates)
+        assertTrue(requestedHours("Spacer 2027-01-19", now, times).isEmpty())
+    }
+
     @Test fun noSuitableHoursEndsAfterFirstPass() = runTest {
         var calls = 0
         val chosen = rankForecastHours((0 until 48).toList()) {

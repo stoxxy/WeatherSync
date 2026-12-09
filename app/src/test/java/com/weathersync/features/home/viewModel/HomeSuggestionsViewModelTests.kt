@@ -43,9 +43,10 @@ class HomeSuggestionsViewModelTests {
             advance(this@runTest)
         }
         assertTrue(homeBaseRule.viewModel.uiState.value.currentWeather != null)
-        assertTrue(homeBaseRule.crashlyticsExceptionSlot.captured is ClientRequestException)
+        assertEquals(ClientRequestException::class.java.simpleName, homeBaseRule.crashlyticsExceptionSlot.captured.message)
         homeBaseRule.homeRepository.apply {
             coVerifyAll {
+                cachedSnapshot()
                 isSubscribed()
                 calculateLimit(isSubscribed = false,
                     refresh = false)
@@ -68,7 +69,7 @@ class HomeSuggestionsViewModelTests {
             advance(this@runTest)
         }
         assertEquals(getMockedWeather(fetchedWeatherUnits).toCurrentWeather(), homeBaseRule.viewModel.uiState.value.currentWeather)
-        assertTrue(homeBaseRule.crashlyticsExceptionSlot.captured is NullGeminiResponse)
+        assertEquals(NullGeminiResponse::class.java.simpleName, homeBaseRule.crashlyticsExceptionSlot.captured.message)
         homeBaseRule.homeRepository.apply {
             coVerify { isSubscribed() }
             coVerify { calculateLimit(isSubscribed = false, refresh = false) }
@@ -162,6 +163,7 @@ class HomeSuggestionsViewModelTests {
         assertEquals(null, homeBaseRule.viewModel.uiState.value.currentWeather)
         homeBaseRule.homeRepository.apply {
             coVerifyAll {
+                cachedSnapshot()
                 isSubscribed()
                 calculateLimit(isSubscribed = false,
                     refresh = false)

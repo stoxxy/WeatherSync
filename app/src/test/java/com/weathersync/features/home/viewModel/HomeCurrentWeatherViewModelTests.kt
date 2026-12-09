@@ -126,7 +126,7 @@ class HomeCurrentWeatherViewModelTests {
             setupHomeRepository(isSubscribed = false)
             setupViewModel()
         }
-        performErrorWeatherFetch(homeBaseRule.exception.message)
+        performErrorWeatherFetch(homeBaseRule.exception.javaClass.simpleName)
     }
     @Test
     fun fetchCurrentWeather_errorResponseStatus_error() = runTest {
@@ -136,7 +136,7 @@ class HomeCurrentWeatherViewModelTests {
             setupHomeRepository(isSubscribed = false)
             setupViewModel()
         }
-        performErrorWeatherFetch(status.description)
+        performErrorWeatherFetch(ClientRequestException::class.java.simpleName)
     }
     @Test
     fun fetchCurrentWeather_lastLocationException_error() = runTest {
@@ -145,19 +145,19 @@ class HomeCurrentWeatherViewModelTests {
             setupHomeRepository(isSubscribed = false)
             setupViewModel()
         }
-        performErrorWeatherFetch(homeBaseRule.exception.message)
+        performErrorWeatherFetch(homeBaseRule.exception.javaClass.simpleName)
     }
     private fun TestScope.performErrorWeatherFetch(message: String?) {
         homeBaseRule.viewModel.handleIntent(HomeIntent.GetCurrentWeather)
         homeBaseRule.advance(this)
         val exception = homeBaseRule.crashlyticsExceptionSlot.captured
-        exception.apply { if (this is ClientRequestException) assertEquals(message, this.response.status.description)
-        else assertEquals(message, this.message)
-        }
+        assertEquals(message, exception.message)
+        assertEquals(null, exception.cause)
 
         assertEquals(null, homeBaseRule.viewModel.uiState.value.currentWeather)
         homeBaseRule.homeRepository.apply {
             coVerifyAll {
+                cachedSnapshot()
                 isSubscribed()
                 calculateLimit(
                     isSubscribed = false,
