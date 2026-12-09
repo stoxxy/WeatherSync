@@ -14,6 +14,8 @@ import com.weathersync.features.home.domain.HomeAIRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import com.google.ai.edge.litertlm.ResponseFormat
+import kotlinx.serialization.json.*
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -26,6 +28,20 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(application = Application::class)
 class LocalAIWiringTest {
+    @Test fun homeSchemaRequiresEachRenderedSection() {
+        assertEquals(ResponseFormat.Type.JSON_OBJECT, homeAdviceFormat.type)
+        val schema = Json.parseToJsonElement(homeAdviceFormat.schemaOrPattern).jsonObject
+        val names = setOf("recommendedActivities", "unrecommendedActivities", "whatToBring")
+        assertEquals(names, schema.getValue("required").jsonArray.map { it.jsonPrimitive.content }.toSet())
+        assertEquals(names, schema.getValue("properties").jsonObject.keys)
+        assertEquals(JsonPrimitive(false), schema["additionalProperties"])
+        for (field in schema.getValue("properties").jsonObject.values) {
+            assertEquals(JsonPrimitive(1), field.jsonObject["minItems"])
+            assertEquals(JsonPrimitive(1), field.jsonObject["maxItems"])
+            assertEquals(JsonPrimitive("string"), field.jsonObject.getValue("items").jsonObject["type"])
+        }
+    }
+
     @Test fun freeAndPremiumRoutesUseOneLocalClient() = runTest {
         val model = mockk<LocalWeatherAI>()
         val weather = CurrentWeather(locality = "Wrocław", tempUnit = "°C", windSpeedUnit = "km/h",

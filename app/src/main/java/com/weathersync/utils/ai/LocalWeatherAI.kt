@@ -28,6 +28,19 @@ internal fun localErrorResource(error: Exception, fallback: Int): Int = when (er
     else -> fallback
 }
 
+// These are the three sections rendered by the Home screen.
+internal val homeAdviceFormat = run {
+    val itemList = mapOf("type" to "array", "minItems" to 1, "maxItems" to 1,
+        "items" to mapOf("type" to "string", "minLength" to 1, "maxLength" to 120))
+    val fields = listOf("recommendedActivities", "unrecommendedActivities", "whatToBring")
+    ResponseFormat.json(mapOf(
+        "type" to "object",
+        "properties" to fields.associateWith { itemList },
+        "required" to fields,
+        "additionalProperties" to false
+    ))
+}
+
 @OptIn(ExperimentalApi::class)
 internal class LocalWeatherAI(
     private val store: LocalPlannerStore,
@@ -39,9 +52,8 @@ internal class LocalWeatherAI(
     override suspend fun generate(generationOptions: GenerationOptions): String = priority.home {
         store.withTextEngine { engine ->
             engine.answer(
-                generationOptions.systemInstructions + "\nReturn only JSON with three string arrays: " +
-                    "recommendedActivities, unrecommendedActivities, whatToBring. Give 1-2 short items in each.",
-                generationOptions.prompt, 192
+                generationOptions.systemInstructions, generationOptions.prompt, generationOptions.maxOutputTokens,
+                format = homeAdviceFormat
             )
         }
     }
@@ -110,7 +122,7 @@ internal class LocalWeatherAI(
                 val line = "($choices)\\|[^\\r\\n|]+"
                 val reply = engine.answer(
                     directive, prompt, 144,
-                    "INVALID|NONE\\|[^\\r\\n|]+|$line(\\n$line){0,2}"
+                    ResponseFormat.regex("INVALID|NONE\\|[^\\r\\n|]+|$line(\\n$line){0,2}")
                 )
                 return@withTextEngine when {
                     reply == "INVALID" -> ""
@@ -125,7 +137,7 @@ internal class LocalWeatherAI(
                     "Select up to three distinct best hours for the request. Respect exact date, time and place. " +
                         "Return INVALID for an unintelligible activity, illegal activity or a different requested location. " +
                         "Return NONE if these hours do not suit the request. Otherwise return only IDs separated by commas.",
-                    "$heading\n$columns\n${table(ids)}", 24, pattern
+                    "$heading\n$columns\n${table(ids)}", 24, ResponseFormat.regex(pattern)
                 )
                 if (answer == "INVALID") throw InvalidActivity()
                 return parseForecastSelection(answer, ids)
@@ -154,14 +166,16 @@ internal class LocalWeatherAI(
 
     private class InvalidActivity : Exception()
 
-    private suspend fun Engine.answer(system: String, prompt: String, limit: Int, pattern: String? = null): String {
+    private suspend fun Engine.answer(
+        system: String, prompt: String, limit: Int, format: ResponseFormat? = null
+    ): String {
         currentCoroutineContext().ensureActive()
         val config = ConversationConfig(
             systemInstruction = Contents.of(system),
             samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
             maxOutputToken = limit,
             thinkingConfig = ThinkingConfig(enableThinking = false),
-            enableResponseFormat = pattern != null
+            enableResponseFormat = format != null
         )
         return createConversation(config).use { conversation ->
             val done = CompletableDeferred<String>()
@@ -170,7 +184,7 @@ internal class LocalWeatherAI(
                 override fun onMessage(message: Message) { chunks.append(message.toString()) }
                 override fun onDone() { done.complete(chunks.toString()) }
                 override fun onError(throwable: Throwable) { done.completeExceptionally(throwable) }
-            }, responseFormat = pattern?.let { ResponseFormat.regex(it) })
+            }, responseFormat = format)
             val message = try {
                 done.await()
             } catch (cancelled: CancellationException) {

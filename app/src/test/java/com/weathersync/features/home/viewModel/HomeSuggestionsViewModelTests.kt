@@ -11,9 +11,11 @@ import com.weathersync.features.home.getMockedWeather
 import com.weathersync.features.home.presentation.HomeIntent
 import com.weathersync.features.home.toCurrentWeather
 import com.weathersync.features.home.toSuggestions
+import com.weathersync.utils.CustomResult
 import com.weathersync.utils.NullGeminiResponse
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.http.HttpStatusCode
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyAll
 import kotlinx.coroutines.test.TestScope
@@ -106,6 +108,33 @@ class HomeSuggestionsViewModelTests {
             coVerify { recordTimestamp() }
         }
     }
+    @Test
+    fun refreshKeepsValidAdviceWhenTimestampWriteFails() = runTest {
+        coEvery { homeBaseRule.homeRepository.recordTimestamp() } throws TestException()
+        homeBaseRule.viewModel.handleIntent(HomeIntent.RefreshCurrentWeather)
+        homeBaseRule.advance(this)
+
+        val state = homeBaseRule.viewModel.uiState.value
+        assertEquals(CustomResult.Success, state.suggestionsGenerationResult)
+        assertEquals(homeBaseRule.testSuggestions, state.suggestions)
+        assertEquals(null, state.suggestionsError)
+        coVerify(exactly = 1) { homeBaseRule.homeRepository.insertWeatherAndSuggestions(any(), homeBaseRule.testSuggestions) }
+        coVerify(exactly = 1) { homeBaseRule.homeRepository.recordTimestamp() }
+    }
+
+    @Test
+    fun refreshKeepsValidAdviceAndRecordsUsageWhenCacheWriteFails() = runTest {
+        coEvery { homeBaseRule.homeRepository.insertWeatherAndSuggestions(any(), any()) } throws TestException()
+        homeBaseRule.viewModel.handleIntent(HomeIntent.RefreshCurrentWeather)
+        homeBaseRule.advance(this)
+
+        val state = homeBaseRule.viewModel.uiState.value
+        assertEquals(CustomResult.Success, state.suggestionsGenerationResult)
+        assertEquals(homeBaseRule.testSuggestions, state.suggestions)
+        assertEquals(null, state.suggestionsError)
+        coVerify(exactly = 1) { homeBaseRule.homeRepository.recordTimestamp() }
+    }
+
     @Test
     fun generateSuggestions_USLocale_accountLimitReached_localSuggestionsAreNull() = runTest {
         generateSuggestions_LimitReached(locale = Locale.US)

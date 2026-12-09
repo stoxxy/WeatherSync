@@ -6,12 +6,12 @@ import com.weathersync.R
 import com.weathersync.common.ui.UIText
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.Suggestions
+import com.weathersync.features.home.domain.InvalidHomeAdvice
 import com.weathersync.features.home.domain.HomeRepository
 import com.weathersync.ui.HomeUIEvent
 import com.weathersync.utils.AnalyticsManager
 import com.weathersync.utils.CustomResult
 import com.weathersync.utils.FirebaseEvent
-import com.weathersync.utils.isInProgress
 import com.weathersync.utils.subscription.IsSubscribed
 import com.weathersync.utils.subscription.data.SubscriptionInfoDatastore
 import com.weathersync.utils.weather.limits.Limit
@@ -25,8 +25,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 
 class HomeViewModel(
     private val homeRepository: HomeRepository,
@@ -35,6 +35,7 @@ class HomeViewModel(
     subscriptionInfoDatastore: SubscriptionInfoDatastore,
     private val isCurrent: () -> Boolean = { true }
 ): ViewModel() {
+    private var refreshJob: Job? = null
     private val _uiState = MutableStateFlow(HomeUIState())
     val uiState = _uiState.asStateFlow()
 
@@ -57,12 +58,9 @@ class HomeViewModel(
     private fun getCurrentWeather(refresh: Boolean) {
         val updateMethod: (CustomResult) -> Unit = if (refresh) { res -> updateCurrentWeatherRefreshResult(res) }
         else { res -> updateCurrentWeatherFetchResult(res) }
-        val currentResult = if (refresh) uiState.value.currentWeatherRefreshResult
-        else uiState.value.currentWeatherFetchResult
-        if (currentResult.isInProgress() || uiState.value.suggestionsGenerationResult.isInProgress() ||
-            uiState.value.currentWeatherFetchResult.isInProgress() || uiState.value.currentWeatherRefreshResult.isInProgress()) return
+        if (refreshJob?.isActive == true) return
         updateMethod(CustomResult.InProgress)
-        viewModelScope.launch {
+        refreshJob = viewModelScope.launch {
             try {
                 if (!refresh && uiState.value.currentWeather == null) {
                     homeRepository.cachedSnapshot()?.let { (weather, suggestions) ->
@@ -106,42 +104,52 @@ class HomeViewModel(
         isLimitReached: Boolean,
         isSubscribed: IsSubscribed,
         currentWeather: CurrentWeather) {
-        _uiState.update { it.copy(suggestionsError = null) }
-        updateSuggestionsGenerationResult(CustomResult.InProgress)
-        try {
-            val suggestions = homeRepository.generateSuggestions(
-                isLimitReached = isLimitReached,
-                isSubscribed = isSubscribed,
-                currentWeather = currentWeather)
-            if (!isCurrent()) return
-            // add timestamp only if current weather fetch and suggestions generation are successful
-            // and if the limit is not reached
-            if (!isLimitReached) homeRepository.recordTimestamp()
-            analyticsManager.logEvent(event = FirebaseEvent.GENERATE_SUGGESTIONS,
-                showInterstitialAd = null,
-                "is_limit_reached" to isLimitReached.toString())
-            if (!isLimitReached) homeRepository.insertWeatherAndSuggestions(
-                currentWeather = currentWeather,
-                suggestions = suggestions)
-            if (!isCurrent()) return
-            _uiState.update { it.copy(suggestions = suggestions) }
-            updateSuggestionsGenerationResult(CustomResult.Success)
+        _uiState.update { it.copy(suggestionsError = null, suggestionsGenerationResult = CustomResult.InProgress) }
+        val suggestions = try {
+            homeRepository.generateSuggestions(isLimitReached, isSubscribed, currentWeather)
         } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            val message = com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_generate_suggestions)
-            _uiState.update { it.copy(suggestionsError = message) }
+            if (e is CancellationException) throw e
+            if (!isCurrent()) return
+            val message = if (e is InvalidHomeAdvice) R.string.local_invalid_home_advice
+                else com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_generate_suggestions)
+            _uiState.update { it.copy(suggestionsError = message, suggestionsGenerationResult = CustomResult.Error) }
+            logAdviceFailure("generate", e)
             _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(message)))
-            analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName))
-            updateSuggestionsGenerationResult(CustomResult.Error)
+            return
         }
+        if (!isCurrent()) return
+        _uiState.update { it.copy(suggestions = suggestions, suggestionsGenerationResult = CustomResult.Success) }
+        if (!isLimitReached) {
+            afterAdvice("cache") { homeRepository.insertWeatherAndSuggestions(currentWeather, suggestions) }
+            if (!isCurrent()) return
+            afterAdvice("timestamp") { homeRepository.recordTimestamp() }
+        }
+        if (!isCurrent()) return
+        afterAdvice("analytics") {
+            analyticsManager.logEvent(event = FirebaseEvent.GENERATE_SUGGESTIONS, showInterstitialAd = null,
+                "is_limit_reached" to isLimitReached.toString())
+        }
+    }
+
+    private suspend fun afterAdvice(stage: String, action: suspend () -> Unit) {
+        try {
+            action()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            logAdviceFailure(stage, e)
+        }
+    }
+
+    private fun logAdviceFailure(stage: String, e: Exception) {
+        val category = (e as? InvalidHomeAdvice)?.problem?.name ?: e.javaClass.simpleName
+        if (com.weathersync.BuildConfig.DEBUG) android.util.Log.w("WeatherSyncAI", "home stage=$stage issue=$category")
+        analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName), "home stage=$stage issue=$category")
     }
 
     private fun updateCurrentWeatherRefreshResult(result: CustomResult) =
         _uiState.update { it.copy(currentWeatherRefreshResult = result) }
     private fun updateCurrentWeatherFetchResult(result: CustomResult) =
         _uiState.update { it.copy(currentWeatherFetchResult = result) }
-    private fun updateSuggestionsGenerationResult(result: CustomResult) =
-        _uiState.update { it.copy(suggestionsGenerationResult = result) }
 
 }
 data class HomeUIState(
