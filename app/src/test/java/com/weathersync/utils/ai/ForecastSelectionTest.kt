@@ -20,6 +20,15 @@ class ForecastSelectionTest {
         val times = (0L until 49L).map { now.toLocalDate().atStartOfDay().plusHours(it) }
         val candidates = requestedHours("Spacer jutro po 16:30", now, times)
         assertEquals((41..47).toList(), candidates)
+        assertEquals(candidates, requestedHours("Spacer do parku jutro po 16:30", now, times))
+        assertEquals(candidates, requestedHours("A walk tomorrow after 4:30 PM", now, times))
+        assertEquals(candidates, requestedHours("A walk tomorrow after 4 PM", now, times))
+        assertEquals(candidates, requestedHours("Прогулка завтра после 16:30", now, times))
+        assertEquals(listOf(40), requestedHours("Spacer jutro o 16:00", now, times))
+        assertEquals(listOf(48), requestedHours("Walk the day after tomorrow", now, times))
+        assertEquals((24..48).toList(), requestedHours("Walk from tomorrow", now, times))
+        assertEquals((16..48).toList(), requestedHours("Walk tomorrow or later", now, times))
+        assertTrue(requestedHours("Spacer 2026-02-31", now, times).isEmpty())
         assertTrue(requestedHours("Spacer 2027-01-19", now, times).isEmpty())
     }
 

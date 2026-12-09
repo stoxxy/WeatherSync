@@ -23,6 +23,7 @@ android {
 
     defaultConfig {
         applicationId = "com.weathersync"
+        buildConfigField("boolean", "MULTIPASS_PLANNER", providers.gradleProperty("benchmarkMultipass").orNull.toBoolean().toString())
         minSdk = 28
         targetSdk = 34
         versionCode = 20

@@ -3,6 +3,12 @@ package com.weathersync.utils.ai
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
@@ -10,6 +16,7 @@ import com.google.ai.edge.litertlm.ThinkingConfig
 import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.weathersync.utils.ai.data.GenerationOptions
+import com.weathersync.utils.weather.weatherCodeToDescription
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.time.LocalDateTime
@@ -25,15 +32,23 @@ internal fun localErrorResource(error: Exception, fallback: Int): Int = when (er
 
 @OptIn(ExperimentalApi::class)
 internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
-    override suspend fun generate(generationOptions: GenerationOptions): String = store.withTextEngine { engine ->
+    private val priority = InferencePriority()
+
+    override suspend fun generate(generationOptions: GenerationOptions): String = priority.home {
+        store.withTextEngine { engine ->
         engine.answer(
             generationOptions.systemInstructions + "\nReturn only JSON with three string arrays: " +
                 "recommendedActivities, unrecommendedActivities, whatToBring. Give 1-2 short items in each.",
-            generationOptions.prompt, 256
+            generationOptions.prompt, 192
         )
+        }
     }
 
-    suspend fun plan(activity: String, forecast: Forecast, use24h: Boolean): String {
+    suspend fun plan(activity: String, forecast: Forecast, use24h: Boolean): String = priority.plan {
+        generatePlan(activity, forecast, use24h)
+    }
+
+    private suspend fun generatePlan(activity: String, forecast: Forecast, use24h: Boolean): String {
         require(activity.isNotBlank() && forecast.forecast.isNotEmpty())
         val rows = forecast.forecast
         val now = LocalDateTime.now()
@@ -41,28 +56,79 @@ internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
         val displayFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(Locale.getDefault())
         val times = rows.map { LocalDateTime.parse(it.time.value.toString(), displayFormat) }
         require(times.any { it >= now }) { "Forecast has expired" }
-        val candidates = requestedHours(activity, now, times)
+        val duration = durationHours(activity)
+        val valid = rows.indices.filter { rows[it].usable() }.toSet()
+        val candidates = requestedHours(activity, now, times).filter { start ->
+            duration <= rows.size - start && (0 until duration).all { offset ->
+                start + offset in valid && times[start + offset] == times[start].plusHours(offset.toLong())
+            }
+        }
         val heading = "Local time: ${now.withSecond(0).withNano(0)}. Place: ${forecast.locality}. Request: $activity"
         val unit = rows.first()
-        val columns = "id,date/hour,temp(${unit.temp.unit}),wind(${unit.windSpeed.unit}),rain%,humidity%,WMO,visibility(${unit.visibility.unit})"
-        fun table(ids: List<Int>) = ids.joinToString("\n") { i ->
-            val w = rows[i]
-            "$i,${times[i]},${w.temp.value},${w.windSpeed.value},${w.precipProb.value},${w.humidity.value},${w.weatherCode.value},${w.visibility.value}"
+        val columns = "id,start hour,temp(${unit.temp.unit}),wind(${unit.windSpeed.unit}),precipitation chance %,humidity %,conditions,visibility(${unit.visibility.unit})"
+        fun describe(i: Int): String {
+            val window = rows.subList(i, i + duration)
+            fun span(values: List<Number>): String {
+                val low = values.minOf { it.toDouble() }
+                val high = values.maxOf { it.toDouble() }
+                return if (low == high) low.toString() else "$low..$high"
+            }
+            val conditions = window.map { weatherCodeToDescription((it.weatherCode.value as Number).toInt()) }.distinct()
+            return listOf(i, times[i].toLocalTime(), span(window.map { it.temp.value as Number }),
+                span(window.map { it.windSpeed.value as Number }), span(window.map { it.precipProb.value as Number }),
+                span(window.map { it.humidity.value as Number }), conditions.joinToString("/"),
+                span(window.map { it.visibility.value as Number })).joinToString(",")
+        }
+        fun table(ids: List<Int>) = ids.groupBy { times[it].toLocalDate() }.entries.joinToString("\n") { (day, indices) ->
+            indices.joinToString("\n", prefix = "$day\n") { i ->
+                describe(i)
+            }
         }
         return store.withTextEngine { engine ->
+            fun render(item: ExplainedHour): String {
+                val id = item.id
+                val w = rows[id]
+                val end = if (duration > 1) " – " + times[id].plusHours(duration.toLong()).format(formatter) else ""
+                return "${times[id].format(formatter)}$end · ${w.temp.value} ${w.temp.unit} · ${w.windSpeed.value} ${w.windSpeed.unit} · ${w.precipProb.value}${w.precipProb.unit}\n${item.reason}"
+            }
+            if (!com.weathersync.BuildConfig.MULTIPASS_PLANNER && candidates.isNotEmpty()) {
+                val ids = compactHours(candidates, times, rows)
+                val choices = ids.joinToString("|")
+                val line = "($choices)\\|[^\\r\\n|]+"
+                val reply = engine.answer(
+                    "Select up to three distinct suitable starts. For a broad request give 2-3 if available. " +
+                        "Respect requested time, duration and place. Each line: id|short qualitative reason in the request language. " +
+                        "INVALID for an unintelligible request or wrong place. NONE|short explanation if no suitable start.",
+                    "$heading\nWindow hours: $duration\n$columns\n${table(ids)}", 144,
+                    "INVALID|NONE\\|[^\\r\\n|]+|$line(\\n$line){0,2}"
+                )
+                return@withTextEngine when {
+                    reply == "INVALID" -> ""
+                    reply.startsWith("NONE|") -> reply.substringAfter('|').trim().also { require(it.isNotBlank()) }
+                    else -> parseExplainedHours(reply, ids).joinToString("\n\n", transform = ::render)
+                }
+            }
             suspend fun shortlist(ids: List<Int>): List<Int> {
                 val alternatives = ids.joinToString("|")
-                val pattern = "NONE|($alternatives)(,($alternatives)){0,2}"
+                val pattern = "INVALID|NONE|($alternatives)(,($alternatives)){0,2}"
                 val answer = engine.answer(
                     "Select up to three distinct best hours for the request. Respect exact date, time and place. " +
-                        "Return NONE for no suitable hour or invalid request. Return only IDs separated by commas.",
+                        "Return INVALID for an unintelligible activity, illegal activity or a different requested location. " +
+                        "Return NONE if these hours do not suit the request. Otherwise return only IDs separated by commas.",
                     "$heading\n$columns\n${table(ids)}", 24, pattern
                 )
+                if (answer == "INVALID") throw InvalidActivity()
                 return parseForecastSelection(answer, ids)
             }
-            val chosen = rankForecastHours(candidates, ::shortlist)
+            val chosen = try {
+                rankForecastHours(candidates, ::shortlist)
+            } catch (_: InvalidActivity) {
+                return@withTextEngine ""
+            }
             if (chosen.isEmpty()) {
-                engine.answer("Explain briefly in the language of the request that there is no suitable forecast hour. Do not invent conditions.", heading, 64)
+                val message = if (candidates.isEmpty()) "No hourly record falls within the requested time window."
+                    else "No suitable hour was found for this activity in the available forecast."
+                engine.answer("Translate this message into the request's language. Output just the translated message: $message", heading, 64)
             } else {
                 chosen.map { id ->
                     val reason = engine.answer(
@@ -70,12 +136,13 @@ internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
                             "Describe the conditions qualitatively. The app supplies exact dates and numbers.",
                         "$heading\n$columns\n${table(listOf(id))}", 64
                     )
-                    val w = rows[id]
-                    "${times[id].format(formatter)} · ${w.temp.value} ${w.temp.unit} · ${w.windSpeed.value} ${w.windSpeed.unit} · ${w.precipProb.value}%\n$reason"
+                    render(ExplainedHour(id, reason))
                 }.joinToString("\n\n")
             }
         }
     }
+
+    private class InvalidActivity : Exception()
 
     private suspend fun Engine.answer(system: String, prompt: String, limit: Int, pattern: String? = null): String {
         currentCoroutineContext().ensureActive()
@@ -87,14 +154,29 @@ internal class LocalWeatherAI(private val store: LocalPlannerStore) : AIClient {
             enableResponseFormat = pattern != null
         )
         return createConversation(config).use { conversation ->
-            val message = if (pattern == null) conversation.sendMessage(prompt)
-                else conversation.sendMessage(prompt, responseFormat = ResponseFormat.regex(pattern))
+            val done = CompletableDeferred<String>()
+            val chunks = StringBuilder()
+            conversation.sendMessageAsync(prompt, object : MessageCallback {
+                override fun onMessage(message: Message) { chunks.append(message.toString()) }
+                override fun onDone() { done.complete(chunks.toString()) }
+                override fun onError(throwable: Throwable) { done.completeExceptionally(throwable) }
+            }, responseFormat = pattern?.let { ResponseFormat.regex(it) })
+            val message = try {
+                done.await()
+            } catch (cancelled: CancellationException) {
+                if (!done.isCompleted) {
+                    conversation.cancelProcess()
+                    // JNI owns the conversation until the final callback.
+                    withContext(NonCancellable) { done.join() }
+                }
+                throw cancelled
+            }
             if (com.weathersync.BuildConfig.DEBUG) {
                 val metrics = conversation.getBenchmarkInfo()
                 android.util.Log.i("WeatherSyncAI", "firstTokenSec=${metrics.timeToFirstTokenInSecond} " +
                     "inputTokens=${metrics.lastPrefillTokenCount} outputTokens=${metrics.lastDecodeTokenCount}")
             }
-            message.toString().trim().also { require(it.isNotBlank()) { "The local model returned empty text" } }
+            message.trim().also { require(it.isNotBlank()) { "The local model returned empty text" } }
         }
     }
 }

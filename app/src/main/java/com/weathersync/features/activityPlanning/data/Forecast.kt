@@ -99,3 +99,7 @@ fun OpenMeteoForecast.toForecast(forecastDays: Int): Forecast {
         locality = this.locality
     )
 }
+
+internal fun Hourly.hasAlignedColumns() = time.isNotEmpty() &&
+    listOf(temp, humidity, apparentTemp, windSpeed, precipProb, weatherCode, visibility, pressure)
+        .all { it.size == time.size }
