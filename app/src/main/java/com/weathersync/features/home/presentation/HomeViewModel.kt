@@ -58,7 +58,8 @@ class HomeViewModel(
         else { res -> updateCurrentWeatherFetchResult(res) }
         val currentResult = if (refresh) uiState.value.currentWeatherRefreshResult
         else uiState.value.currentWeatherFetchResult
-        if (currentResult.isInProgress()) return
+        if (currentResult.isInProgress() || uiState.value.suggestionsGenerationResult.isInProgress() ||
+            uiState.value.currentWeatherFetchResult.isInProgress() || uiState.value.currentWeatherRefreshResult.isInProgress()) return
         updateMethod(CustomResult.InProgress)
         viewModelScope.launch {
             try {
@@ -76,9 +77,9 @@ class HomeViewModel(
                 val weather = homeRepository.getCurrentWeather(isLimitReached = limit.isReached)
                 analyticsManager.logEvent(event = FirebaseEvent.FETCH_CURRENT_WEATHER,
                     showInterstitialAd = !isSubscribed,
-                    "is_limit_reached" to limit.isReached.toString(),
-                    "weather_json" to Json.encodeToString(weather))
-                _uiState.update { it.copy(currentWeather = weather) }
+                    "is_limit_reached" to limit.isReached.toString())
+                _uiState.update { it.copy(currentWeather = weather,
+                    suggestions = it.suggestions.takeIf { _ -> it.currentWeather == weather }) }
 
                 updateMethod(CustomResult.Success)
                 if (weather != null) generateSuggestions(
@@ -87,7 +88,7 @@ class HomeViewModel(
                     currentWeather = weather)
             } catch (e: Exception) {
                 _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(R.string.could_not_fetch_current_weather)))
-                analyticsManager.recordException(e, "Is refreshing: $refresh")
+                analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName), "Is refreshing: $refresh")
                 updateMethod(CustomResult.Error)
             }
         }
@@ -107,16 +108,15 @@ class HomeViewModel(
             if (!isLimitReached) homeRepository.recordTimestamp()
             analyticsManager.logEvent(event = FirebaseEvent.GENERATE_SUGGESTIONS,
                 showInterstitialAd = null,
-                "is_limit_reached" to isLimitReached.toString(),
-                "suggestions_json" to Json.encodeToString(suggestions))
+                "is_limit_reached" to isLimitReached.toString())
             homeRepository.insertWeatherAndSuggestions(
                 currentWeather = currentWeather,
                 suggestions = suggestions)
             _uiState.update { it.copy(suggestions = suggestions) }
             updateSuggestionsGenerationResult(CustomResult.Success)
         } catch (e: Exception) {
-            _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(R.string.could_not_generate_suggestions)))
-            analyticsManager.recordException(e)
+            _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_generate_suggestions))))
+            analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName))
             updateSuggestionsGenerationResult(CustomResult.Error)
         }
     }

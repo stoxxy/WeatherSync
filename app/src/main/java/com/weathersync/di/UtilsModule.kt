@@ -13,7 +13,7 @@ import com.weathersync.utils.TimeAPI
 import com.weathersync.utils.ads.AdsDatastoreManager
 import com.weathersync.utils.ads.adsDataStore
 import com.weathersync.utils.ai.AIClientProvider
-import com.weathersync.utils.ai.gemini.GeminiClient
+import com.weathersync.utils.ai.LocalWeatherAI
 import com.weathersync.utils.ai.openai.OpenAIClient
 import com.weathersync.utils.appReview.AppReviewManager
 import com.weathersync.utils.subscription.SubscriptionManager
@@ -67,10 +67,8 @@ val utilsModule = module {
     single { AdsDatastoreManager(
         dataStore = androidContext().adsDataStore
     ) }
-    single { AIClientProvider(
-        openAIClient = OpenAIClient(CIO.create()),
-        geminiClient = GeminiClient(CIO.create())
-    ) }
+    single { LocalWeatherAI(get()) }
+    single { AIClientProvider(get<LocalWeatherAI>()) }
     single { AppReviewManager(
         timeAPI = get(),
         auth = Firebase.auth,

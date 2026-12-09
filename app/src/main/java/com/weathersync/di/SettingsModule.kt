@@ -16,5 +16,9 @@ val settingsModule = module {
         themeManager = get(),
         weatherUnitsManager = get())
     }
-    factory { SettingsViewModel(settingsRepository = get(), analyticsManager = get()) }
+    factory {
+        val store = get<com.weathersync.features.activityPlanning.local.LocalPlannerStore>()
+        SettingsViewModel(settingsRepository = get(), analyticsManager = get(),
+            hasLocalModel = store::hasModel, importLocalModel = store::importModel)
+    }
 }

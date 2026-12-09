@@ -34,6 +34,7 @@ val activityPlanningModule = module {
     ) }
     factory { ActivityPlanningAIRepository(
         aiClientProvider = get(),
+        localPlan = get<com.weathersync.utils.ai.LocalWeatherAI>()::plan,
         is24HourFormat = DateFormat.is24HourFormat(androidContext())
     ) }
     factory {

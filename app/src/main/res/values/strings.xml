@@ -33,6 +33,8 @@
     <string name="could_not_plan_activities">Could not plan provided activities</string>
     <string name="could_not_refresh_limits">Could not refresh limits</string>
 
+    <string name="local_importing_model">Importing local model…</string>
+    <string name="local_model_setup">Import a .litertlm model in Settings to generate recommendations.</string>
     <string name="local_import_model">Import .litertlm model</string>
     <string name="local_replace_model">Replace local model</string>
     <string name="local_on_device_ai">On-device AI</string>

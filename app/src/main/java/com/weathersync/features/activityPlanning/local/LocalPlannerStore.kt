@@ -91,6 +91,8 @@ internal data class PlannerRecommendation(
 
 internal enum class InferenceBackend { CPU, GPU }
 
+internal class MissingLocalModel : Exception("Import a local model in Settings")
+
 internal class InsufficientMemoryException(
     val availableMb: Long,
     val requiredMb: Long
@@ -217,11 +219,37 @@ internal class LocalPlannerStore(private val context: Context) {
         }
     }
 
+    @OptIn(ExperimentalApi::class)
+    suspend fun <T> withTextEngine(block: suspend (Engine) -> T): T = withContext(Dispatchers.Default) {
+        lock.withLock {
+            if (!hasModel()) throw MissingLocalModel()
+            requireMemoryHeadroom()
+            val engine = Engine(EngineConfig(
+                modelPath = modelFile.absolutePath,
+                backend = Backend.CPU(),
+                maxNumTokens = MODEL_CONTEXT_TOKENS,
+                cacheDir = modelCacheDirectory(InferenceBackend.CPU).absolutePath
+            ))
+            try {
+                engine.initialize()
+                block(engine)
+            } finally {
+                if (engine.isInitialized()) engine.close()
+            }
+        }
+    }
+
     private fun requireMemoryHeadroom() {
         val manager = context.getSystemService(ActivityManager::class.java)
         val info = ActivityManager.MemoryInfo()
         manager.getMemoryInfo(info)
-        val estimatedPeak = max(modelFile.length() * MODEL_MEMORY_MULTIPLIER, ONE_GIB)
+        // The standard E2B mobile package maps embeddings and loads multimedia towers on demand.
+        // Its disk size is not a text-only resident-memory estimate. Keep OS headroom.
+        val estimatedPeak = if (modelFile.length() == 2_588_147_712L) {
+            1_733_000_000L + info.threshold
+        } else {
+            max(modelFile.length() * MODEL_MEMORY_MULTIPLIER, ONE_GIB)
+        }
         if (info.lowMemory || info.availMem <= estimatedPeak) {
             throw InsufficientMemoryException(
                 availableMb = info.availMem / MEBIBYTE,

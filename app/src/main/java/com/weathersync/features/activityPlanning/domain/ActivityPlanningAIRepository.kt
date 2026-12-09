@@ -10,12 +10,14 @@ import java.time.ZoneId
 
 class ActivityPlanningAIRepository(
     private val aiClientProvider: AIClientProvider,
-    private val is24HourFormat: Boolean
+    private val is24HourFormat: Boolean,
+    private val localPlan: (suspend (String, Forecast, Boolean) -> String)? = null
 ) {
     suspend fun generateRecommendations(
         activity: String,
         isSubscribed: IsSubscribed,
         forecast: Forecast): String {
+        localPlan?.let { return it(activity, forecast, is24HourFormat) }
         val forecastPrompt = constructForecastText(forecast)
         val prompt = constructPrompt(
             locality = forecast.locality,

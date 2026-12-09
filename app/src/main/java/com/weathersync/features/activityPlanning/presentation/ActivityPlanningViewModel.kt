@@ -80,6 +80,7 @@ class ActivityPlanningViewModel(
     }
 
     private fun generateRecommendations() {
+        if (_uiState.value.generationResult == CustomResult.InProgress) return
         updateGenerationResult(CustomResult.InProgress)
         viewModelScope.launch {
             val input = _uiState.value.activityTextFieldState.value
@@ -102,16 +103,15 @@ class ActivityPlanningViewModel(
                     activityPlanningRepository.recordTimestamp()
                     analyticsManager.logEvent(
                         event = FirebaseEvent.PLAN_ACTIVITIES,
-                        showInterstitialAd = !isSubscribed,
-                        "suggestions" to suggestions)
+                        showInterstitialAd = !isSubscribed)
                     _uiState.update { it.copy(
                         generatedText = suggestions,
                         forecastDays = forecast.forecastDays) }
                 }
                 updateGenerationResult(CustomResult.Success)
             } catch (e: Exception) {
-                _uiEvent.emit(ActivityPlanningUIEvent.ShowSnackbar(UIText.StringResource(R.string.could_not_plan_activities)))
-                analyticsManager.recordException(e, "Input: $input")
+                _uiEvent.emit(ActivityPlanningUIEvent.ShowSnackbar(UIText.StringResource(com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_plan_activities))))
+                analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName))
                 updateGenerationResult(CustomResult.Error)
             }
         }

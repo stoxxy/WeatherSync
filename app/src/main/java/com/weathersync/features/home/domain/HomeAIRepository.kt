@@ -30,7 +30,10 @@ class HomeAIRepository(
                 topK = 10
             )
         )
-        val suggestions = Json.decodeFromString<Suggestions>(plainText)
+        val json = plainText.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val suggestions = Json.decodeFromString<Suggestions>(json)
+        require(listOf(suggestions.recommendedActivities, suggestions.unrecommendedActivities, suggestions.whatToBring)
+            .all { items -> items.isNotEmpty() && items.all(String::isNotBlank) }) { "Incomplete local suggestions" }
         return suggestions
     }
     suspend fun insertSuggestions(suggestions: Suggestions) = currentWeatherDAO.insertSuggestions(suggestions)

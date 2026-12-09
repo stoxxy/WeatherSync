@@ -23,7 +23,9 @@ import kotlinx.coroutines.launch
 
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
-    private val analyticsManager: AnalyticsManager
+    private val analyticsManager: AnalyticsManager,
+    private val hasLocalModel: () -> Boolean = { false },
+    private val importLocalModel: suspend (android.net.Uri) -> Unit = { error("Model importer unavailable") }
 ) : ViewModel() {
     private val _uiEvents = MutableSharedFlow<SettingsUIEvent>()
     val uiEvents = _uiEvents.asSharedFlow()
@@ -31,7 +33,7 @@ class SettingsViewModel(
     val themeState = settingsRepository.themeFlow(isDarkByDefault = true)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 
-    private val _uiState = MutableStateFlow(SettingsUiState())
+    private val _uiState = MutableStateFlow(SettingsUiState(modelInstalled = hasLocalModel()))
     val uiState = _uiState.asStateFlow()
 
     init {
@@ -44,6 +46,22 @@ class SettingsViewModel(
             is SettingsIntent.FetchWeatherUnits -> fetchWeatherUnits(refresh = settingsIntent.refresh)
             is SettingsIntent.SetWeatherUnit -> setWeatherUnit(settingsIntent.unit)
             is SettingsIntent.SignOut -> signOut()
+        }
+    }
+
+    fun importModel(uri: android.net.Uri) {
+        if (_uiState.value.importingModel) return
+        _uiState.update { it.copy(importingModel = true) }
+        viewModelScope.launch {
+            try {
+                importLocalModel(uri)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiEvents.emit(SettingsUIEvent.ShowSnackbar(UIText.StringResource(R.string.local_import_error)))
+            } finally {
+                _uiState.update { it.copy(importingModel = false, modelInstalled = hasLocalModel()) }
+            }
         }
     }
 
@@ -118,6 +136,8 @@ class SettingsViewModel(
 }
 
 data class SettingsUiState(
+    val modelInstalled: Boolean = false,
+    val importingModel: Boolean = false,
     val weatherUnits: SelectedWeatherUnits? = null,
     val weatherUnitsFetchResult: CustomResult = CustomResult.None,
     val weatherUnitsRefreshResult: CustomResult = CustomResult.None,

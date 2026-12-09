@@ -60,7 +60,11 @@ fun SettingsScreen(
             }
         }
     }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::importModel) }
     SettingsScreenContent(
+        onPickModel = { picker.launch(arrayOf("*/*")) },
         uiState = uiState,
         isThemeDark = isThemeDark,
         onIntent = viewModel::handleIntent
@@ -72,6 +76,7 @@ fun SettingsScreen(
 fun SettingsScreenContent(
     uiState: SettingsUiState,
     isThemeDark: Dark?,
+    onPickModel: () -> Unit = {},
     onIntent: (SettingsIntent) -> Unit
 ) {
     val context = LocalContext.current
@@ -89,6 +94,13 @@ fun SettingsScreenContent(
                 ThemeSwitcher(
                     darkTheme = isThemeDark,
                     onClick = { onIntent(SettingsIntent.SwitchTheme) })
+            }
+            TextButton(onClick = onPickModel, enabled = !uiState.importingModel) {
+                Text(stringResource(when {
+                    uiState.importingModel -> R.string.local_importing_model
+                    uiState.modelInstalled -> R.string.local_replace_model
+                    else -> R.string.local_import_model
+                }))
             }
             WeatherUnitsComponent(
                 enabled = !uiState.weatherUnitSetResult.isInProgress(),
