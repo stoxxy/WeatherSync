@@ -10,9 +10,18 @@ Base on GitHub: `6250592` (original cloud product before the MVP: `1c77a25`). Us
 | Weather | Snapshot and manual refresh | Fetch current forecast by default. Previous forecast requires explicit selection and displays its place and fetch time. Reject snapshots aged 24 hours or more, future fetch times and expired horizons. Billing, quota, sign-in and weather refresh can still require network. |
 | Telemetry | Product and benchmark paths differed | Keep event counts and ad triggers. Omit activity text, recommendation bodies and weather JSON from generation events and error reports. |
 
+## Firebase and signing on a development Mac
+
+1. From the project root on `thesis/unified-local-ai`, run `./gradlew :app:signingReport`. If an older checkout reports `permission denied`, run `bash gradlew :app:signingReport` or restore the execute bit with `chmod +x gradlew`.
+2. In the `:app` report, find `Variant: debug`. In Firebase Console, open **Project settings → General → Your apps → com.weathersync → Add fingerprint**. Google Sign-In requires the SHA-1 of the certificate signing the installed APK. Add the local debug SHA-1 if it is missing. The same key keeps the same fingerprint across rebuilds. For a downloaded CI APK, obtain its actual signer with the Android SDK Build Tools command `apksigner verify --print-certs /path/to/app.apk`. A fresh CI runner can sign with a different key.
+3. Confirm **Authentication → Sign-in method → Google** is enabled. Download the updated Firebase config for `com.weathersync` and place it at `app/google-services.json`. Set `WEB_CLIENT_ID` in the root `local.properties` to the Web OAuth client ID listed under `oauth_client` with `client_type: 3` for this app. Keep existing SDK and ads properties. Both files are ignored by Git. GitHub builds obtain their config from the existing base64 `GOOGLE_SERVICES_JSON` repository secret.
+4. Choose the full `debug` variant. Run `./gradlew :app:processDebugGoogleServices :app:assembleDebug` to check the config and build the APK. Test Google sign-in on the phone to verify the OAuth configuration. Android updates also require a compatible signing certificate to preserve installed app data.
+
+[Firebase Google Sign-In setup](https://firebase.google.com/docs/auth/android/google-signin) · [Android signing certificates](https://developers.google.com/android/guides/client-auth)
+
 ## Full-app test on Galaxy A34
 
-1. Check out `thesis/unified-local-ai`. Supply the existing application's `app/google-services.json` and normal local sign-in/ads properties. Run `bash gradlew testDebugUnitTest assembleDebug`. Install via Android Studio on the A34. If the installed original has a different signature, use its matching signing configuration to preserve its data.
+1. Complete Firebase and signing setup above. Run `./gradlew :app:testDebugUnitTest :app:assembleDebug`. Select the A34 in Android Studio and run the full app.
 2. In Settings import the same Gemma 3 1B IT file used for the MVP. Record its full filename, byte length and SHA-256. Return to Home, refresh when quota allows and time both the weather's appearance and all three lists. Reopen to check the saved result and timestamp. Confirm that a failed import leaves the prior working model available.
 3. In Activity Planning try `walking` and `Spacer jutro po 16:00`. Compare dates, hours, units and explanations with the forecast. Test a 400-character input, the final forecast day, no eligible hour and changing the locale or 12/24-hour preference. Exercise free and premium accounts, an exhausted quota, the keyboard and navigation while generating.
 4. Save a forecast online. Test explicit reuse for the displayed place and timestamp. In airplane mode distinguish model execution from the earlier subscription/limit checks. Record whichever stage succeeds or fails. Inspect network traffic for AI-provider requests and sensitive analytics payloads.
