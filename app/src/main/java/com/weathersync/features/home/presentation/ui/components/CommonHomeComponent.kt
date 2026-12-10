@@ -39,7 +39,7 @@ fun CommonHomeComponent(
             Text(
                 stringResource(id = titleRes),
                 style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(38.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             content()
         }
     }

@@ -18,6 +18,7 @@ import com.weathersync.R
 import com.weathersync.common.ui.CustomCircularProgressIndicator
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.ui.theme.WeatherSyncTheme
+import com.weathersync.utils.weather.weatherCodeToDescription
 
 @Composable
 fun CurrentWeatherComposable(weather: CurrentWeather?,
@@ -27,6 +28,7 @@ fun CurrentWeatherComposable(weather: CurrentWeather?,
         if (!isFetchInProgress && weather != null) {
             Text(text = "${weather.temp} ${weather.tempUnit}",
                 style = MaterialTheme.typography.displayMedium)
+            Text(weatherCodeToDescription(weather.weatherCode), style = MaterialTheme.typography.bodyLarge)
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,

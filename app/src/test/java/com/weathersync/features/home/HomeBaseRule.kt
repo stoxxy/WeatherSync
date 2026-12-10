@@ -210,18 +210,18 @@ class HomeBaseRule: TestWatcher() {
         currentWeatherLocalDB.close()
     }
     val testSuggestions = Suggestions(
-        recommendedActivities = listOf("Go for a walk in the park", "Ride a bicycle"),
-        unrecommendedActivities = listOf("Avoid swimming outdoors for prolonged periods of time", "Avoid eating ice cream"),
-        whatToBring= listOf("Light shoes", "A hat")
+        recommendedActivities = listOf("Walk a sheltered route to stay out of the breeze.", "Run errands on foot to keep warm."),
+        unrecommendedActivities = listOf("Avoid long stops outdoors because the air is cool.", "Avoid exposed routes to reduce wind exposure."),
+        whatToBring= listOf("Bring a windbreaker for exposed streets.", "Wear a layer you can remove indoors.")
     )
     //val generatedSuggestions = testSuggestions.toGeminiResponse()
 }
 
 @Serializable
 data class TestSuggestions(
-    val recommendedActivities: List<String> = listOf("Go for a walk in the park", "Ride a bicycle"),
-    val unrecommendedActivities: List<String> = listOf("Avoid swimming outdoors for prolonged periods of time", "Avoid eating ice cream"),
-    val whatToBring: List<String> = listOf("Light shoes", "A hat")
+    val recommendedActivities: List<String> = listOf("Walk a sheltered route to stay out of the breeze.", "Run errands on foot to keep warm."),
+    val unrecommendedActivities: List<String> = listOf("Avoid long stops outdoors because the air is cool.", "Avoid exposed routes to reduce wind exposure."),
+    val whatToBring: List<String> = listOf("Bring a windbreaker for exposed streets.", "Wear a layer you can remove indoors.")
 )
 fun TestSuggestions.toGeminiResponse() =
     GeminiResponse(
