@@ -11,13 +11,15 @@ import kotlinx.coroutines.tasks.await
 class GoogleAuthRepository(
     private val auth: FirebaseAuth,
     private val oneTapClient: SignInClient,
-    private val beginSignInRequest: BeginSignInRequest
+    private val beginSignInRequest: () -> BeginSignInRequest
 ) {
     suspend fun onTapSignIn(): IntentSender? =
-        oneTapClient.beginSignIn(beginSignInRequest).await()?.pendingIntent?.intentSender
+        oneTapClient.beginSignIn(beginSignInRequest()).await()?.pendingIntent?.intentSender
 
-    suspend fun signInWithIntent(intent: Intent) {
-        val googleIdToken = oneTapClient.getSignInCredentialFromIntent(intent).googleIdToken
+    fun readGoogleIdToken(intent: Intent): String? =
+        oneTapClient.getSignInCredentialFromIntent(intent).googleIdToken
+
+    suspend fun signInWithToken(googleIdToken: String) {
         val googleCredentials = GoogleAuthProvider.getCredential(googleIdToken, null)
         auth.signInWithCredential(googleCredentials).await()
     }
