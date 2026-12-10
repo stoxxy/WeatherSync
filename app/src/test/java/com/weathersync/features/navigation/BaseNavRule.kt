@@ -82,7 +82,11 @@ class BaseNavRule: TestWatcher() {
             single { com.weathersync.features.home.data.db.HomeContext { "navigation-test-account" } }
             factory { HomeViewModel(
                 weatherUpdater = mockk(relaxed = true),
-                homeRepository = mockk(relaxed = true),
+                homeRepository = mockk(relaxed = true) {
+                    coEvery { cachedSnapshot() } returns null
+                    coEvery { calculateLimit(any(), any()) } returns com.weathersync.utils.weather.limits.Limit(false)
+                    coEvery { getCurrentWeather(any()) } returns null
+                },
                 analyticsManager = mockk(relaxed = true),
                 nextUpdateTimeFormatter = mockk(relaxed = true),
                 subscriptionInfoDatastore = mockk(relaxed = true)
