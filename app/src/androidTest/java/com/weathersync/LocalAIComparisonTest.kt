@@ -1,5 +1,7 @@
 package com.weathersync
 
+import android.app.Instrumentation
+import android.os.Bundle
 import android.os.Debug
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -29,7 +31,13 @@ class LocalAIComparisonTest {
         val home = GlobalContext.get().get<HomeAIRepository>()
         val weather = CurrentWeather(locality = "Wrocław, Poland", temp = 41.9, tempUnit = "°F",
             windSpeed = 12.6, windSpeedUnit = "km/h", weatherCode = 61, time = "2026-12-10T16:30")
-        val advice = runBlocking { home.generateFreshSuggestions(false, weather, language = "en") }
+        fun report(message: String) {
+            InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
+                putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$message\n")
+            })
+        }
+        report("Running the fixed rainy Home case on CPU. The result appears in this terminal.")
+        val advice = runBlocking { home.generateFreshSuggestions(false, weather, language = "en", replayOutput = ::report) }
         assertEquals(listOf(2, 2, 2), listOf(advice.recommendedActivities.size,
             advice.unrecommendedActivities.size, advice.whatToBring.size))
     }

@@ -65,6 +65,26 @@ class HomeSuggestionsUITests {
     }
 
     @Test
+    fun incompleteAnswerShowsUsableTipsWithoutCachingItAsACompleteResult() = runTest {
+        homeBaseRule.manageLocationPermission(true)
+        val partial = homeBaseRule.testSuggestions.copy(unrecommendedActivities = emptyList(),
+            whatToBring = listOf("Bring a raincoat because"))
+        homeBaseRule.setupHomeRepository(isSubscribed = false, generatedSuggestions = partial)
+        homeBaseRule.setupViewModel()
+        setContentWithSnackbar(composeRule, snackbarScope, uiContent = { HomeScreen(viewModel = homeBaseRule.viewModel) }) {
+            waitForIdle()
+            homeBaseRule.advance(this@runTest)
+            for (tip in partial.recommendedActivities) onNodeWithText(tip).performScrollTo().assertIsDisplayed()
+            onNodeWithText(getString(R.string.home_better_to_avoid)).assertDoesNotExist()
+            onNodeWithText("Bring a raincoat because").assertDoesNotExist()
+            onNodeWithTag("SuggestionsProgress").assertDoesNotExist()
+            onNodeWithTag("WhatToBringProgress").assertDoesNotExist()
+            assertSnackbarTextEquals(R.string.local_partial_home_advice, snackbarScope)
+        }
+        assertEquals(null, homeBaseRule.currentWeatherLocalDB.currentWeatherDao().getSuggestions())
+    }
+
+    @Test
     fun generateSuggestions_success() = runTest {
         homeBaseRule.manageLocationPermission(true)
         setContentWithSnackbar(composeRule = composeRule,

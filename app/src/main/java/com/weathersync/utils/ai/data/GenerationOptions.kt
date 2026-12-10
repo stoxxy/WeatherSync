@@ -11,5 +11,7 @@ data class GenerationOptions(
     val temperature: Double = 1.0,
     val topP: Double = 1.0,
     val topK: Int = 10,
-    val language: String = java.util.Locale.getDefault().language
+    val language: String = java.util.Locale.getDefault().language,
+    // Supplied only by the opt-in instrumentation replay with fixed, public weather inputs.
+    val replayOutput: ((String) -> Unit)? = null
 )

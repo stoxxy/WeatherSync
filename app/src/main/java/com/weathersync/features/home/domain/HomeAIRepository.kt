@@ -7,13 +7,7 @@ import com.weathersync.features.home.data.db.HomeCache
 import com.weathersync.utils.ai.AIClientProvider
 import com.weathersync.utils.ai.data.GenerationOptions
 import com.weathersync.utils.subscription.IsSubscribed
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
 import java.util.Locale
-
-internal enum class AdviceProblem { JSON, INCOMPLETE, CONFLICT }
-
-internal class InvalidHomeAdvice(val problem: AdviceProblem) : IllegalArgumentException(problem.name)
 
 class HomeAIRepository(
     private val aiClientProvider: AIClientProvider,
@@ -32,7 +26,8 @@ class HomeAIRepository(
     internal suspend fun generateFreshSuggestions(
         isSubscribed: IsSubscribed,
         currentWeather: CurrentWeather,
-        language: String = Locale.getDefault().language
+        language: String = Locale.getDefault().language,
+        replayOutput: ((String) -> Unit)? = null
     ): Suggestions {
         val contract = HomeAdviceContract(language)
         val plainText = aiClientProvider.getAIClient(isSubscribed).generate(
@@ -40,20 +35,14 @@ class HomeAIRepository(
                 systemInstructions = contract.instructions,
                 prompt = homeWeatherFacts(currentWeather),
                 language = language,
+                replayOutput = replayOutput,
                 useStructuredOutput = true,
                 maxOutputTokens = 384,
                 topP = 0.8,
                 topK = 10
             )
         )
-        val json = plainText.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        val suggestions = try {
-            Json.decodeFromString<Suggestions>(json)
-        } catch (_: SerializationException) {
-            throw InvalidHomeAdvice(AdviceProblem.JSON)
-        }
-        contract.validate(suggestions)
-        return suggestions
+        return contract.validate(contract.decode(plainText))
     }
     suspend fun cachedSnapshot() = currentWeatherDAO.readSnapshot()
     suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions) =
