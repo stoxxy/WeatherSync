@@ -27,7 +27,7 @@ import com.weathersync.common.ui.LocalSnackbarController
 import com.weathersync.common.ui.NextGenerationComponent
 import com.weathersync.common.ui.UpgradeToPremium
 import com.weathersync.common.ui.backgroundBrush
-import com.weathersync.features.home.data.hasAdvice
+import com.weathersync.features.home.data.tipCount
 import com.weathersync.features.home.presentation.HomeIntent
 import com.weathersync.features.home.presentation.HomeUIState
 import com.weathersync.features.home.presentation.HomeViewModel
@@ -83,11 +83,11 @@ fun HomeScreenContent(
     val waitingForWeather = uiState.currentWeatherFetchResult.isInProgress() ||
         uiState.currentWeatherRefreshResult.isInProgress() ||
         (uiState.currentWeatherFetchResult.isNone() && uiState.currentWeatherRefreshResult.isNone())
-    val hasAdvice = suggestions.hasAdvice()
+    val hasAdvice = (suggestions?.tipCount() ?: 0) > 0
     val waitingForAdvice = waitingForWeather || uiState.suggestionsGenerationResult.isInProgress()
     val noSavedAdvice = !waitingForAdvice && !hasAdvice && uiState.weatherIssue == null &&
         uiState.suggestionsError == null && uiState.limit.isReached
-    val showAdvice = hasAdvice || (uiState.weatherIssue == null && uiState.suggestionsError == null && waitingForAdvice)
+    val showAdviceLoading = !hasAdvice && uiState.weatherIssue == null && uiState.suggestionsError == null && waitingForAdvice
     PullToRefreshBox(
         isRefreshing = uiState.currentWeatherRefreshResult.isInProgress(),
         onRefresh = { onIntent(HomeIntent.RefreshCurrentWeather) },
@@ -117,13 +117,14 @@ fun HomeScreenContent(
             }
             uiState.suggestionsError?.let { Text(stringResource(it)) }
             if (noSavedAdvice) Text(stringResource(R.string.home_no_saved_advice))
-            if (showAdvice) RecommendedActivitiesComposable(
+            if (showAdviceLoading || !suggestions?.recommendedActivities.isNullOrEmpty() ||
+                !suggestions?.unrecommendedActivities.isNullOrEmpty()) RecommendedActivitiesComposable(
                 recommendedActivities = suggestions?.recommendedActivities,
                 unrecommendedActivities = suggestions?.unrecommendedActivities,
                 isGenerationSuccessful = hasAdvice
             )
             if (showBannerAds == true) BannerAdView(adBannerType = AdBannerType.Home)
-            if (showAdvice) WhatToWearComposable(
+            if (showAdviceLoading || !suggestions?.whatToBring.isNullOrEmpty()) WhatToWearComposable(
                 recommendations = suggestions?.whatToBring,
                 isGenerationSuccessful = hasAdvice
             )

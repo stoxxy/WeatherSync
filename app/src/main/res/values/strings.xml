@@ -125,4 +125,5 @@
     <string name="could_not_update_purchases">Could not update purchases</string>
     <string name="could_not_complete_purchase">Could not complete purchase</string>
     <string name="local_invalid_request">Describe an activity for the location shown in the forecast.</string>
+    <string name="local_partial_home_advice">Some tips could not be completed. Showing the available suggestions.</string>
 </resources>

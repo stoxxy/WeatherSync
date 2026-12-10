@@ -16,10 +16,16 @@ import com.google.ai.edge.litertlm.ThinkingConfig
 import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.weathersync.features.home.domain.HomeAdviceContract
+import com.weathersync.features.home.domain.HomeAdviceReview
+import com.weathersync.features.home.domain.AdviceProblem
+import com.weathersync.features.home.domain.HomeTip
+import com.weathersync.features.home.domain.InvalidHomeAdvice
 import com.weathersync.utils.ai.data.GenerationOptions
 import com.weathersync.utils.weather.weatherCodeToDescription
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -39,16 +45,9 @@ internal class LocalWeatherAI(
 
     override suspend fun generate(generationOptions: GenerationOptions): String = priority.home {
         store.withTextEngine { engine ->
-            val shape = ResponseFormat.json(HomeAdviceContract(generationOptions.language).schema())
-            generateHomeJson(shape) { format ->
-                if (format == null && com.weathersync.BuildConfig.DEBUG) {
-                    android.util.Log.w("WeatherSyncAI", "home format=plain-json reason=constraint_parser")
-                }
-                engine.answer(
-                    generationOptions.systemInstructions, generationOptions.prompt,
-                    generationOptions.maxOutputTokens, format
-                )
-            }
+            generateLocalHomeAdvice(generationOptions, onRetry = { diagnostic ->
+                if (com.weathersync.BuildConfig.DEBUG) android.util.Log.w("WeatherSyncAI", diagnostic)
+            }) { instructions, prompt, limit, format -> engine.answer(instructions, prompt, limit, format, allowEmpty = true) }
         }
     }
 
@@ -161,7 +160,7 @@ internal class LocalWeatherAI(
     private class InvalidActivity : Exception()
 
     private suspend fun Engine.answer(
-        system: String, prompt: String, limit: Int, format: ResponseFormat? = null
+        system: String, prompt: String, limit: Int, format: ResponseFormat? = null, allowEmpty: Boolean = false
     ): String {
         currentCoroutineContext().ensureActive()
         val config = ConversationConfig(
@@ -194,9 +193,56 @@ internal class LocalWeatherAI(
                 android.util.Log.i("WeatherSyncAI", "firstTokenSec=${metrics.timeToFirstTokenInSecond} " +
                     "inputTokens=${metrics.lastPrefillTokenCount} outputTokens=${metrics.lastDecodeTokenCount}")
             }
-            message.trim().also { require(it.isNotBlank()) { "The local model returned empty text" } }
+            message.trim().also { require(allowEmpty || it.isNotBlank()) { "The local model returned empty text" } }
         }
     }
+}
+
+internal suspend fun generateLocalHomeAdvice(
+    options: GenerationOptions,
+    onRetry: (String) -> Unit,
+    answer: suspend (String, String, Int, ResponseFormat?) -> String
+): String {
+    val contract = HomeAdviceContract(options.language)
+    var usedGrammarRetry = false
+    val raw = generateHomeJson(ResponseFormat.json(contract.schema())) { format ->
+        if (format == null) {
+            usedGrammarRetry = true
+            onRetry("home format=plain-json reason=constraint_parser")
+            options.replayOutput?.invoke("Retrying after a native grammar error.")
+        }
+        answer(options.systemInstructions, options.prompt, options.maxOutputTokens, format)
+    }
+    options.replayOutput?.invoke(if (usedGrammarRetry) "Plain JSON reply:\n$raw" else "First reply:\n$raw")
+    val first = try {
+        contract.review(contract.decode(raw))
+    } catch (e: InvalidHomeAdvice) {
+        if (usedGrammarRetry) throw e
+        HomeAdviceReview(emptyMap(), HomeTip.entries.associateWith { "invalid_json" })
+    }
+    if (first.issues.isEmpty()) return raw
+    if (usedGrammarRetry) return Json.encodeToString(first.requireComplete())
+
+    currentCoroutineContext().ensureActive()
+    val report = "home format=repair fields=${first.describeIssues()}"
+    onRetry(report)
+    options.replayOutput?.invoke(report)
+    val prompt = buildString {
+        append(options.prompt)
+        if (first.accepted.isNotEmpty()) {
+            append("\nOther tips already shown. Choose different ideas.\n")
+            append(first.accepted.values.joinToString("\n") { it.take(100) })
+        }
+    }
+    val limit = minOf(options.maxOutputTokens, 24 + 60 * first.issues.size)
+    val repair = try {
+        answer(contract.repairInstructions(first), prompt, limit, ResponseFormat.json(contract.repairSchema(first)))
+    } catch (e: Exception) {
+        if (e is CancellationException || !e.isHomeGrammarFailure()) throw e
+        throw InvalidHomeAdvice(AdviceProblem.INCOMPLETE, "repair_parser ${first.describeIssues()}", first.suggestions())
+    }
+    options.replayOutput?.invoke("Repair reply:\n$repair")
+    return Json.encodeToString(contract.mergeRepair(first, repair).requireComplete())
 }
 
 /** A failed structured conversation is closed by answer() before starting a fresh one on the same engine. */
@@ -208,12 +254,13 @@ internal suspend fun generateHomeJson(
         return answer(shape)
     } catch (e: Exception) {
         if (e is CancellationException) throw e
-        val grammarFailure = generateSequence<Throwable>(e) { it.cause }.any {
-            val message = it.message.orEmpty()
-            message.contains("Failed to commit token: Parser Error") || message.contains("Stop: ParserTooComplex")
-        }
-        if (!grammarFailure) throw e
+        if (!e.isHomeGrammarFailure()) throw e
     }
     currentCoroutineContext().ensureActive()
     return answer(null)
+}
+
+private fun Exception.isHomeGrammarFailure() = generateSequence<Throwable>(this) { it.cause }.any {
+    val message = it.message.orEmpty()
+    message.contains("Failed to commit token: Parser Error") || message.contains("Stop: ParserTooComplex")
 }

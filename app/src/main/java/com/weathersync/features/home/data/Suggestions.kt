@@ -15,3 +15,5 @@ data class Suggestions(
 
 internal fun Suggestions?.hasAdvice(): Boolean = this != null &&
     recommendedActivities.isNotEmpty() && unrecommendedActivities.isNotEmpty() && whatToBring.isNotEmpty()
+
+internal fun Suggestions.tipCount() = recommendedActivities.size + unrecommendedActivities.size + whatToBring.size

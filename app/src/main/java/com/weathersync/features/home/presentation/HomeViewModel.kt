@@ -8,6 +8,7 @@ import com.weathersync.common.ui.UIText
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.Suggestions
 import com.weathersync.features.home.data.hasAdvice
+import com.weathersync.features.home.data.tipCount
 import com.weathersync.features.home.domain.HomeRepository
 import com.weathersync.features.home.domain.InvalidHomeAdvice
 import com.weathersync.features.home.domain.WeatherUpdater
@@ -154,9 +155,17 @@ class HomeViewModel(
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (!isCurrent()) return
-            val message = if (e is InvalidHomeAdvice) R.string.local_invalid_home_advice
-                else com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_generate_suggestions)
-            _uiState.update { it.copy(suggestionsError = message, suggestionsGenerationResult = CustomResult.Error) }
+            val partial = (e as? InvalidHomeAdvice)?.accepted
+            val message = when {
+                partial != null && partial.tipCount() > 0 -> R.string.local_partial_home_advice
+                e is InvalidHomeAdvice -> R.string.local_invalid_home_advice
+                else -> com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_generate_suggestions)
+            }
+            _uiState.update { state ->
+                val best = partial?.takeIf { it.tipCount() > (state.suggestions?.tipCount() ?: 0) }
+                state.copy(suggestions = best ?: state.suggestions, suggestionsError = message,
+                    suggestionsGenerationResult = CustomResult.Error)
+            }
             logHomeFailure("generate", e)
             _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(message)))
             return
@@ -185,7 +194,7 @@ class HomeViewModel(
     }
 
     private fun logHomeFailure(stage: String, e: Exception, code: String? = null) {
-        val category = code ?: (e as? InvalidHomeAdvice)?.problem?.name ?: e.javaClass.simpleName
+        val category = code ?: (e as? InvalidHomeAdvice)?.message ?: e.javaClass.simpleName
         if (com.weathersync.BuildConfig.DEBUG) android.util.Log.w("WeatherSyncAI", "home stage=$stage issue=$category")
         analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName), "home stage=$stage issue=$category")
     }

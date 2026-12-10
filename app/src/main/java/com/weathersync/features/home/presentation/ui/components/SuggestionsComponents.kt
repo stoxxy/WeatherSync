@@ -36,8 +36,8 @@ fun RecommendedActivitiesComposable(
     isGenerationSuccessful: Boolean
 ) {
     CommonHomeComponent(titleRes = R.string.suggestions) {
-        if (isGenerationSuccessful && !recommendedActivities.isNullOrEmpty() && !unrecommendedActivities.isNullOrEmpty()) {
-            Column(
+        if (isGenerationSuccessful) {
+            if (!recommendedActivities.isNullOrEmpty()) Column(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(stringResource(R.string.home_recommended_now), style = MaterialTheme.typography.labelLarge)
@@ -45,8 +45,8 @@ fun RecommendedActivitiesComposable(
                     ActivityComposable(activity = activity, recommended = true)
                 }
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            Column(
+            if (!recommendedActivities.isNullOrEmpty() && !unrecommendedActivities.isNullOrEmpty()) Spacer(Modifier.height(4.dp))
+            if (!unrecommendedActivities.isNullOrEmpty()) Column(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(stringResource(R.string.home_better_to_avoid), style = MaterialTheme.typography.labelLarge)
