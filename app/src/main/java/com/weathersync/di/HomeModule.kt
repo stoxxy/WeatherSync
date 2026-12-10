@@ -27,12 +27,14 @@ val homeModule = module {
         val scope = get<HomeContext>()
         val start = scope.token()
         HomeViewModel(
-        homeRepository = get(),
-        analyticsManager = get(),
-        nextUpdateTimeFormatter = get(),
-        subscriptionInfoDatastore = get(),
-        isCurrent = { start != null && scope.token() == start }
-    ) }
+            homeRepository = get(),
+            analyticsManager = get(),
+            nextUpdateTimeFormatter = get(),
+            subscriptionInfoDatastore = get(),
+            weatherUpdater = get(),
+            isCurrent = { start != null && scope.token() == start }
+        )
+    }
     factory { HomeRepository(
         limitManager = get(),
         subscriptionManager = get(),

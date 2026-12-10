@@ -2,20 +2,27 @@ package com.weathersync.features.home.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.weathersync.R
 import com.weathersync.common.ui.UIText
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.Suggestions
-import com.weathersync.features.home.domain.InvalidHomeAdvice
+import com.weathersync.features.home.data.hasAdvice
 import com.weathersync.features.home.domain.HomeRepository
+import com.weathersync.features.home.domain.InvalidHomeAdvice
+import com.weathersync.features.home.domain.WeatherUpdater
 import com.weathersync.ui.HomeUIEvent
 import com.weathersync.utils.AnalyticsManager
 import com.weathersync.utils.CustomResult
 import com.weathersync.utils.FirebaseEvent
 import com.weathersync.utils.subscription.IsSubscribed
 import com.weathersync.utils.subscription.data.SubscriptionInfoDatastore
+import com.weathersync.utils.weather.LocationTimeoutException
 import com.weathersync.utils.weather.limits.Limit
 import com.weathersync.utils.weather.limits.NextUpdateTimeFormatter
+import io.ktor.client.plugins.ResponseException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,14 +32,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 
 class HomeViewModel(
     private val homeRepository: HomeRepository,
     private val analyticsManager: AnalyticsManager,
     private val nextUpdateTimeFormatter: NextUpdateTimeFormatter,
     subscriptionInfoDatastore: SubscriptionInfoDatastore,
+    private val weatherUpdater: WeatherUpdater,
     private val isCurrent: () -> Boolean = { true }
 ): ViewModel() {
     private var refreshJob: Job? = null
@@ -59,47 +65,85 @@ class HomeViewModel(
         val updateMethod: (CustomResult) -> Unit = if (refresh) { res -> updateCurrentWeatherRefreshResult(res) }
         else { res -> updateCurrentWeatherFetchResult(res) }
         if (refreshJob?.isActive == true) return
+        _uiState.update { it.copy(weatherIssue = null, suggestionsError = null) }
         updateMethod(CustomResult.InProgress)
         refreshJob = viewModelScope.launch {
-            try {
-                if (!refresh && uiState.value.currentWeather == null) {
-                    homeRepository.cachedSnapshot()?.let { (weather, suggestions) ->
-                        if (!isCurrent()) return@launch
-                        _uiState.update { it.copy(currentWeather = weather, suggestions = suggestions, showingSavedWeather = true) }
-                    }
+            val snapshot = if (!refresh) readSavedWeather() else null
+            if (!isCurrent()) return@launch
+            val fresh = snapshot?.first?.time?.let(weatherUpdater::isLocalWeatherFresh) == true
+            if (snapshot != null) {
+                val (weather, advice) = snapshot
+                _uiState.update { it.copy(currentWeather = weather, suggestions = advice, showingSavedWeather = true) }
+                if (fresh && advice.hasAdvice()) {
+                    _uiState.update { it.copy(suggestionsGenerationResult = CustomResult.Success) }
+                    updateMethod(CustomResult.Success)
+                    return@launch
                 }
-                val isSubscribed = homeRepository.isSubscribed()
-
-                val limit = homeRepository.calculateLimit(isSubscribed = isSubscribed, refresh = refresh)
-                if (limit.isReached) analyticsManager.logEvent(FirebaseEvent.CURRENT_WEATHER_FETCH_LIMIT,
-                    showInterstitialAd = null,
-                    "next_update_time" to (limit.nextUpdateDateTime?.toString() ?: ""))
-                val formattedNextUpdateTime = limit.nextUpdateDateTime?.let { nextUpdateTimeFormatter.format(it) }
-                _uiState.update { it.copy(
-                    limit = limit,
-                    formattedNextUpdateTime = formattedNextUpdateTime) }
-
-                val weather = homeRepository.getCurrentWeather(isLimitReached = limit.isReached)
-                if (!isCurrent()) return@launch
-                analyticsManager.logEvent(event = FirebaseEvent.FETCH_CURRENT_WEATHER,
-                    showInterstitialAd = !isSubscribed,
-                    "is_limit_reached" to limit.isReached.toString())
-                _uiState.update { it.copy(currentWeather = weather, showingSavedWeather = limit.isReached,
-                    suggestions = it.suggestions.takeIf { _ -> it.currentWeather == weather }) }
-
-                updateMethod(CustomResult.Success)
-                if (weather != null) generateSuggestions(
-                    isLimitReached = limit.isReached,
-                    isSubscribed = isSubscribed,
-                    currentWeather = weather)
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(R.string.could_not_fetch_current_weather)))
-                analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName), "Is refreshing: $refresh")
-                updateMethod(CustomResult.Error)
             }
+
+            var stage = WeatherLoadStage.Subscription
+            val result = try {
+                val subscribed = homeRepository.isSubscribed()
+                stage = WeatherLoadStage.Allowance
+                val limit = homeRepository.calculateLimit(isSubscribed = subscribed, refresh = refresh)
+                if (!isCurrent()) return@launch
+                _uiState.update { it.copy(limit = limit,
+                    formattedNextUpdateTime = limit.nextUpdateDateTime?.let(nextUpdateTimeFormatter::format)) }
+                val reuse = limit.isReached || fresh
+                stage = if (reuse) WeatherLoadStage.SavedObservation else WeatherLoadStage.LiveObservation
+                val weather = homeRepository.getCurrentWeather(isLimitReached = reuse)
+                WeatherLoad(weather, subscribed, limit, reuse)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (!isCurrent()) return@launch
+                val code = when (e) {
+                    is LocationTimeoutException -> "LOCATION_TIMEOUT"
+                    is FirebaseFirestoreException -> e.code.name
+                    is ResponseException -> "HTTP_${e.response.status.value}"
+                    else -> e.javaClass.simpleName
+                }
+                _uiState.update { it.copy(weatherIssue = WeatherLoadIssue(stage, code),
+                    showingSavedWeather = it.currentWeather != null) }
+                updateMethod(CustomResult.Error)
+                logHomeFailure(stage.name, e, code)
+                return@launch
+            }
+
+            if (!isCurrent()) return@launch
+            val (weather, subscribed, limit, fromCache) = result
+            _uiState.update { previous ->
+                previous.copy(
+                    currentWeather = weather,
+                    showingSavedWeather = weather != null && fromCache,
+                    suggestions = previous.suggestions.takeIf { previous.currentWeather == weather }
+                )
+            }
+            updateMethod(CustomResult.Success)
+            homeSideEffect("weather_analytics") {
+                if (limit.isReached) analyticsManager.logEvent(FirebaseEvent.CURRENT_WEATHER_FETCH_LIMIT,
+                    showInterstitialAd = null, "next_update_time" to (limit.nextUpdateDateTime?.toString() ?: ""))
+                analyticsManager.logEvent(FirebaseEvent.FETCH_CURRENT_WEATHER, showInterstitialAd = !subscribed,
+                    "is_limit_reached" to limit.isReached.toString())
+            }
+            if (weather != null && isCurrent()) generateSuggestions(limit.isReached, subscribed, weather)
         }
     }
+
+    private suspend fun readSavedWeather() = try {
+        homeRepository.cachedSnapshot()
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        logHomeFailure("cache_read", e)
+        null
+    }
+
+    private data class WeatherLoad(
+        val weather: CurrentWeather?,
+        val subscribed: Boolean,
+        val limit: Limit,
+        val fromCache: Boolean
+    )
+
     private suspend fun generateSuggestions(
         isLimitReached: Boolean,
         isSubscribed: IsSubscribed,
@@ -113,35 +157,35 @@ class HomeViewModel(
             val message = if (e is InvalidHomeAdvice) R.string.local_invalid_home_advice
                 else com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_generate_suggestions)
             _uiState.update { it.copy(suggestionsError = message, suggestionsGenerationResult = CustomResult.Error) }
-            logAdviceFailure("generate", e)
+            logHomeFailure("generate", e)
             _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(message)))
             return
         }
         if (!isCurrent()) return
         _uiState.update { it.copy(suggestions = suggestions, suggestionsGenerationResult = CustomResult.Success) }
         if (!isLimitReached) {
-            afterAdvice("cache") { homeRepository.insertWeatherAndSuggestions(currentWeather, suggestions) }
+            homeSideEffect("cache") { homeRepository.insertWeatherAndSuggestions(currentWeather, suggestions) }
             if (!isCurrent()) return
-            afterAdvice("timestamp") { homeRepository.recordTimestamp() }
+            homeSideEffect("timestamp") { homeRepository.recordTimestamp() }
         }
         if (!isCurrent()) return
-        afterAdvice("analytics") {
+        homeSideEffect("analytics") {
             analyticsManager.logEvent(event = FirebaseEvent.GENERATE_SUGGESTIONS, showInterstitialAd = null,
                 "is_limit_reached" to isLimitReached.toString())
         }
     }
 
-    private suspend fun afterAdvice(stage: String, action: suspend () -> Unit) {
+    private suspend fun homeSideEffect(stage: String, action: suspend () -> Unit) {
         try {
             action()
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            logAdviceFailure(stage, e)
+            logHomeFailure(stage, e)
         }
     }
 
-    private fun logAdviceFailure(stage: String, e: Exception) {
-        val category = (e as? InvalidHomeAdvice)?.problem?.name ?: e.javaClass.simpleName
+    private fun logHomeFailure(stage: String, e: Exception, code: String? = null) {
+        val category = code ?: (e as? InvalidHomeAdvice)?.problem?.name ?: e.javaClass.simpleName
         if (com.weathersync.BuildConfig.DEBUG) android.util.Log.w("WeatherSyncAI", "home stage=$stage issue=$category")
         analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName), "home stage=$stage issue=$category")
     }
@@ -152,10 +196,20 @@ class HomeViewModel(
         _uiState.update { it.copy(currentWeatherFetchResult = result) }
 
 }
+enum class WeatherLoadStage(val message: Int) {
+    Subscription(R.string.home_subscription_check_failed),
+    Allowance(R.string.home_update_limit_check_failed),
+    SavedObservation(R.string.home_saved_read_failed),
+    LiveObservation(R.string.could_not_fetch_current_weather)
+}
+
+data class WeatherLoadIssue(val stage: WeatherLoadStage, val code: String)
+
 data class HomeUIState(
     val currentWeather: CurrentWeather? = null,
     val showingSavedWeather: Boolean = false,
     val suggestionsError: Int? = null,
+    val weatherIssue: WeatherLoadIssue? = null,
     val suggestions: Suggestions? = null,
     val limit: Limit = Limit(isReached = true),
     val formattedNextUpdateTime: String? = null,

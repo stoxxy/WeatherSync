@@ -94,6 +94,7 @@ class HomeBaseRule: TestWatcher() {
 
     fun setupViewModel(locale: Locale = Locale.US) {
         viewModel = HomeViewModel(
+            weatherUpdater = weatherUpdater,
             homeRepository = homeRepository,
             analyticsManager = analyticsManager,
             nextUpdateTimeFormatter = NextUpdateTimeFormatter(

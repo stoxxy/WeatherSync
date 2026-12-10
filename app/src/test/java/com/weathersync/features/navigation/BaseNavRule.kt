@@ -81,6 +81,7 @@ class BaseNavRule: TestWatcher() {
         val homeModule = module {
             single { com.weathersync.features.home.data.db.HomeContext { "navigation-test-account" } }
             factory { HomeViewModel(
+                weatherUpdater = mockk(relaxed = true),
                 homeRepository = mockk(relaxed = true),
                 analyticsManager = mockk(relaxed = true),
                 nextUpdateTimeFormatter = mockk(relaxed = true),

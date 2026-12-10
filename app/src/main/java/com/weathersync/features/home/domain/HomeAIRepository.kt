@@ -2,6 +2,7 @@ package com.weathersync.features.home.domain
 
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.Suggestions
+import com.weathersync.features.home.data.hasAdvice
 import com.weathersync.features.home.data.db.HomeCache
 import com.weathersync.utils.ai.AIClientProvider
 import com.weathersync.utils.ai.data.GenerationOptions
@@ -23,7 +24,7 @@ class HomeAIRepository(
         isSubscribed: IsSubscribed,
         currentWeather: CurrentWeather): Suggestions {
         val saved = currentWeatherDAO.readSnapshot()
-        if (saved?.first == currentWeather) saved.second?.let { return it }
+        if (saved?.first == currentWeather) saved.second?.takeIf { it.hasAdvice() }?.let { return it }
         if (isLimitReached) return Suggestions()
         val language = Locale.getDefault().language
         val contract = HomeAdviceContract(language)

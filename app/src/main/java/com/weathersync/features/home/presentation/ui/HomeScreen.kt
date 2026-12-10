@@ -9,6 +9,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,12 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import com.weathersync.BuildConfig
 import com.weathersync.R
 import com.weathersync.common.ui.ConstrainedComponent
 import com.weathersync.common.ui.LocalSnackbarController
 import com.weathersync.common.ui.NextGenerationComponent
 import com.weathersync.common.ui.UpgradeToPremium
 import com.weathersync.common.ui.backgroundBrush
+import com.weathersync.features.home.data.hasAdvice
 import com.weathersync.features.home.presentation.HomeIntent
 import com.weathersync.features.home.presentation.HomeUIState
 import com.weathersync.features.home.presentation.HomeViewModel
@@ -38,11 +41,10 @@ import com.weathersync.utils.ads.AdBannerType
 import com.weathersync.utils.ads.BannerAdView
 import com.weathersync.utils.isInProgress
 import com.weathersync.utils.isNone
-import com.weathersync.utils.isSuccess
 import com.weathersync.utils.weather.limits.Limit
-import org.koin.androidx.compose.koinViewModel
 import java.time.Instant
 import java.util.Date
+import org.koin.androidx.compose.koinViewModel
 
 @Composable
 fun HomeScreen(
@@ -78,9 +80,14 @@ fun HomeScreenContent(
 ) {
     val formattedNextUpdateTime = uiState.formattedNextUpdateTime
     val suggestions = uiState.suggestions
-    val noSavedAdvice = uiState.limit.isReached && uiState.suggestionsGenerationResult.isSuccess() &&
-        suggestions?.recommendedActivities.isNullOrEmpty()
-    val showAdvice = !noSavedAdvice && (uiState.suggestionsError == null || suggestions != null)
+    val waitingForWeather = uiState.currentWeatherFetchResult.isInProgress() ||
+        uiState.currentWeatherRefreshResult.isInProgress() ||
+        (uiState.currentWeatherFetchResult.isNone() && uiState.currentWeatherRefreshResult.isNone())
+    val hasAdvice = suggestions.hasAdvice()
+    val waitingForAdvice = waitingForWeather || uiState.suggestionsGenerationResult.isInProgress()
+    val noSavedAdvice = !waitingForAdvice && !hasAdvice && uiState.weatherIssue == null &&
+        uiState.suggestionsError == null && uiState.limit.isReached
+    val showAdvice = hasAdvice || (uiState.weatherIssue == null && uiState.suggestionsError == null && waitingForAdvice)
     PullToRefreshBox(
         isRefreshing = uiState.currentWeatherRefreshResult.isInProgress(),
         onRefresh = { onIntent(HomeIntent.RefreshCurrentWeather) },
@@ -98,18 +105,27 @@ fun HomeScreenContent(
             }
             CurrentWeatherComposable(
                 weather = uiState.currentWeather,
-                isFetchInProgress = uiState.currentWeather == null && listOf(uiState.currentWeatherFetchResult, uiState.currentWeatherRefreshResult).any { it.isInProgress() })
+                isFetchInProgress = uiState.currentWeather == null && waitingForWeather)
+            uiState.weatherIssue?.let { issue ->
+                Text(stringResource(issue.stage.message))
+                if (BuildConfig.DEBUG) {
+                    Text("${issue.stage.name}/${issue.code}", style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { onIntent(HomeIntent.RefreshCurrentWeather) }) {
+                    Text(stringResource(R.string.home_retry_update))
+                }
+            }
             uiState.suggestionsError?.let { Text(stringResource(it)) }
             if (noSavedAdvice) Text(stringResource(R.string.home_no_saved_advice))
             if (showAdvice) RecommendedActivitiesComposable(
                 recommendedActivities = suggestions?.recommendedActivities,
                 unrecommendedActivities = suggestions?.unrecommendedActivities,
-                isGenerationSuccessful = suggestions != null || uiState.suggestionsGenerationResult.isSuccess()
+                isGenerationSuccessful = hasAdvice
             )
             if (showBannerAds == true) BannerAdView(adBannerType = AdBannerType.Home)
             if (showAdvice) WhatToWearComposable(
                 recommendations = suggestions?.whatToBring,
-                isGenerationSuccessful = suggestions != null || uiState.suggestionsGenerationResult.isSuccess()
+                isGenerationSuccessful = hasAdvice
             )
         }
     }

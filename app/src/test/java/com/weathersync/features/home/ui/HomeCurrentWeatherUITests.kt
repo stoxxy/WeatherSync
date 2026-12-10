@@ -7,12 +7,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.google.firebase.Timestamp
 import com.weathersync.R
 import com.weathersync.common.MainDispatcherRule
 import com.weathersync.common.ui.assertDisplayedLimitIsCorrect
 import com.weathersync.common.ui.assertSnackbarIsNotDisplayed
-import com.weathersync.common.ui.assertSnackbarTextEquals
 import com.weathersync.common.ui.getString
 import com.weathersync.common.ui.setContentWithSnackbar
 import com.weathersync.common.utils.createDescendingTimestamps
@@ -26,6 +26,7 @@ import com.weathersync.utils.ads.AdBannerType
 import com.weathersync.utils.weather.limits.GenerationType
 import com.weathersync.utils.weather.limits.NextUpdateTimeFormatter
 import io.ktor.http.HttpStatusCode
+import java.util.Locale
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -35,7 +36,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
-import java.util.Locale
 
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @RunWith(RobolectricTestRunner::class)
@@ -224,8 +224,12 @@ class HomeCurrentWeatherUITests {
         }) {
             performWeatherAndSuggestionsFetch(testScope = this@runTest)
             assertEquals(null, homeBaseRule.viewModel.uiState.value.currentWeather)
-            assertSnackbarTextEquals(R.string.could_not_fetch_current_weather, snackbarScope = snackbarScope)
-            onNodeWithTag("CurrentWeatherProgress").assertIsDisplayed()
+            assertSnackbarIsNotDisplayed(snackbarScope)
+            onNodeWithText(getString(R.string.could_not_fetch_current_weather)).performScrollTo().assertIsDisplayed()
+            onNodeWithText(getString(R.string.home_retry_update)).performScrollTo().assertIsDisplayed()
+            onNodeWithTag("CurrentWeatherProgress").assertDoesNotExist()
+            onNodeWithTag("SuggestionsProgress").assertDoesNotExist()
+            onNodeWithTag("WhatToBringProgress").assertDoesNotExist()
         }
     }
     @Test
@@ -241,10 +245,36 @@ class HomeCurrentWeatherUITests {
         }) {
             performWeatherAndSuggestionsFetch(testScope = this@runTest)
             assertEquals(null, homeBaseRule.viewModel.uiState.value.currentWeather)
-            assertSnackbarTextEquals(R.string.could_not_fetch_current_weather, snackbarScope = snackbarScope)
-            onNodeWithTag("CurrentWeatherProgress").assertIsDisplayed()
+            assertSnackbarIsNotDisplayed(snackbarScope)
+            onNodeWithText(getString(R.string.could_not_fetch_current_weather)).performScrollTo().assertIsDisplayed()
+            onNodeWithText(getString(R.string.home_retry_update)).performScrollTo().assertIsDisplayed()
+            onNodeWithTag("CurrentWeatherProgress").assertDoesNotExist()
+            onNodeWithTag("SuggestionsProgress").assertDoesNotExist()
+            onNodeWithTag("WhatToBringProgress").assertDoesNotExist()
         }
     }
+    @Test
+    fun savedWeatherWithoutAdviceShowsRetryInsteadOfLoadingCards() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().insertWeather(weather)
+        io.mockk.coEvery { homeBaseRule.homeRepository.calculateLimit(false, false) } throws homeBaseRule.exception
+        homeBaseRule.manageLocationPermission(true)
+        setContentWithSnackbar(composeRule = composeRule, snackbarScope = snackbarScope, uiContent = {
+            HomeScreen(viewModel = homeBaseRule.viewModel)
+        }) {
+            waitForIdle()
+            homeBaseRule.advance(this@runTest)
+            onNodeWithText(weather.locality).assertExists()
+            onNodeWithText(getString(R.string.home_update_limit_check_failed)).performScrollTo().assertIsDisplayed()
+            onNodeWithTag("SuggestionsProgress").assertDoesNotExist()
+            onNodeWithTag("WhatToBringProgress").assertDoesNotExist()
+            onNodeWithText(getString(R.string.home_retry_update)).performScrollTo().performClick()
+            homeBaseRule.advance(this@runTest)
+            onNodeWithText(getString(R.string.home_retry_update)).assertDoesNotExist()
+            assertEquals(homeBaseRule.testSuggestions, homeBaseRule.viewModel.uiState.value.suggestions)
+        }
+    }
+
     private fun TestScope.getCurrentWeather_localWeatherIsNullUtil(locale: Locale) {
         homeBaseRule.apply {
             manageLocationPermission(true)
@@ -262,7 +292,8 @@ class HomeCurrentWeatherUITests {
                 waitForIdle()
                 onNodeWithText(getString(R.string.request_permission)).assertIsNotDisplayed()
                 advance(this@getCurrentWeather_localWeatherIsNullUtil)
-                onNodeWithTag("CurrentWeatherProgress").assertIsDisplayed()
+                onNodeWithTag("CurrentWeatherProgress").assertDoesNotExist()
+                onNodeWithText(getString(R.string.home_no_weather)).assertIsDisplayed()
                 assertSnackbarIsNotDisplayed(snackbarScope = snackbarScope)
 
                 checkDisplayedLimit(timestamps = timestamps, locale = locale)

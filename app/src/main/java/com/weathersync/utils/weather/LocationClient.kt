@@ -16,10 +16,13 @@ import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+internal class LocationTimeoutException : Exception("Timed out waiting for a location fix")
 
 class LocationClient(
     private val fusedLocationProviderClient: FusedLocationProviderClient,
@@ -28,7 +31,7 @@ class LocationClient(
 ) {
     @SuppressLint("MissingPermission")
     suspend fun getCoordinates(): Coordinates {
-        val location = getLocation()
+        val location = withTimeoutOrNull(30_000L) { getLocation() } ?: throw LocationTimeoutException()
         val locality = withContext(geocodingDispatcher) { getLocality(location) }
         return Coordinates(
             locality = locality,

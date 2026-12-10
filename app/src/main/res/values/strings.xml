@@ -20,6 +20,11 @@
     <string name="could_not_fetch_current_weather">Could not fetch current weather</string>
     <string name="local_invalid_home_advice">The model returned incomplete or conflicting advice. Pull down to retry.</string>
     <string name="could_not_generate_suggestions">Could not generate suggestions</string>
+    <string name="home_subscription_check_failed">Could not check your subscription for this update.</string>
+    <string name="home_update_limit_check_failed">Could not check when your next weather update is available.</string>
+    <string name="home_saved_read_failed">Could not load the saved weather in your selected units.</string>
+    <string name="home_no_weather">No weather available yet.</string>
+    <string name="home_retry_update">Retry update</string>
     <string name="home_no_saved_advice">No saved advice for these conditions. Refresh when the next update is available.</string>
     <string name="home_recommended_now">Worth doing now</string>
     <string name="home_better_to_avoid">Better to avoid</string>

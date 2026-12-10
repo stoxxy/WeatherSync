@@ -25,7 +25,7 @@ fun CurrentWeatherComposable(weather: CurrentWeather?,
                              isFetchInProgress: Boolean) {
     val labelStyle = MaterialTheme.typography.labelMedium
     CommonHomeComponent(titleRes = R.string.current_weather) {
-        if (!isFetchInProgress && weather != null) {
+        if (weather != null) {
             Text(text = "${weather.temp} ${weather.tempUnit}",
                 style = MaterialTheme.typography.displayMedium)
             Text(weatherCodeToDescription(weather.weatherCode), style = MaterialTheme.typography.bodyLarge)
@@ -42,8 +42,12 @@ fun CurrentWeatherComposable(weather: CurrentWeather?,
                     style = labelStyle,
                     modifier = Modifier.weight(0.8f))
             }
-        } else CustomCircularProgressIndicator(modifier = Modifier.testTag("CurrentWeatherProgress"))
+        } else if (isFetchInProgress) {
+            CustomCircularProgressIndicator(modifier = Modifier.testTag("CurrentWeatherProgress"))
+        } else {
+            Text(stringResource(R.string.home_no_weather))
         }
+    }
 }
 
 

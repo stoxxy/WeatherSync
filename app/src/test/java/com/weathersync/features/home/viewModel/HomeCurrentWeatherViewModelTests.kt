@@ -7,23 +7,25 @@ import com.weathersync.common.weather.fetchedWeatherUnits
 import com.weathersync.features.home.HomeBaseRule
 import com.weathersync.features.home.getMockedWeather
 import com.weathersync.features.home.presentation.HomeIntent
+import com.weathersync.features.home.presentation.WeatherLoadStage
 import com.weathersync.features.home.toCurrentWeather
 import com.weathersync.utils.CustomResult
 import com.weathersync.utils.FirebaseEvent
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.http.HttpStatusCode
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyAll
+import java.time.LocalDateTime
+import java.util.Locale
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.Locale
 
 @RunWith(AndroidJUnit4::class)
 class HomeCurrentWeatherViewModelTests {
@@ -31,11 +33,6 @@ class HomeCurrentWeatherViewModelTests {
     val homeBaseRule = HomeBaseRule()
     @get: Rule(order = 0)
     val dispatcherRule = MainDispatcherRule(homeBaseRule.testDispatcher)
-
-    @After
-    fun after() {
-        coVerify { homeBaseRule.weatherUnitsManager.getUnits() }
-    }
 
     @Test
     fun getCurrentWeather_limitNotReached_success() = runTest {
@@ -47,6 +44,7 @@ class HomeCurrentWeatherViewModelTests {
         }
         assertEquals(CustomResult.Success, homeBaseRule.viewModel.uiState.value.currentWeatherFetchResult)
         assertEquals(getMockedWeather(fetchedWeatherUnits).toCurrentWeather(), homeBaseRule.viewModel.uiState.value.currentWeather)
+        coVerify { homeBaseRule.weatherUnitsManager.getUnits() }
         homeBaseRule.homeRepository.apply {
             coVerify { isSubscribed() }
             coVerify { calculateLimit(isSubscribed = false, refresh = false) }
@@ -101,25 +99,67 @@ class HomeCurrentWeatherViewModelTests {
     }
 
     @Test
-    fun getCurrentWeather_localLimitReached_localWeatherIsNotNull() = runTest {
-        val observed = java.time.LocalDateTime.now(homeBaseRule.testClock).minusMinutes(5)
-        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(
-            getMockedWeather(fetchedWeatherUnits).toCurrentWeather().copy(time = observed.toString()),
-            homeBaseRule.testSuggestions
-        )
-
+    fun freshCompleteSnapshotOpensWithoutNetworkOrInference() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather().copy(
+            time = LocalDateTime.now(homeBaseRule.testClock).minusMinutes(5).toString())
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(weather, homeBaseRule.testSuggestions)
         homeBaseRule.viewModel.handleIntent(HomeIntent.GetCurrentWeather)
         homeBaseRule.advance(this)
-        assertEquals(CustomResult.Success, homeBaseRule.viewModel.uiState.value.currentWeatherFetchResult)
-        val localWeather = homeBaseRule.currentWeatherLocalDB.currentWeatherDao().getWeather()
-        assertTrue(listOf(homeBaseRule.viewModel.uiState.value.currentWeather, localWeather).all { it != null })
 
-        homeBaseRule.testHelper.apply {
-            verifyAnalyticsEvent(FirebaseEvent.CURRENT_WEATHER_FETCH_LIMIT, false,
-                "next_update_time" to "")
-            verifyAnalyticsEvent(FirebaseEvent.FETCH_CURRENT_WEATHER, false)
-            verifyAnalyticsEvent(FirebaseEvent.GENERATE_SUGGESTIONS, false)
+        val state = homeBaseRule.viewModel.uiState.value
+        assertEquals(CustomResult.Success, state.currentWeatherFetchResult)
+        assertEquals(weather, state.currentWeather)
+        assertEquals(homeBaseRule.testSuggestions, state.suggestions)
+        assertTrue(state.showingSavedWeather)
+        coVerify(exactly = 0) { homeBaseRule.weatherUnitsManager.getUnits() }
+        homeBaseRule.homeRepository.apply {
+            coVerify(exactly = 0) { isSubscribed() }
+            coVerify(exactly = 0) { calculateLimit(any(), any()) }
+            coVerify(exactly = 0) { getCurrentWeather(any()) }
+            coVerify(exactly = 0) { generateSuggestions(any(), any(), any()) }
+            coVerify(exactly = 0) { recordTimestamp() }
         }
+    }
+
+    @Test
+    fun freshObservationWithoutAdviceUsesItForAllowedGeneration() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather().copy(
+            time = LocalDateTime.now(homeBaseRule.testClock).minusMinutes(5).toString())
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().insertWeather(weather)
+        homeBaseRule.viewModel.handleIntent(HomeIntent.GetCurrentWeather)
+        homeBaseRule.advance(this)
+        val state = homeBaseRule.viewModel.uiState.value
+        assertEquals(homeBaseRule.testSuggestions, state.suggestions)
+        assertTrue(state.showingSavedWeather)
+        homeBaseRule.homeRepository.apply {
+            coVerify(exactly = 1) { calculateLimit(false, false) }
+            coVerify(exactly = 0) { getCurrentWeather(false) }
+            coVerify(exactly = 1) { generateSuggestions(false, false, weather) }
+        }
+    }
+
+    @Test
+    fun startupAllowanceFailureKeepsObservationAndManualRetryRecovers() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather().copy(
+            time = LocalDateTime.now(homeBaseRule.testClock).minusMinutes(5).toString())
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().insertWeather(weather)
+        coEvery { homeBaseRule.homeRepository.calculateLimit(false, false) } throws homeBaseRule.exception
+        homeBaseRule.viewModel.handleIntent(HomeIntent.GetCurrentWeather)
+        homeBaseRule.advance(this)
+        val failed = homeBaseRule.viewModel.uiState.value
+        assertTrue(failed.showingSavedWeather)
+        assertEquals(weather, failed.currentWeather)
+        assertEquals(WeatherLoadStage.Allowance, failed.weatherIssue?.stage)
+        assertEquals(CustomResult.Error, failed.currentWeatherFetchResult)
+        coVerify(exactly = 0) { homeBaseRule.homeRepository.generateSuggestions(any(), any(), any()) }
+
+        homeBaseRule.viewModel.handleIntent(HomeIntent.RefreshCurrentWeather)
+        homeBaseRule.advance(this)
+        val recovered = homeBaseRule.viewModel.uiState.value
+        assertEquals(null, recovered.weatherIssue)
+        assertEquals(CustomResult.Success, recovered.currentWeatherRefreshResult)
+        assertEquals(homeBaseRule.testSuggestions, recovered.suggestions)
+        coVerify(exactly = 1) { homeBaseRule.homeRepository.getCurrentWeather(false) }
     }
     @Test
     fun fetchCurrentWeather_geocoderError_keepsCurrentCoordinates() = runTest {
