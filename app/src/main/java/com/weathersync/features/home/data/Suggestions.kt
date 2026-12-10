@@ -12,3 +12,6 @@ data class Suggestions(
     val unrecommendedActivities: List<String> = emptyList(),
     val whatToBring: List<String> = emptyList()
 )
+
+internal fun Suggestions?.hasAdvice(): Boolean = this != null &&
+    recommendedActivities.isNotEmpty() && unrecommendedActivities.isNotEmpty() && whatToBring.isNotEmpty()

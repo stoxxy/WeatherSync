@@ -9,6 +9,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.weathersync.features.home.domain.WeatherUpdater
+import com.weathersync.features.home.data.hasAdvice
 import com.weathersync.features.home.data.db.HomeCache
 import com.weathersync.utils.TimeAPI
 import com.weathersync.utils.subscription.IsSubscribed
@@ -67,7 +68,7 @@ class LimitManager(
             val isLocalWeatherFresh = savedWeather?.time?.let { time ->
                 weatherUpdater.isLocalWeatherFresh(time)
             } ?: false
-            if (isLocalWeatherFresh && currentWeatherDAO.getSuggestions() != null) return Limit(isReached = true)
+            if (isLocalWeatherFresh && currentWeatherDAO.getSuggestions().hasAdvice()) return Limit(isReached = true)
         }
         val realDateTime = timeAPI.getRealDateTime()
         val currentTime = Timestamp(realDateTime)

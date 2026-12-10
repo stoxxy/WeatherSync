@@ -127,7 +127,8 @@ class HomeSuggestionsUITests {
             waitForIdle()
             onNodeWithText(getString(R.string.request_permission)).assertIsNotDisplayed()
             homeBaseRule.advance(this@runTest)
-            onNodeWithTag("SuggestionsProgress").assertIsDisplayed()
+            onNodeWithTag("SuggestionsProgress").assertDoesNotExist()
+            onNodeWithTag("WhatToBringProgress").assertDoesNotExist()
             assertSnackbarIsNotDisplayed(snackbarScope = snackbarScope)
         }
     }
