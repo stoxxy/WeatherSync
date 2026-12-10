@@ -10,6 +10,7 @@ import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.domain.HomeAIRepository
 import com.weathersync.utils.ai.LocalWeatherAI
 import kotlinx.coroutines.*
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -23,6 +24,16 @@ import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(AndroidJUnit4::class)
 class LocalAIComparisonTest {
+    @Test fun replayRainyHomeOnCpu() {
+        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("homeAdviceReplay") == "true")
+        val home = GlobalContext.get().get<HomeAIRepository>()
+        val weather = CurrentWeather(locality = "Wrocław, Poland", temp = 41.9, tempUnit = "°F",
+            windSpeed = 12.6, windSpeedUnit = "km/h", weatherCode = 61, time = "2026-12-10T16:30")
+        val advice = runBlocking { home.generateFreshSuggestions(false, weather, language = "en") }
+        assertEquals(listOf(2, 2, 2), listOf(advice.recommendedActivities.size,
+            advice.unrecommendedActivities.size, advice.whatToBring.size))
+    }
+
     @Test fun replaySavedForecast() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue("Device benchmark is opt-in", args.getString("weatherBenchmark") == "true")
@@ -83,7 +94,7 @@ class LocalAIComparisonTest {
             var success = true
             for (trial in 1..repeats) {
                 val homeOK = record(trial, "home") {
-                    val advice = home.generateSuggestions(false, false, weather)
+                    val advice = home.generateFreshSuggestions(false, weather)
                     advice.recommendedActivities.size + advice.unrecommendedActivities.size + advice.whatToBring.size
                 }
                 success = success && homeOK

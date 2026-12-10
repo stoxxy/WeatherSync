@@ -26,7 +26,14 @@ class HomeAIRepository(
         val saved = currentWeatherDAO.readSnapshot()
         if (saved?.first == currentWeather) saved.second?.takeIf { it.hasAdvice() }?.let { return it }
         if (isLimitReached) return Suggestions()
-        val language = Locale.getDefault().language
+        return generateFreshSuggestions(isSubscribed, currentWeather)
+    }
+
+    internal suspend fun generateFreshSuggestions(
+        isSubscribed: IsSubscribed,
+        currentWeather: CurrentWeather,
+        language: String = Locale.getDefault().language
+    ): Suggestions {
         val contract = HomeAdviceContract(language)
         val plainText = aiClientProvider.getAIClient(isSubscribed).generate(
             generationOptions = GenerationOptions(

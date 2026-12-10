@@ -28,6 +28,14 @@ Base on GitHub: `6250592` (original cloud product before the MVP: `1c77a25`). Us
 5. Repeat with Gemma 4 E2B IT in text-only CPU mode. Use equal inputs and output requirements. Capture anonymous debug timing lines with `adb logcat -s WeatherSyncAI:I`. Record availability before launch, app PSS during inference, cold and repeat latency, first-token latency if instrumented, output quality, failures and battery/temperature conditions. Measure both screens separately. Only adopt E2B as default after device results. The E2B preflight for the 2,588,147,712-byte export (SHA-256 `181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c`, from the [published model pointer](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/main/gemma-4-E2B-it.litertlm)) uses a provisional memory estimate and the OS reserve. Validate before extending it to other exports.
 6. Re-test a minified full build with the device's signing configuration. Log any JNI, serialization, memory or model errors with the build SHA. Keep benchmark logs free of location, personal activity text and device identifiers.
 
+To replay the A34 Home failure independently of billing, location, a saved forecast and cached advice, import the model in the full app and install the matching instrumentation APK. Run this command on the connected phone:
+
+```bash
+adb shell am instrument -w -e homeAdviceReplay true -e class 'com.weathersync.LocalAIComparisonTest#replayRainyHomeOnCpu' com.weathersync.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+This runs the Home generator on CPU in English with 41.9 °F, 12.6 km/h wind and slight rain. The test passes only when the complete answer passes the Home checks for all six items. The debug log line `home format=plain-json reason=constraint_parser` identifies a second conversation after a native grammar failure. Compare the total request time and whether that line appears.
+
 Prior MVP v7 measured about 17.1 seconds on CPU and 36.0 seconds on GPU on the A34 for a short selector response. The compact planner returns reasons in its first response, so both runtime and output quality require fresh measurements. Cloud comparisons should replay the same weather snapshot on the original revision.
 
 ## Repeatable comparison on the connected phone

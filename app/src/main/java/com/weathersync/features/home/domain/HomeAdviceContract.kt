@@ -19,21 +19,24 @@ internal class HomeAdviceContract(private val language: String) {
     private val sentence = """^[^\r\n]+[.!?。！？؟।]$"""
     private val caution = """^${cautionPrefix}[^\r\n]+[.!?。！？؟।]$"""
 
-    val instructions = "Write in $language for an adult planning the next few hours. Give two different ideas per list. " +
-        "Recommend a practical outing and a different everyday activity. Explain which two plans to avoid and why. " +
-        "Suggest one layer or garment and another useful item. Use one short, finished sentence per idea, " +
-        "with an action and a specific reason based on the observations. No generic praise. " +
-        "Do not invent gusts, ice, surface conditions, facilities or later weather."
+    val instructions = buildString {
+        append("Write a single JSON object in $language. Use exactly two strings in each array. ")
+        append("recommendedActivities: a practical outing and a different everyday activity. ")
+        append("unrecommendedActivities: two plans to avoid and why. ")
+        if (cautionPrefix.isNotEmpty()) append("Start both warnings with \"${cautionPrefix.trim()}\" followed by the activity. ")
+        append("whatToBring: one garment and one other useful item. ")
+        append("Each string is one short, complete sentence with an action and a reason grounded in the supplied weather. ")
+        append("Use plain text without numbering or Markdown. Do not invent named places, facilities, ice, gusts or later weather.")
+    }
 
     fun schema(): Map<String, Any> {
-        fun pairOfSentences(pattern: String) = mapOf(
-            "type" to "array", "minItems" to 2, "maxItems" to 2,
-            "items" to mapOf("type" to "string", "pattern" to pattern)
-        )
+        // LiteRT enforces the container shape. Forced text inside a string can conflict with Gemma tokens.
+        val entries = mapOf("type" to "array", "minItems" to 2, "maxItems" to 2,
+            "items" to mapOf("type" to "string"))
         val properties = mapOf(
-            "recommendedActivities" to pairOfSentences(sentence),
-            "unrecommendedActivities" to pairOfSentences(caution),
-            "whatToBring" to pairOfSentences(sentence)
+            "recommendedActivities" to entries,
+            "unrecommendedActivities" to entries,
+            "whatToBring" to entries
         )
         return mapOf("type" to "object", "properties" to properties,
             "required" to properties.keys.toList(), "additionalProperties" to false)
