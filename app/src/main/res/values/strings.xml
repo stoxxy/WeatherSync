@@ -3,6 +3,7 @@
     <string name="app_subtitle">Plan your days smarter. Get personalized forecasts for clothing, activities, &amp; events. Never let weather ruin your plans again.</string>
 
     <string name="continue_with_google">Continue with Google</string>
+    <string name="auth_error_detail">Authentication error (%1$s)</string>
     <string name="auth_error">Authentication error</string>
     <string name="google_sign_in_error">Sign in error, make sure you are signed in to Google on this device</string>
 
