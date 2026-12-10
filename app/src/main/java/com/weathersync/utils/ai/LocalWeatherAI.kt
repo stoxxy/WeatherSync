@@ -39,10 +39,16 @@ internal class LocalWeatherAI(
 
     override suspend fun generate(generationOptions: GenerationOptions): String = priority.home {
         store.withTextEngine { engine ->
-            engine.answer(
-                generationOptions.systemInstructions, generationOptions.prompt, generationOptions.maxOutputTokens,
-                format = ResponseFormat.json(HomeAdviceContract(generationOptions.language).schema())
-            )
+            val shape = ResponseFormat.json(HomeAdviceContract(generationOptions.language).schema())
+            generateHomeJson(shape) { format ->
+                if (format == null && com.weathersync.BuildConfig.DEBUG) {
+                    android.util.Log.w("WeatherSyncAI", "home format=plain-json reason=constraint_parser")
+                }
+                engine.answer(
+                    generationOptions.systemInstructions, generationOptions.prompt,
+                    generationOptions.maxOutputTokens, format
+                )
+            }
         }
     }
 
@@ -191,4 +197,23 @@ internal class LocalWeatherAI(
             message.trim().also { require(it.isNotBlank()) { "The local model returned empty text" } }
         }
     }
+}
+
+/** A failed structured conversation is closed by answer() before starting a fresh one on the same engine. */
+internal suspend fun generateHomeJson(
+    shape: ResponseFormat,
+    answer: suspend (ResponseFormat?) -> String
+): String {
+    try {
+        return answer(shape)
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        val grammarFailure = generateSequence<Throwable>(e) { it.cause }.any {
+            val message = it.message.orEmpty()
+            message.contains("Failed to commit token: Parser Error") || message.contains("Stop: ParserTooComplex")
+        }
+        if (!grammarFailure) throw e
+    }
+    currentCoroutineContext().ensureActive()
+    return answer(null)
 }

@@ -17,7 +17,10 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import com.google.ai.edge.litertlm.ResponseFormat
 import kotlinx.serialization.json.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import kotlin.test.assertFailsWith
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,6 +45,52 @@ class LocalAIWiringTest {
             assertEquals(JsonPrimitive(2), field.jsonObject["maxItems"])
             assertEquals(JsonPrimitive("string"), field.jsonObject.getValue("items").jsonObject["type"])
         }
+    }
+
+    @Test fun homeRetriesOnlyTheRecordedGrammarErrorInAnUnconstrainedConversation() = runTest {
+        val shape = ResponseFormat.json(HomeAdviceContract("en").schema())
+        val attempts = mutableListOf<ResponseFormat?>()
+        val raw = generateHomeJson(shape) { format ->
+            attempts.add(format)
+            if (format != null) throw IllegalStateException(
+                "INTERNAL: Failed to commit token: Parser Error: token 'id' doesn't satisfy the grammar"
+            )
+            "full second response"
+        }
+        assertEquals(listOf(shape, null), attempts)
+        assertEquals("full second response", raw)
+    }
+
+    @Test fun homeDoesNotRetrySuccessCancellationOrEngineFailureAndStopsAfterOneFallback() = runTest {
+        val shape = ResponseFormat.json(HomeAdviceContract("en").schema())
+        val attempts = mutableListOf<ResponseFormat?>()
+        assertEquals("complete", generateHomeJson(shape) { format ->
+            attempts.add(format)
+            "complete"
+        })
+        assertEquals(listOf(shape), attempts)
+
+        for (error in listOf(IllegalStateException("engine unavailable"),
+            CancellationException("Stop: ParserTooComplex"))) {
+            attempts.clear()
+            val thrown = assertFailsWith<Exception> {
+                generateHomeJson(shape) { format ->
+                    attempts.add(format)
+                    throw error
+                }
+            }
+            assertSame(error, thrown)
+            assertEquals(listOf(shape), attempts)
+        }
+
+        attempts.clear()
+        assertFailsWith<IllegalStateException> {
+            generateHomeJson(shape) { format ->
+                attempts.add(format)
+                throw IllegalStateException("Stop: ParserTooComplex")
+            }
+        }
+        assertEquals(listOf(shape, null), attempts)
     }
 
     @Test fun freeAndPremiumRoutesUseOneLocalClient() = runTest {

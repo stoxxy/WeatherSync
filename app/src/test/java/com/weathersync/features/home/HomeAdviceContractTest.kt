@@ -49,15 +49,21 @@ class HomeAdviceContractTest {
         }.problem)
     }
 
-    @Test fun negativeEntriesUseTheRequestedLanguageWithoutClippingSentences() {
-        for ((language, opening) in mapOf("en" to "Avoid ", "pl" to "Unikaj ", "ru" to "Избегай ")) {
-            val schema = ResponseFormat.json(HomeAdviceContract(language).schema())
-            val items = Json.parseToJsonElement(schema.schemaOrPattern).jsonObject.getValue("properties").jsonObject
-                .getValue("unrecommendedActivities").jsonObject.getValue("items").jsonObject
-            assertNull(items["maxLength"])
-            val pattern = Regex(items.getValue("pattern").jsonPrimitive.content)
-            assertFalse(pattern.matches("Go on an ice skating session!"))
-            assertTrue(pattern.matches(opening + "x".repeat(140) + "."))
+    @Test fun localizedWarningsAreCheckedAfterDecodingWithoutForcingTokensInsideStrings() {
+        for ((language, opening) in mapOf("en" to "Avoid", "pl" to "Unikaj", "ru" to "Избегай")) {
+            val contract = HomeAdviceContract(language)
+            val properties = Json.parseToJsonElement(ResponseFormat.json(contract.schema()).schemaOrPattern)
+                .jsonObject.getValue("properties").jsonObject
+            for (field in properties.values) {
+                val items = field.jsonObject.getValue("items").jsonObject
+                assertEquals(mapOf("type" to JsonPrimitive("string")), items.toMap())
+            }
+            assertTrue(contract.instructions.contains(opening))
+            val warnings = listOf("$opening " + "x".repeat(140) + ".", "$opening y.")
+            contract.validate(advice.copy(unrecommendedActivities = warnings))
+            assertEquals(AdviceProblem.INCOMPLETE, assertFailsWith<InvalidHomeAdvice> {
+                contract.validate(advice.copy(unrecommendedActivities = listOf("Go skating!", warnings[1])))
+            }.problem)
         }
     }
 }
