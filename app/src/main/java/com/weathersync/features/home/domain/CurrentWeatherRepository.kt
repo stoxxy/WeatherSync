@@ -48,24 +48,29 @@ class CurrentWeatherRepository(
         currentWeatherDAO.saveObservation(currentWeather)
         return currentWeather
     }
-    private fun convertTemperature(temp: Double, from: String, to: String): Double {
-        return when (from to to) {
-            WeatherUnit.Temperature.Celsius.unitName to WeatherUnit.Temperature.Fahrenheit.unitName -> (temp * 9 / 5) + 32
-            WeatherUnit.Temperature.Fahrenheit.unitName to WeatherUnit.Temperature.Celsius.unitName -> (temp - 32) * 5 / 9
-            else -> temp // No conversion needed if from and to units are the same
-        }
-    }
+}
 
-    private fun convertWindSpeed(speed: Double, from: String, to: String): Double {
-        return when (from to to) {
-            WeatherUnit.WindSpeed.KMH.unitName to WeatherUnit.WindSpeed.MS.unitName -> speed / 3.6
-            WeatherUnit.WindSpeed.MS.unitName to WeatherUnit.WindSpeed.KMH.unitName -> speed * 3.6
-            WeatherUnit.WindSpeed.KMH.unitName to WeatherUnit.WindSpeed.MPH.unitName -> speed * 0.621371
-            WeatherUnit.WindSpeed.MPH.unitName to WeatherUnit.WindSpeed.KMH.unitName -> speed / 0.621371
-            WeatherUnit.WindSpeed.MS.unitName to WeatherUnit.WindSpeed.MPH.unitName -> speed * 2.23694
-            WeatherUnit.WindSpeed.MPH.unitName to WeatherUnit.WindSpeed.MS.unitName -> speed / 2.23694
-            else -> speed // No conversion needed if from and to units are the same
-        }
+internal fun convertTemperature(temp: Double, from: String, to: String): Double {
+    return when (from to to) {
+        WeatherUnit.Temperature.Celsius.unitName to WeatherUnit.Temperature.Fahrenheit.unitName -> (temp * 9 / 5) + 32
+        WeatherUnit.Temperature.Fahrenheit.unitName to WeatherUnit.Temperature.Celsius.unitName -> (temp - 32) * 5 / 9
+        else -> temp // No conversion needed if from and to units are the same
     }
+}
 
+internal fun convertWindSpeed(speed: Double, from: String, to: String): Double {
+    return when (canonicalWindUnit(from) to canonicalWindUnit(to)) {
+        WeatherUnit.WindSpeed.KMH.unitName to WeatherUnit.WindSpeed.MS.unitName -> speed / 3.6
+        WeatherUnit.WindSpeed.MS.unitName to WeatherUnit.WindSpeed.KMH.unitName -> speed * 3.6
+        WeatherUnit.WindSpeed.KMH.unitName to WeatherUnit.WindSpeed.MPH.unitName -> speed * 0.621371
+        WeatherUnit.WindSpeed.MPH.unitName to WeatherUnit.WindSpeed.KMH.unitName -> speed / 0.621371
+        WeatherUnit.WindSpeed.MS.unitName to WeatherUnit.WindSpeed.MPH.unitName -> speed * 2.23694
+        WeatherUnit.WindSpeed.MPH.unitName to WeatherUnit.WindSpeed.MS.unitName -> speed / 2.23694
+        else -> speed // No conversion needed if from and to units are the same
+    }
+}
+
+internal fun canonicalWindUnit(unit: String) = when (unit) {
+    "mp/h", "mph" -> WeatherUnit.WindSpeed.MPH.unitName
+    else -> unit
 }

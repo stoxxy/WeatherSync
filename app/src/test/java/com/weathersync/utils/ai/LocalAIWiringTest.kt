@@ -10,6 +10,7 @@ import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningAIRepository
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.db.HomeCache
+import com.weathersync.features.home.domain.HomeAdviceContract
 import com.weathersync.features.home.domain.HomeAIRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -29,6 +30,7 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 class LocalAIWiringTest {
     @Test fun homeSchemaRequiresEachRenderedSection() {
+        val homeAdviceFormat = ResponseFormat.json(HomeAdviceContract("en").schema())
         assertEquals(ResponseFormat.Type.JSON_OBJECT, homeAdviceFormat.type)
         val schema = Json.parseToJsonElement(homeAdviceFormat.schemaOrPattern).jsonObject
         val names = setOf("recommendedActivities", "unrecommendedActivities", "whatToBring")
@@ -36,8 +38,8 @@ class LocalAIWiringTest {
         assertEquals(names, schema.getValue("properties").jsonObject.keys)
         assertEquals(JsonPrimitive(false), schema["additionalProperties"])
         for (field in schema.getValue("properties").jsonObject.values) {
-            assertEquals(JsonPrimitive(1), field.jsonObject["minItems"])
-            assertEquals(JsonPrimitive(1), field.jsonObject["maxItems"])
+            assertEquals(JsonPrimitive(2), field.jsonObject["minItems"])
+            assertEquals(JsonPrimitive(2), field.jsonObject["maxItems"])
             assertEquals(JsonPrimitive("string"), field.jsonObject.getValue("items").jsonObject["type"])
         }
     }
@@ -49,7 +51,7 @@ class LocalAIWiringTest {
         val forecast = Forecast(emptyList(), 2, weather.locality)
         val cache = mockk<HomeCache>()
         coEvery { cache.readSnapshot() } returns null
-        coEvery { model.generate(any()) } returns """{"recommendedActivities":["Walk"],"unrecommendedActivities":["Swimming"],"whatToBring":["A coat"]}"""
+        coEvery { model.generate(any()) } returns """{"recommendedActivities":["Walk in a sheltered park.","Run errands on foot."],"unrecommendedActivities":["Avoid exposed bridges.","Avoid long stops outdoors."],"whatToBring":["Wear a windbreaker.","Bring a warm layer."]}"""
         coEvery { model.plan("walking", forecast, any()) } returns "Local plan"
         val app = koinApplication {
             androidContext(ApplicationProvider.getApplicationContext())
@@ -62,7 +64,7 @@ class LocalAIWiringTest {
             val home = app.koin.get<HomeAIRepository>()
             val planner = app.koin.get<ActivityPlanningAIRepository>()
             for (subscribed in listOf(false, true)) {
-                assertEquals(listOf("Walk"), home.generateSuggestions(false, subscribed, weather).recommendedActivities)
+                assertEquals(listOf("Walk in a sheltered park.", "Run errands on foot."), home.generateSuggestions(false, subscribed, weather).recommendedActivities)
                 assertEquals("Local plan", planner.generateRecommendations("walking", subscribed, forecast))
             }
             home.generateSuggestions(true, false, weather)

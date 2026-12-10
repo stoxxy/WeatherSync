@@ -10,5 +10,6 @@ data class GenerationOptions(
     val maxOutputTokens: Int,
     val temperature: Double = 1.0,
     val topP: Double = 1.0,
-    val topK: Int = 10
+    val topK: Int = 10,
+    val language: String = java.util.Locale.getDefault().language
 )

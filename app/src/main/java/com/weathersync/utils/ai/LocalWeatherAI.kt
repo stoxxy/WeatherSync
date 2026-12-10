@@ -15,6 +15,7 @@ import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
+import com.weathersync.features.home.domain.HomeAdviceContract
 import com.weathersync.utils.ai.data.GenerationOptions
 import com.weathersync.utils.weather.weatherCodeToDescription
 import kotlinx.coroutines.currentCoroutineContext
@@ -26,19 +27,6 @@ internal fun localErrorResource(error: Exception, fallback: Int): Int = when (er
     is com.weathersync.features.activityPlanning.local.MissingLocalModel -> com.weathersync.R.string.local_model_setup
     is com.weathersync.features.activityPlanning.local.InsufficientMemoryException -> com.weathersync.R.string.local_memory_error
     else -> fallback
-}
-
-// These are the three sections rendered by the Home screen.
-internal val homeAdviceFormat = run {
-    val itemList = mapOf("type" to "array", "minItems" to 1, "maxItems" to 1,
-        "items" to mapOf("type" to "string", "minLength" to 1, "maxLength" to 120))
-    val fields = listOf("recommendedActivities", "unrecommendedActivities", "whatToBring")
-    ResponseFormat.json(mapOf(
-        "type" to "object",
-        "properties" to fields.associateWith { itemList },
-        "required" to fields,
-        "additionalProperties" to false
-    ))
 }
 
 @OptIn(ExperimentalApi::class)
@@ -53,7 +41,7 @@ internal class LocalWeatherAI(
         store.withTextEngine { engine ->
             engine.answer(
                 generationOptions.systemInstructions, generationOptions.prompt, generationOptions.maxOutputTokens,
-                format = homeAdviceFormat
+                format = ResponseFormat.json(HomeAdviceContract(generationOptions.language).schema())
             )
         }
     }

@@ -9,6 +9,7 @@ import com.weathersync.features.home.data.db.AccountWeatherDB
 import com.weathersync.features.home.data.db.HomeContext
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.google.android.gms.location.LocationServices
+import com.weathersync.features.home.domain.HOME_ADVICE_VERSION
 import com.weathersync.features.home.domain.HomeAIRepository
 import com.weathersync.features.home.domain.HomeRepository
 import com.weathersync.utils.weather.LocationClient
@@ -58,7 +59,7 @@ val homeModule = module {
         val prefs = androidContext().getSharedPreferences("home-unit-revisions", android.content.Context.MODE_PRIVATE)
         HomeContext {
             auth.currentUser?.uid?.let { uid ->
-                listOf(uid, Locale.getDefault().toLanguageTag(), prefs.getLong(uid, 0), model.modelRevision()).joinToString("|")
+                listOf(uid, HOME_ADVICE_VERSION, Locale.getDefault().toLanguageTag(), prefs.getLong(uid, 0), model.modelRevision()).joinToString("|")
             }
         }
     }
