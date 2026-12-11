@@ -38,9 +38,17 @@ jobs:
           PY
       - name: Compile app and tests, then run unit tests
         run: bash gradlew --no-daemon assembleDebug :app:assembleDebugAndroidTest testDebugUnitTest
-      - name: Verify the production location path on an Android 35 emulator
+      - name: Verify location and native model advice on Android 35
         timeout-minutes: 18
         run: bash .github/scripts/test-device-location.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-ai-test-reports
+          path: |
+            app/build/reports/tests/
+            ${{ runner.temp }}/weather-native-model-replays/
+          if-no-files-found: ignore
       - name: Check full release with R8 and build the standalone planner
         if: ${{ !cancelled() }}
         run: bash gradlew --no-daemon :app:minifyReleaseWithR8 :app:assembleLocalDemo
@@ -49,9 +57,3 @@ jobs:
         with:
           name: WeatherSync-local-ai-debug
           path: app/build/outputs/apk/debug/*.apk
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: local-ai-test-reports
-          path: app/build/reports/tests/
-          if-no-files-found: ignore

@@ -17,74 +17,88 @@ class LocalHomeAdviceRepairTest {
     private val contract = HomeAdviceContract("en")
     private val options = GenerationOptions(contract.instructions, "Air: 5.5 °C\nReported conditions: Slight rain",
         useStructuredOutput = true, maxOutputTokens = 384, language = "en")
+    private val fields = mapOf(
+        "outing" to mapOf("action" to "Walk a short route close to shelter", "reason" to "Rain can make long outings uncomfortable."),
+        "everyday" to mapOf("action" to "Run errands under cover", "reason" to "Rain can soak exposed shopping."),
+        "caution1" to mapOf("action" to "Avoid an outdoor picnic", "reason" to "Rain can leave seating wet."),
+        "caution2" to mapOf("action" to "Skip exposed cycling routes", "reason" to "Rain can make a ride uncomfortable."),
+        "wear" to mapOf("action" to "Wear a waterproof jacket", "reason" to "Rain can dampen your clothes."),
+        "bring" to mapOf("action" to "Bring a bag cover", "reason" to "Rain can wet your belongings.")
+    )
     private val advice = Suggestions(
-        recommendedActivities = listOf("Walk a short route close to shelter.", "Run errands under cover to stay dry."),
-        unrecommendedActivities = listOf("Avoid an outdoor picnic in the rain.", "Skip exposed cycling routes in the rain."),
-        whatToBring = listOf("Wear a waterproof jacket to stay dry.", "Bring a bag cover to protect your things.")
+        recommendedActivities = listOf("Walk a short route close to shelter — Rain can make long outings uncomfortable.",
+            "Run errands under cover — Rain can soak exposed shopping."),
+        unrecommendedActivities = listOf("Avoid an outdoor picnic — Rain can leave seating wet.",
+            "Skip exposed cycling routes — Rain can make a ride uncomfortable."),
+        whatToBring = listOf("Wear a waterproof jacket — Rain can dampen your clothes.",
+            "Bring a bag cover — Rain can wet your belongings.")
     )
 
     @Test fun acceptsNaturalCautionsWithoutAnotherInference() = runTest {
-        for (warning in listOf("Skip a picnic on wet grass.", "Do not picnic on wet grass.", "Don’t picnic on wet grass.")) {
-            val original = advice.copy(unrecommendedActivities = listOf(advice.unrecommendedActivities[0], warning))
+        for (warning in listOf("Skip a picnic on wet grass", "Do not picnic on wet grass", "Don’t picnic on wet grass")) {
+            val source = fields + ("caution2" to (fields.getValue("caution2") + ("action" to warning)))
             var calls = 0
             val raw = generateLocalHomeAdvice(options, onRetry = { error(it) }) { _, _, _, _ ->
                 calls++
-                Json.encodeToString(original)
+                Json.encodeToString(source)
             }
-            assertEquals(original, contract.decode(raw))
+            val expected = advice.copy(unrecommendedActivities = listOf(advice.unrecommendedActivities[0],
+                "$warning — Rain can make a ride uncomfortable."))
+            assertEquals(expected, contract.decode(raw))
             assertEquals(1, calls)
         }
     }
 
-    @Test fun repairsOnlyTheRejectedFieldsAndKeepsTheOtherModelText() = runTest {
-        val first = advice.copy(recommendedActivities = listOf(advice.recommendedActivities[0], "The rain means you should"),
-            unrecommendedActivities = listOf(advice.unrecommendedActivities[0], "Go ice skating!"),
-            whatToBring = advice.whatToBring.take(1))
+    @Test fun repairsOnlyRejectedFieldsWithoutFeedingBackTheFirstModelText() = runTest {
+        val first = fields.minus("bring") + mapOf(
+            "everyday" to (fields.getValue("everyday") + ("reason" to "The rain means you should")),
+            "caution2" to (fields.getValue("caution2") + ("action" to "Go ice skating"))
+        )
         var calls = 0
         val reports = mutableListOf<String>()
         val raw = generateLocalHomeAdvice(options, reports::add) { _, weather, limit, format ->
             calls++
             if (calls == 1) Json.encodeToString(first) else {
                 assertTrue(weather.contains(options.prompt))
-                assertTrue(weather.contains(advice.recommendedActivities[0]))
+                for (text in fields.values) assertFalse(weather.contains(text.getValue("action")))
+                assertTrue(weather.contains("outing, caution1, wear"))
                 assertTrue(limit < options.maxOutputTokens)
-                val fields = Json.parseToJsonElement(format!!.schemaOrPattern).jsonObject.getValue("properties").jsonObject
-                assertEquals(setOf("everyday", "caution2", "bring"), fields.keys)
-                Json.encodeToString(mapOf("everyday" to advice.recommendedActivities[1],
-                    "caution2" to advice.unrecommendedActivities[1], "bring" to advice.whatToBring[1],
-                    "outing" to "This must never overwrite the first tip."))
+                val properties = Json.parseToJsonElement(format!!.schemaOrPattern).jsonObject.getValue("properties").jsonObject
+                assertEquals(setOf("everyday", "caution2", "bring"), properties.keys)
+                val repair = fields.filterKeys { it in properties.keys } +
+                    ("outing" to mapOf("action" to "This must never overwrite the first tip", "reason" to "The air is cool."))
+                Json.encodeToString(repair)
             }
         }
         assertEquals(advice, contract.decode(raw))
         assertEquals(2, calls)
         val report = reports.single()
-        assertTrue(report.contains("everyday=sentence_ending"))
+        assertTrue(report.contains("everyday=reason_sentence_ending"))
         assertTrue(report.contains("caution2=warning_wording"))
-        assertTrue(report.contains("bring=count_1_expected_2"))
+        assertTrue(report.contains("bring=field_shape"))
         assertFalse(report.contains("Go ice skating"))
     }
 
     @Test fun repeatedInvalidAnswerKeepsOnlyValidatedTipsAndReportsTheField() = runTest {
         var calls = 0
-        val initial = Json.encodeToString(advice).replace(Json.encodeToString(advice.whatToBring[1]), "null")
+        val initial = fields + ("bring" to (fields.getValue("bring") + ("reason" to "")))
         val failure = assertFailsWith<InvalidHomeAdvice> {
             generateLocalHomeAdvice(options, {}) { _, _, _, _ ->
-                if (++calls == 1) initial else Json.encodeToString(mapOf("bring" to advice.recommendedActivities[0]))
+                if (++calls == 1) Json.encodeToString(initial) else Json.encodeToString(mapOf(
+                    "bring" to mapOf("action" to fields.getValue("outing").getValue("action"),
+                        "reason" to "A different explanation cannot make this another action.")))
             }
         }
         assertEquals(2, calls)
         assertEquals(advice.copy(whatToBring = advice.whatToBring.take(1)), failure.accepted)
         assertTrue(failure.message!!.contains("bring=duplicate"))
-        assertFalse(failure.message!!.contains(advice.recommendedActivities[0]))
+        assertFalse(failure.message!!.contains(fields.getValue("outing").getValue("action")))
     }
 
     @Test fun malformedFirstReplyCanBeReplacedWithSixRealModelFields() = runTest {
         var calls = 0
         val raw = generateLocalHomeAdvice(options, {}) { _, _, _, _ ->
-            if (++calls == 1) "{" else Json.encodeToString(mapOf(
-                "outing" to advice.recommendedActivities[0], "everyday" to advice.recommendedActivities[1],
-                "caution1" to advice.unrecommendedActivities[0], "caution2" to advice.unrecommendedActivities[1],
-                "wear" to advice.whatToBring[0], "bring" to advice.whatToBring[1]))
+            if (++calls == 1) "{" else Json.encodeToString(fields)
         }
         assertEquals(2, calls)
         assertEquals(advice, contract.decode(raw))
@@ -92,7 +106,7 @@ class LocalHomeAdviceRepairTest {
 
     @Test fun nativeGrammarRecoveryAndContentRepairShareOneRetryBudget() = runTest {
         var calls = 0
-        val partial = advice.copy(unrecommendedActivities = listOf("Don't forget to go skating!", advice.unrecommendedActivities[1]))
+        val partial = fields + ("caution1" to (fields.getValue("caution1") + ("action" to "Don't forget to go skating")))
         val error = assertFailsWith<InvalidHomeAdvice> {
             generateLocalHomeAdvice(options, {}) { _, _, _, format ->
                 calls++
@@ -110,7 +124,7 @@ class LocalHomeAdviceRepairTest {
         var calls = 0
         val thrown = assertFailsWith<CancellationException> {
             generateLocalHomeAdvice(options, {}) { _, _, _, _ ->
-                if (++calls == 1) Json.encodeToString(advice.copy(whatToBring = emptyList()))
+                if (++calls == 1) Json.encodeToString(fields.minus("bring"))
                 else throw cancelled
             }
         }

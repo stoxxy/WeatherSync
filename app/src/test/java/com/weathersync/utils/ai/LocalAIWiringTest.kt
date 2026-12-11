@@ -32,18 +32,22 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(application = Application::class)
 class LocalAIWiringTest {
-    @Test fun homeSchemaRequiresEachRenderedSection() {
+    @Test fun homeSchemaRequiresAnActionAndWeatherReasonForEveryRole() {
         val homeAdviceFormat = ResponseFormat.json(HomeAdviceContract("en").schema())
         assertEquals(ResponseFormat.Type.JSON_OBJECT, homeAdviceFormat.type)
         val schema = Json.parseToJsonElement(homeAdviceFormat.schemaOrPattern).jsonObject
-        val names = setOf("recommendedActivities", "unrecommendedActivities", "whatToBring")
+        val names = setOf("outing", "everyday", "caution1", "caution2", "wear", "bring")
         assertEquals(names, schema.getValue("required").jsonArray.map { it.jsonPrimitive.content }.toSet())
         assertEquals(names, schema.getValue("properties").jsonObject.keys)
         assertEquals(JsonPrimitive(false), schema["additionalProperties"])
         for (field in schema.getValue("properties").jsonObject.values) {
-            assertEquals(JsonPrimitive(2), field.jsonObject["minItems"])
-            assertEquals(JsonPrimitive(2), field.jsonObject["maxItems"])
-            assertEquals(JsonPrimitive("string"), field.jsonObject.getValue("items").jsonObject["type"])
+            assertEquals(JsonPrimitive("object"), field.jsonObject["type"])
+            assertEquals(setOf("action", "reason"), field.jsonObject.getValue("required").jsonArray
+                .map { it.jsonPrimitive.content }.toSet())
+            assertEquals(JsonPrimitive(false), field.jsonObject["additionalProperties"])
+            for (part in field.jsonObject.getValue("properties").jsonObject.values) {
+                assertEquals(mapOf("type" to JsonPrimitive("string")), part.jsonObject.toMap())
+            }
         }
     }
 

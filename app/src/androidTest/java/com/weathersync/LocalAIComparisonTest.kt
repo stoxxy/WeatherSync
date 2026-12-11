@@ -6,11 +6,15 @@ import android.os.Debug
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.weathersync.features.activityPlanning.data.Forecast
+import com.weathersync.features.activityPlanning.data.ForecastValue
+import com.weathersync.features.activityPlanning.data.SingleForecast
 import com.weathersync.features.activityPlanning.data.toForecast
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.domain.HomeAIRepository
 import com.weathersync.utils.ai.LocalWeatherAI
+import com.weathersync.utils.ai.isCompletePlannerExplanation
 import kotlinx.coroutines.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -26,6 +30,84 @@ import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(AndroidJUnit4::class)
 class LocalAIComparisonTest {
+    @Test fun replayWalkingExplanationsOnCpu() {
+        assumeTrue("Device replay is opt-in", InstrumentationRegistry.getArguments().getString("plannerAdviceReplay") == "true")
+        val now = LocalDateTime.of(2026, 12, 11, 14, 0)
+        val rows = (1..48).map { offset ->
+            SingleForecast(
+                time = ForecastValue(now.plusHours(offset.toLong()).toString(), "iso8601"),
+                temp = ForecastValue(if (offset % 3 == 0) 3.0 else 1.0, "°C"),
+                apparentTemp = ForecastValue(0.0, "°C"),
+                humidity = ForecastValue(75.0, "%"),
+                windSpeed = ForecastValue(9.4, "km/h"),
+                precipProb = ForecastValue(if (offset % 3 == 0) 25.0 else 43.0, "%"),
+                weatherCode = ForecastValue(if (offset % 3 == 0) 3 else 77, "wmo code"),
+                visibility = ForecastValue(10_000.0, "m"),
+                pressure = ForecastValue(1010.0, "hPa")
+            )
+        }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val ai = LocalWeatherAI(LocalPlannerStore(context), { now })
+        val started = SystemClock.elapsedRealtime()
+        val answer = runBlocking { ai.plan("walking", Forecast(rows, 2, "Wrocław, Poland"), true) }
+        InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
+            putString(Instrumentation.REPORT_KEY_STREAMRESULT,
+                "\nWalking case elapsedMs=${SystemClock.elapsedRealtime() - started}\n$answer\n")
+        })
+        val allowed = rows.map { row ->
+            "${LocalDateTime.parse(row.time.value.toString()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))}" +
+                " · ${row.temp.value} ${row.temp.unit} · ${row.windSpeed.value} ${row.windSpeed.unit} · ${row.precipProb.value}${row.precipProb.unit}"
+        }.toSet()
+        val selected = answer.trim().split("\n\n")
+        assertTrue("Expected 1–3 time windows", selected.size in 1..3)
+        val headers = selected.map { it.substringBefore('\n') }
+        assertEquals(headers.size, headers.distinct().size)
+        for (item in selected) {
+            assertTrue("The time and measurements must come from the supplied forecast", item.substringBefore('\n') in allowed)
+            assertTrue("Expected a complete explanation", isCompletePlannerExplanation(item.substringAfter('\n', ""), "walking"))
+        }
+    }
+
+    @Test fun replayHomeWeatherCasesOnCpu() {
+        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("homeAdviceReplay") == "true")
+        val home = GlobalContext.get().get<HomeAIRepository>()
+        val cases = listOf(
+            "cold-overcast" to CurrentWeather(locality = "Wrocław, Poland", temp = 36.6, tempUnit = "°F",
+                windSpeed = 14.3, windSpeedUnit = "km/h", weatherCode = 3, time = "2026-12-11T14:00"),
+            "cold-rain" to CurrentWeather(locality = "Wrocław, Poland", temp = 41.9, tempUnit = "°F",
+                windSpeed = 12.6, windSpeedUnit = "km/h", weatherCode = 61, time = "2026-12-10T16:30"),
+            "warm-clear" to CurrentWeather(locality = "Wrocław, Poland", temp = 28.0, tempUnit = "°C",
+                windSpeed = 5.0, windSpeedUnit = "km/h", weatherCode = 0, time = "2026-07-15T14:00")
+        )
+        fun report(message: String) {
+            InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
+                putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$message\n")
+            })
+        }
+        val failures = mutableListOf<String>()
+        for ((name, weather) in cases) {
+            val started = SystemClock.elapsedRealtime()
+            report("Home case=$name. Inspect the generated actions and reasons against this fixed weather.")
+            try {
+                val advice = runBlocking {
+                    home.generateFreshSuggestions(false, weather, language = "en", replayOutput = ::report)
+                }
+                report("Worth doing now:\n${advice.recommendedActivities.joinToString("\n")}")
+                report("Better to avoid:\n${advice.unrecommendedActivities.joinToString("\n")}")
+                report("What to wear or bring:\n${advice.whatToBring.joinToString("\n")}")
+                assertEquals(listOf(2, 2, 2), listOf(advice.recommendedActivities.size,
+                    advice.unrecommendedActivities.size, advice.whatToBring.size))
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                failures.add("$name=${error.javaClass.simpleName}: ${error.message}")
+                report("Home case=$name failed: ${error.javaClass.simpleName}: ${error.message}")
+            } finally {
+                report("Home case=$name elapsedMs=${SystemClock.elapsedRealtime() - started}")
+            }
+        }
+        assertTrue("Failed Home cases: ${failures.joinToString()}", failures.isEmpty())
+    }
+
     @Test fun replayRainyHomeOnCpu() {
         assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("homeAdviceReplay") == "true")
         val home = GlobalContext.get().get<HomeAIRepository>()

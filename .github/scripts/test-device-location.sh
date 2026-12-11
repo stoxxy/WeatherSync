@@ -11,7 +11,19 @@ export ANDROID_USER_HOME="$RUNNER_TEMP/weathersync-android"
 export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 avd_dir="$ANDROID_AVD_HOME/$name.avd"
+replay_dir="$RUNNER_TEMP/weather-native-model-replays"
+available_mb=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
+if (( available_mb >= 8192 )); then
+    emulator_memory_mb=6144
+elif (( available_mb >= 5120 )); then
+    emulator_memory_mb=4096
+else
+    echo "Native model replays require at least 5120 MB of available runner memory." >&2
+    exit 1
+fi
+printf 'Android replay RAM: %s MB; available host RAM: %s MB\n' "$emulator_memory_mb" "$available_mb"
 mkdir -p "$ANDROID_AVD_HOME"
+mkdir -p "$replay_dir"
 if [[ ! -w /dev/kvm ]]; then
     sudo chgrp "$(id -gn)" /dev/kvm
     sudo chmod g+rw /dev/kvm
@@ -19,13 +31,19 @@ fi
 "$sdk/cmdline-tools/latest/bin/sdkmanager" "$image" "emulator"
 "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name "$name" --path "$avd_dir" --device pixel --package "$image"
 test -s "$avd_dir/config.ini"
+python3 - "$avd_dir/config.ini" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+lines = [line for line in path.read_text().splitlines() if not line.startswith("disk.dataPartition.size=")]
+path.write_text("\n".join(lines) + "\ndisk.dataPartition.size=8G\n")
+PY
 # The emulator looks up names via .ini files, including on SDK versions where
 # avdmanager and the emulator use different default directories.
 if [[ ! -s "$ANDROID_AVD_HOME/$name.ini" ]]; then
     printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd_dir" > "$ANDROID_AVD_HOME/$name.ini"
 fi
 "$sdk/emulator/emulator" -avd "$name" -port 5580 -no-window -no-audio -no-snapshot -no-boot-anim \
-    -gpu swiftshader_indirect -memory 2048 >"$emulator_log" 2>&1 &
+    -gpu swiftshader_indirect -memory "$emulator_memory_mb" >"$emulator_log" 2>&1 &
 emulator_pid=$!
 trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
 boot_deadline=$((SECONDS + 360))
@@ -68,3 +86,63 @@ latitude=50.0647
 longitude=19.9450
 "${adb[@]}" emu geo fix "$longitude" "$latitude"
 check_location readsAndroidLocationWithApproximatePermission -e expectedLatitude "$latitude" -e expectedLongitude "$longitude"
+
+check_model_case() {
+    local model_name=$1
+    local method=$2
+    local flag=$3
+    local output="$replay_dir/$model_name-$method.txt"
+    local failed=0
+    printf '\nModel: %s; case: %s\n' "$model_name" "$method" | tee "$output"
+    "${adb[@]}" logcat -c || return 1
+    timeout --signal=TERM --kill-after=15s 300s "${adb[@]}" shell am instrument -w -e "$flag" true \
+        -e class "com.weathersync.LocalAIComparisonTest#$method" \
+        com.weathersync.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee -a "$output" || failed=1
+    # Keep model timing and memory counters, excluding other SDK logs and app data.
+    "${adb[@]}" logcat -d -s WeatherSyncAI:I '*:S' | \
+        grep -E 'CPU initMs=|firstTokenSec=|requestMs=' | tee -a "$output" || true
+    (( failed == 0 )) || return 1
+    grep -Fxq 'OK (1 test)' "$output"
+}
+
+replay_model() {
+    local model_name=$1
+    local model_url=$2
+    local expected_sha=$3
+    local expected_bytes=$4
+    local model="$RUNNER_TEMP/weather-replay-model.litertlm"
+    local failed=0
+
+    # These are published model exports. Model weights stay on the disposable runner.
+    curl --fail --location --silent --show-error --retry 2 --retry-delay 2 \
+        --connect-timeout 15 --max-time 240 "$model_url" --output "$model" || return 1
+    printf '%s  %s\n' "$expected_sha" "$model" | sha256sum --check --status || return 1
+    [[ "$(stat -c '%s' "$model")" == "$expected_bytes" ]] || return 1
+    printf '\nVerified model: %s; bytes: %s; SHA-256: %s; AVD RAM: %s MB\n' \
+        "$model_name" "$expected_bytes" "$expected_sha" "$emulator_memory_mb" | tee "$replay_dir/$model_name-model.txt"
+
+    "${adb[@]}" shell am force-stop com.weathersync || return 1
+    # Stream into the CI app's private fixture. Avoid a second 2.6 GB copy on the AVD.
+    "${adb[@]}" exec-in run-as com.weathersync sh -c 'cat > no_backup/planner.litertlm' < "$model" || return 1
+    local device_sha
+    device_sha=$("${adb[@]}" shell run-as com.weathersync sha256sum no_backup/planner.litertlm | awk '{print $1}')
+    [[ "$device_sha" == "$expected_sha" ]] || return 1
+    rm "$model"
+
+    check_model_case "$model_name" replayHomeWeatherCasesOnCpu homeAdviceReplay || failed=1
+    "${adb[@]}" shell am force-stop com.weathersync || return 1
+    check_model_case "$model_name" replayWalkingExplanationsOnCpu plannerAdviceReplay || failed=1
+    "${adb[@]}" shell am force-stop com.weathersync || return 1
+    return "$failed"
+}
+
+# Gemma 3 is a public redistribution under the Gemma terms listed in its model card.
+# Gemma 4 uses the official LiteRT community export. SHA-256 pins both test fixtures.
+failed=0
+replay_model gemma-3-1b-it \
+    'https://huggingface.co/cuesetac/gemma-3-1b-it-litertlm/resolve/main/Gemma3-1B-IT_multi-prefill-seq_q4_ekv4096.litertlm' \
+    1325ae366d31950f137c9c357b9fa89448b176d76998180c08ceaca78bba98be 584417280 || failed=1
+replay_model gemma-4-e2b-it \
+    'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm' \
+    181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c 2588147712 || failed=1
+exit "$failed"

@@ -102,8 +102,9 @@ internal class LocalWeatherAI(
                 // Keep a reserve for the chat template, Unicode requests and the answer.
                 // UTF-8 bytes give a conservative sizing heuristic without a second prefill.
                 val directive = "Select up to three distinct suitable starts. For a broad request give 2-3 if available. " +
-                    "Respect time, duration and place. Each line: id|short qualitative reason in the request language. " +
-                    "INVALID for an unintelligible request or wrong place. NONE|short explanation if no suitable start."
+                    "Respect time, duration and place. Each line: id|one complete sentence explaining why the supplied weather suits the activity, in the request language. " +
+                    "Describe actual conditions qualitatively. An activity name or weather label alone is not an explanation. " +
+                    "INVALID for an unintelligible request or wrong place. NONE|one complete explanation if no suitable start."
                 val preface = "$heading\nWindow hours: $duration\n$columns\n"
                 var ids = compactHours(candidates, times, rows)
                 var prompt = preface + table(ids)
@@ -121,7 +122,17 @@ internal class LocalWeatherAI(
                 return@withTextEngine when {
                     reply == "INVALID" -> ""
                     reply.startsWith("NONE|") -> reply.substringAfter('|').trim().also { require(it.isNotBlank()) }
-                    else -> parseExplainedHours(reply, ids).joinToString("\n\n", transform = ::render)
+                    else -> validatePlannerExplanations(reply, ids, activity) { incomplete ->
+                        val retryIds = incomplete.map { it.id }
+                        val retryLine = "(${retryIds.joinToString("|")})\\|[^\\r\\n|]+"
+                        engine.answer(
+                            "Explain each supplied start in one complete sentence in the request language. " +
+                                "Link the actual weather to the requested activity. Use only these rows. " +
+                                "Return every supplied ID exactly once as id|sentence. Do not repeat just the activity or weather label.",
+                            "$preface${table(retryIds)}", 144,
+                            ResponseFormat.regex("$retryLine(\\n$retryLine){0,2}")
+                        )
+                    }.joinToString("\n\n", transform = ::render)
                 }
             }
             suspend fun shortlist(ids: List<Int>): List<Int> {
@@ -148,10 +159,11 @@ internal class LocalWeatherAI(
             } else {
                 chosen.map { id ->
                     val reason = engine.answer(
-                        "Give one brief reason for doing this activity in the supplied conditions. Use the request's language. " +
+                        "Give one complete sentence explaining why the supplied weather suits this activity. Use the request's language. " +
                             "Describe the conditions qualitatively. The app supplies exact dates and numbers.",
                         "$heading\n$columns\n${table(listOf(id))}", 64
                     )
+                    require(isCompletePlannerExplanation(reason, activity)) { "Incomplete planner explanation" }
                     render(ExplainedHour(id, reason))
                 }.joinToString("\n\n")
             }
@@ -216,7 +228,7 @@ internal suspend fun generateLocalHomeAdvice(
     }
     options.replayOutput?.invoke(if (usedGrammarRetry) "Plain JSON reply:\n$raw" else "First reply:\n$raw")
     val first = try {
-        contract.review(contract.decode(raw))
+        contract.review(raw)
     } catch (e: InvalidHomeAdvice) {
         if (usedGrammarRetry) throw e
         HomeAdviceReview(emptyMap(), HomeTip.entries.associateWith { "invalid_json" })
@@ -231,8 +243,8 @@ internal suspend fun generateLocalHomeAdvice(
     val prompt = buildString {
         append(options.prompt)
         if (first.accepted.isNotEmpty()) {
-            append("\nOther tips already shown. Choose different ideas.\n")
-            append(first.accepted.values.joinToString("\n") { it.take(100) })
+            append("\nThese roles are already filled. Return only the missing roles.\n")
+            append(first.accepted.keys.joinToString { it.key })
         }
     }
     val limit = minOf(options.maxOutputTokens, 24 + 60 * first.issues.size)

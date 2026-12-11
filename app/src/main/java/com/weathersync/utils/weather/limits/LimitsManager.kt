@@ -8,6 +8,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.weathersync.features.home.domain.WeatherUpdater
 import com.weathersync.features.home.data.hasAdvice
 import com.weathersync.features.home.data.db.HomeCache
@@ -92,7 +93,7 @@ class LimitManager(
         val timeBefore = Date(currentTime.toDate().time - duration)
 
         val querySnapshot = this.orderBy("timestamp", Query.Direction.DESCENDING)
-            .get().await()
+            .get(Source.SERVER).await()
 
         val timestampsAfter = querySnapshot.documents.filter { it.getTimestamp("timestamp")?.toDate()?.after(timeBefore) ?: false}
         val timestampsBefore = querySnapshot.documents.filter { it.getTimestamp("timestamp")?.toDate()?.before(timeBefore) ?: false }

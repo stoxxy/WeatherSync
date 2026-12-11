@@ -4,8 +4,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.AggregateSource
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.QuerySnapshot
+import com.google.firebase.firestore.Source
 import com.weathersync.common.MainDispatcherRule
 import com.weathersync.common.TestException
+import com.weathersync.common.mockTask
 import com.weathersync.common.auth.userId
 import com.weathersync.common.testInterfaces.BaseLimitTest
 import com.weathersync.common.utils.createDescendingTimestamps
@@ -20,6 +25,9 @@ import com.weathersync.utils.weather.limits.Limit
 import io.ktor.client.plugins.ResponseException
 import io.ktor.http.HttpStatusCode
 import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -31,6 +39,7 @@ import org.junit.runner.RunWith
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.test.assertFailsWith
 
 
 @RunWith(AndroidJUnit4::class)
@@ -50,6 +59,25 @@ class HomeRepositoryLimitTests: BaseLimitTest {
     override fun calculateLimit_firestoreException() = runTest {
         homeBaseRule.setupLimitManager(exception = TestException("exception"))
         calculateLimit(isSubscribed = false)
+    }
+
+    @Test
+    fun unavailableQuotaServerCannotAuthorizeFromAnEmptyCachedQuery() = runTest {
+        val unavailable = FirebaseFirestoreException("Unavailable", FirebaseFirestoreException.Code.UNAVAILABLE)
+        homeBaseRule.setupLimitManager(exception = unavailable)
+        val query = homeBaseRule.limitManagerFirestore.collection(userId).document("limits")
+            .collection(FirestoreLimitCollection.CURRENT_WEATHER_LIMITS.collectionName)
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+        every { query.get() } returns mockTask(mockk<QuerySnapshot> {
+            every { documents } returns emptyList()
+        })
+
+        val failure = assertFailsWith<FirebaseFirestoreException> {
+            calculateLimit(isSubscribed = false, refresh = true)
+        }
+        assertEquals(FirebaseFirestoreException.Code.UNAVAILABLE, failure.code)
+        verify(exactly = 1) { query.get(Source.SERVER) }
+        verify(exactly = 0) { query.get() }
     }
 
     @Test
