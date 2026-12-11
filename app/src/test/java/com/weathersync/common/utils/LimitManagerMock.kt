@@ -5,6 +5,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.weathersync.common.auth.mockAuth
 import com.weathersync.common.auth.userId
 import com.weathersync.common.mockTask
@@ -48,7 +49,7 @@ fun mockLimitManagerFirestore(
         FirestoreLimitCollection.CURRENT_WEATHER_LIMITS.collectionName,
         FirestoreLimitCollection.ACTIVITY_RECOMMENDATIONS_LIMITS.collectionName)) {
         every { collection(userId).document("limits").collection(coll)
-            .orderBy("timestamp", Query.Direction.DESCENDING).get() } answers {
+            .orderBy("timestamp", Query.Direction.DESCENDING).get(Source.SERVER) } answers {
             mockTask(
                 mockk {
                     every { documents } returns docs

@@ -44,7 +44,10 @@ class CompactPlannerTest {
         assertEquals(1, durationHours("Начать через 2 часа"))
         assertEquals(3, durationHours("spacer przez 3 godziny"))
         assertEquals(2, durationHours("гулять 2 часа"))
-        assertEquals(listOf(3, 5), parseExplainedHours("3|Dry path\n5|Calmer winds", listOf(3,5)).map { it.id })
+        assertEquals(listOf(3, 5), parseExplainedHours(
+            "3|Dry weather supports comfortable walking.\n5|Calmer winds make walking more pleasant.",
+            listOf(3,5)
+        ).map { it.id })
         listOf("3|", "4|dry", "3|dry\n3|wet", "just go", "3|dry\nnoise").forEach {
             assertTrue(runCatching { parseExplainedHours(it, listOf(3,5)) }.isFailure)
         }

@@ -3,6 +3,7 @@ package com.weathersync.common.testInterfaces
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.weathersync.common.TestClock
 import com.weathersync.common.TestException
 import com.weathersync.common.auth.userId
@@ -54,8 +55,8 @@ interface BaseLimitTest {
             .orderBy("timestamp", Query.Direction.DESCENDING)
 
         val batch = limitManagerFirestore.batch()
-        verify(exactly = 1) { ref.get() }
-        val docs = ref.get().await().documents
+        verify(exactly = 1) { ref.get(Source.SERVER) }
+        val docs = ref.get(Source.SERVER).await().documents
         assertEquals(timestamps.size, docs.size)
         verify(exactly = timestamps.size) { batch.delete(any()) }
     }
