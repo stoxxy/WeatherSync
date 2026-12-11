@@ -82,8 +82,10 @@ internal class LocalWeatherAI(
         }
         val heading = "Local time: ${now.withSecond(0).withNano(0)}. Place: ${forecast.locality}. Request: $activity"
         val unit = rows.first()
-        val columns = "id,start hour,temp(${unit.temp.unit}),wind(${unit.windSpeed.unit}),precipitation chance %,humidity %,conditions,visibility(${unit.visibility.unit})"
-        fun describe(i: Int): String {
+        val factorNames = listOf("temperature (${unit.temp.unit})", "wind (${unit.windSpeed.unit})",
+            "precipitation chance (%)", "humidity (%)", "conditions", "visibility (${unit.visibility.unit})")
+        val columns = "id,start hour," + factorNames.joinToString(",")
+        fun factors(i: Int): List<String> {
             val window = rows.subList(i, i + duration)
             fun span(values: List<Number>): String {
                 val low = values.minOf { it.toDouble() }
@@ -91,11 +93,12 @@ internal class LocalWeatherAI(
                 return if (low == high) low.toString() else "$low..$high"
             }
             val conditions = window.map { weatherCodeToDescription((it.weatherCode.value as Number).toInt()) }.distinct()
-            return listOf(i, times[i].toLocalTime(), span(window.map { it.temp.value as Number }),
+            return listOf(span(window.map { it.temp.value as Number }),
                 span(window.map { it.windSpeed.value as Number }), span(window.map { it.precipProb.value as Number }),
                 span(window.map { it.humidity.value as Number }), conditions.joinToString("/"),
-                span(window.map { it.visibility.value as Number })).joinToString(",")
+                span(window.map { it.visibility.value as Number }))
         }
+        fun describe(i: Int): String = (listOf(i.toString(), times[i].toLocalTime().toString()) + factors(i)).joinToString(",")
         fun table(ids: List<Int>) = ids.groupBy { times[it].toLocalDate() }.entries.joinToString("\n") { (day, indices) ->
             indices.joinToString("\n", prefix = "$day\n") { i ->
                 describe(i)
@@ -147,13 +150,14 @@ internal class LocalWeatherAI(
                 engine.answer("Translate this message into the request's language. Output just the translated message: $message", heading, 64)
             } else {
                 explainSelectedForecastHours(chosen, activity) { id, repairing ->
-                    val correction = if (repairing) "The previous reply was incomplete. " else ""
+                    val correction = if (repairing) "Write the explanation again as a complete qualitative sentence using words only. " else ""
+                    val conditions = factorNames.zip(factors(id)).joinToString("\n") { (name, value) -> "$name: $value" }
                     val reason = engine.answer(
-                        correction + "Write one complete sentence explaining how this forecast window affects the requested activity. " +
+                        correction + "Write one complete sentence explaining how the supplied weather affects the requested activity. " +
                             "Use the request's language. Base the benefit or limitation on the supplied conditions and their stated intensity. " +
-                            "Describe only this window. Do not infer road surfaces, ice, gusts or weather outside this window. " +
-                            "The app supplies exact dates and numbers.",
-                        preface + table(listOf(id)), 64
+                            "Use qualitative effects only, without dates, times, durations or numerical measurements. The app displays those. " +
+                            "Use measured conditions as given, without adding hazards, stronger weather or reduced visibility.",
+                        "Activity: $activity\n$conditions", 64
                     )
                     replayOutput?.invoke("Planner window=$id repair=$repairing reply:\n$reason")
                     reason
@@ -209,34 +213,41 @@ internal suspend fun generateLocalHomeAdvice(
     answer: suspend (String, String, Int) -> String
 ): String {
     val contract = HomeAdviceContract(options.language)
-    val raw = answer(options.systemInstructions, options.prompt, options.maxOutputTokens)
-    options.replayOutput?.invoke("First reply:\n$raw")
-    val first = try {
-        contract.review(raw)
-    } catch (_: InvalidHomeAdvice) {
-        HomeAdviceReview(emptyMap(), HomeTip.entries.associateWith { "invalid_json" })
-    }
-    if (first.issues.isEmpty()) return Json.encodeToString(first.requireComplete())
+    val limit = minOf(64, options.maxOutputTokens / HomeTip.entries.size)
+    require(limit > 0) { "The Home token budget must allow one sentence per role" }
+    val accepted = mutableMapOf<HomeTip, String>()
+    val issues = mutableMapOf<HomeTip, String>()
+    var usedRepair = false
 
-    currentCoroutineContext().ensureActive()
-    val report = "home format=plain-json-repair fields=${first.describeIssues()}"
-    onRetry(report)
-    options.replayOutput?.invoke(report)
-    val prompt = buildString {
-        append(options.prompt)
-        if (first.accepted.isNotEmpty()) {
-            append("\nThese roles are already filled. Return only the missing roles.\n")
-            append(first.accepted.keys.joinToString { it.key })
+    suspend fun sentence(tip: HomeTip, instructions: String, attempt: String): String {
+        val raw = try {
+            answer(instructions, options.prompt, limit)
+        } catch (e: Exception) {
+            if (e is CancellationException || accepted.isEmpty()) throw e
+            throw InvalidHomeAdvice(AdviceProblem.INCOMPLETE, "${tip.key}_engine=${e.javaClass.simpleName}",
+                HomeAdviceReview(accepted, issues).suggestions()).apply { initCause(e) }
         }
+        options.replayOutput?.invoke("${tip.key} $attempt reply:\n$raw")
+        return raw
     }
-    val limit = minOf(options.maxOutputTokens, 24 + 60 * first.issues.size)
-    val repair = try {
-        answer(contract.repairInstructions(first), prompt, limit)
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        throw InvalidHomeAdvice(AdviceProblem.INCOMPLETE,
-            "repair_failed=${e.javaClass.simpleName} ${first.describeIssues()}", first.suggestions()).apply { initCause(e) }
+
+    for (tip in HomeTip.entries) {
+        currentCoroutineContext().ensureActive()
+        var reviewed = contract.reviewSentence(tip, sentence(tip, contract.instructionsFor(tip), "first"), accepted)
+        val issue = reviewed.issues[tip]
+        if (issue != null && !usedRepair) {
+            currentCoroutineContext().ensureActive()
+            usedRepair = true
+            val report = "home format=sentence-repair field=${tip.key} issue=$issue"
+            onRetry(report)
+            options.replayOutput?.invoke(report)
+            reviewed = contract.reviewSentence(tip,
+                sentence(tip, contract.repairInstructions(tip, issue), "repair"), accepted)
+        }
+        accepted.clear()
+        accepted.putAll(reviewed.accepted)
+        reviewed.issues[tip]?.let { issues[tip] = it }
     }
-    options.replayOutput?.invoke("Repair reply:\n$repair")
-    return Json.encodeToString(contract.mergeRepair(first, repair).requireComplete())
+    currentCoroutineContext().ensureActive()
+    return Json.encodeToString(HomeAdviceReview(accepted, issues).requireComplete())
 }

@@ -93,14 +93,18 @@ check_model_case() {
     local flag=$3
     local output="$replay_dir/$model_name-$method.txt"
     local failed=0
-    printf '\nModel: %s; case: %s\n' "$model_name" "$method" | tee "$output"
-    "${adb[@]}" logcat -c || return 1
+    printf '\nModel: %s; case: %s\n' "$model_name" "$method" | tee "$output" || return 2
+    "${adb[@]}" logcat -c || return 2
     timeout --signal=TERM --kill-after=15s 300s "${adb[@]}" shell am instrument -w -e "$flag" true \
         -e class "com.weathersync.LocalAIComparisonTest#$method" \
-        com.weathersync.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee -a "$output" || failed=1
+        com.weathersync.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee -a "$output" || failed=$?
     # Keep model timing and memory counters, excluding other SDK logs and app data.
     "${adb[@]}" logcat -d -s WeatherSyncAI:I '*:S' | \
         grep -E 'CPU initMs=|firstTokenSec=|requestMs=' | tee -a "$output" || true
+    [[ "$("${adb[@]}" get-state)" == device ]] || return 2
+    # A timed-out model is an experimental failure. Other command failures indicate
+    # a broken test transport or report pipeline and must fail the baseline too.
+    (( failed == 0 || failed == 124 || failed == 137 )) || return 2
     (( failed == 0 )) || return 1
     grep -Fxq 'OK (1 test)' "$output"
 }
@@ -111,38 +115,55 @@ replay_model() {
     local expected_sha=$3
     local expected_bytes=$4
     local model="$RUNNER_TEMP/weather-replay-model.litertlm"
-    local failed=0
+    local home_status=0
+    local planner_status=0
 
     # These are published model exports. Model weights stay on the disposable runner.
     curl --fail --location --silent --show-error --retry 2 --retry-delay 2 \
-        --connect-timeout 15 --max-time 240 "$model_url" --output "$model" || return 1
-    printf '%s  %s\n' "$expected_sha" "$model" | sha256sum --check --status || return 1
-    [[ "$(stat -c '%s' "$model")" == "$expected_bytes" ]] || return 1
+        --connect-timeout 15 --max-time 240 "$model_url" --output "$model" || return 2
+    printf '%s  %s\n' "$expected_sha" "$model" | sha256sum --check --status || return 2
+    [[ "$(stat -c '%s' "$model")" == "$expected_bytes" ]] || return 2
     printf '\nVerified model: %s; bytes: %s; SHA-256: %s; AVD RAM: %s MB\n' \
-        "$model_name" "$expected_bytes" "$expected_sha" "$emulator_memory_mb" | tee "$replay_dir/$model_name-model.txt"
+        "$model_name" "$expected_bytes" "$expected_sha" "$emulator_memory_mb" | tee "$replay_dir/$model_name-model.txt" || return 2
 
-    "${adb[@]}" shell am force-stop com.weathersync || return 1
+    "${adb[@]}" shell am force-stop com.weathersync || return 2
     # Stream into the CI app's private fixture. Avoid a second 2.6 GB copy on the AVD.
-    "${adb[@]}" exec-in run-as com.weathersync sh -c 'cat > no_backup/planner.litertlm' < "$model" || return 1
+    "${adb[@]}" exec-in run-as com.weathersync sh -c 'cat > no_backup/planner.litertlm' < "$model" || return 2
     local device_sha
     device_sha=$("${adb[@]}" shell run-as com.weathersync sha256sum no_backup/planner.litertlm | awk '{print $1}')
-    [[ "$device_sha" == "$expected_sha" ]] || return 1
-    rm "$model"
+    [[ "$device_sha" == "$expected_sha" ]] || return 2
+    rm "$model" || return 2
 
-    check_model_case "$model_name" replayHomeWeatherCasesOnCpu homeAdviceReplay || failed=1
-    "${adb[@]}" shell am force-stop com.weathersync || return 1
-    check_model_case "$model_name" replayWalkingExplanationsOnCpu plannerAdviceReplay || failed=1
-    "${adb[@]}" shell am force-stop com.weathersync || return 1
-    return "$failed"
+    check_model_case "$model_name" replayHomeWeatherCasesOnCpu homeAdviceReplay || home_status=$?
+    "${adb[@]}" shell am force-stop com.weathersync || return 2
+    check_model_case "$model_name" replayWalkingExplanationsOnCpu plannerAdviceReplay || planner_status=$?
+    "${adb[@]}" shell am force-stop com.weathersync || return 2
+    (( home_status < 2 && planner_status < 2 )) || return 2
+    (( home_status == 0 && planner_status == 0 )) || return 1
 }
 
 # Gemma 3 is a public redistribution under the Gemma terms listed in its model card.
 # Gemma 4 uses the official LiteRT community export. SHA-256 pins both test fixtures.
 failed=0
+baseline_status=0
 replay_model gemma-3-1b-it \
     'https://huggingface.co/cuesetac/gemma-3-1b-it-litertlm/resolve/main/Gemma3-1B-IT_multi-prefill-seq_q4_ekv4096.litertlm' \
-    1325ae366d31950f137c9c357b9fa89448b176d76998180c08ceaca78bba98be 584417280 || failed=1
+    1325ae366d31950f137c9c357b9fa89448b176d76998180c08ceaca78bba98be 584417280 || baseline_status=$?
+printf 'Observational baseline exit status: %s (0 passed, 1 generation failed, 2 infrastructure failed)\n' \
+    "$baseline_status" | tee -a "$replay_dir/gemma-3-1b-it-model.txt"
+if (( baseline_status == 1 )); then
+    echo '::notice title=Gemma 3 observational baseline::Generation checks failed. The negative result and model replies are preserved in native-model-reports.'
+elif (( baseline_status != 0 )); then
+    echo '::error title=Gemma 3 baseline infrastructure::The baseline could not be provisioned or verified. This is a CI failure.'
+    failed=1
+fi
+recommended_status=0
 replay_model gemma-4-e2b-it \
     'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm' \
-    181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c 2588147712 || failed=1
+    181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c 2588147712 || recommended_status=$?
+printf 'E2B gating exit status: %s (0 passed, 1 generation failed, 2 infrastructure failed)\n' \
+    "$recommended_status" | tee -a "$replay_dir/gemma-4-e2b-it-model.txt"
+if (( recommended_status != 0 )); then
+    failed=1
+fi
 exit "$failed"

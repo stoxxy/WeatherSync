@@ -84,7 +84,9 @@ class LocalAIComparisonTest {
             "cold-rain" to CurrentWeather(locality = "Wrocław, Poland", temp = 41.9, tempUnit = "°F",
                 windSpeed = 12.6, windSpeedUnit = "km/h", weatherCode = 61, time = "2026-12-10T16:30"),
             "warm-clear" to CurrentWeather(locality = "Wrocław, Poland", temp = 28.0, tempUnit = "°C",
-                windSpeed = 5.0, windSpeedUnit = "km/h", weatherCode = 0, time = "2026-07-15T14:00")
+                windSpeed = 5.0, windSpeedUnit = "km/h", weatherCode = 0, time = "2026-07-15T14:00"),
+            "thunderstorm" to CurrentWeather(locality = "Wrocław, Poland", temp = 18.0, tempUnit = "°C",
+                windSpeed = 20.0, windSpeedUnit = "km/h", weatherCode = 95, time = "2026-07-15T14:00")
         )
         fun report(message: String) {
             InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
