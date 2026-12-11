@@ -17,6 +17,7 @@ ksp = "2.2.21-2.0.4"
 navigationCompose = "2.8.1"
 espressoIntents = "3.6.1"
 playReview = "2.0.2"
+firebaseCrashlytics = "19.4.4"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -45,8 +46,9 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 play-services-auth = { module = "com.google.android.gms:play-services-auth", version = "21.2.0" }
 firebase-bom = { module = "com.google.firebase:firebase-bom", version = "33.3.0" }
 firebase-analytics = { module = "com.google.firebase:firebase-analytics" }
-firebase-crashlytics = { module = "com.google.firebase:firebase-crashlytics" }
-firebase-crashlytics-ndk = { module = "com.google.firebase:firebase-crashlytics-ndk" }
+# Keep both Crashlytics artifacts aligned with the settings-network StrictMode fix.
+firebase-crashlytics = { module = "com.google.firebase:firebase-crashlytics", version.ref = "firebaseCrashlytics" }
+firebase-crashlytics-ndk = { module = "com.google.firebase:firebase-crashlytics-ndk", version.ref = "firebaseCrashlytics" }
 firebase-auth = { module = "com.google.firebase:firebase-auth" }
 firebase-firestore = { module = "com.google.firebase:firebase-firestore" }
 
