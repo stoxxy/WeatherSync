@@ -26,6 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -157,10 +158,13 @@ fun NavManagerContent(
                     enterTransition = { enterTransition },
                     exitTransition = { exitTransition }) {
                     val context = org.koin.compose.koinInject<com.weathersync.features.home.data.db.HomeContext>()
-                    HomeScreen(
-                        viewModel = koinViewModel(key = context.token()),
-                        onNavigateToPremium = { navController.navigate(Route.Premium.route) }
-                    )
+                    val modelRevision by context.modelRevisions.collectAsState()
+                    key(modelRevision) {
+                        HomeScreen(
+                            viewModel = koinViewModel(key = context.token()),
+                            onNavigateToPremium = { navController.navigate(Route.Premium.route) }
+                        )
+                    }
                 }
                 composable(Route.ActivityPlanning.route,
                     enterTransition = { enterTransition },

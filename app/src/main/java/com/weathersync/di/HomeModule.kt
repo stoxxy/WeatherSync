@@ -55,7 +55,7 @@ val homeModule = module {
         val auth = FirebaseAuth.getInstance()
         val model = get<LocalPlannerStore>()
         val prefs = androidContext().getSharedPreferences("home-unit-revisions", android.content.Context.MODE_PRIVATE)
-        HomeContext {
+        HomeContext(model.modelRevisions) {
             auth.currentUser?.uid?.let { uid ->
                 listOf(uid, HOME_ADVICE_VERSION, Locale.getDefault().toLanguageTag(), prefs.getLong(uid, 0), model.modelRevision()).joinToString("|")
             }

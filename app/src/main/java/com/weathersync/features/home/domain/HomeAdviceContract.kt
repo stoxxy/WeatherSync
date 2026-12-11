@@ -105,7 +105,7 @@ internal class HomeAdviceContract(private val language: String) {
     fun reviewSentence(tip: HomeTip, raw: String, kept: Map<HomeTip, String>): HomeAdviceReview {
         val text = raw.trim()
         val positive = tip == HomeTip.OUTING || tip == HomeTip.EVERYDAY
-        val issue = sentenceIssue(text) ?: explanationIssue(text) ?:
+        val issue = sentenceIssue(text) ?: detailIssue(text) ?:
             if (positive && opening(text) != null) "positive_wording" else null
         val entries = if (issue == null) mapOf(tip to text) else emptyMap()
         val issues = if (issue == null) emptyMap() else mapOf(tip to issue)
@@ -170,14 +170,15 @@ internal class HomeAdviceContract(private val language: String) {
         else -> null
     }
 
-    private fun explanationIssue(text: String): String? {
-        // A whole tip includes both the practical action and its weather explanation.
+    private fun detailIssue(text: String): String? {
+        // This length heuristic filters bare label-like output. It does not prove
+        // that a sentence explains the weather or is semantically correct.
         // CJK writing does not normally separate words with spaces.
-        val enoughWords = words.findAll(text).take(8).count() >= 8
+        val enoughWords = words.findAll(text).take(6).count() >= 6
         val cjkCharacters = text.count {
             it in '\u3040'..'\u30ff' || it in '\u3400'..'\u9fff' || it in '\uac00'..'\ud7af'
         }
-        return if (enoughWords || cjkCharacters >= 20) null else "explanation_too_short"
+        return if (enoughWords || cjkCharacters >= 20) null else "tip_too_short"
     }
 }
 

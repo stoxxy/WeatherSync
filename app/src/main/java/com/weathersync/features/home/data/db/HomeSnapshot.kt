@@ -8,6 +8,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.Suggestions
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -16,7 +18,10 @@ internal abstract class AccountWeatherDB : androidx.room.RoomDatabase() {
     abstract fun homeSnapshots(): HomeSnapshotDao
 }
 
-internal class HomeContext(private val read: () -> String?) {
+internal class HomeContext(
+    val modelRevisions: StateFlow<String> = MutableStateFlow(""),
+    private val read: () -> String?
+) {
     fun token() = read()
 }
 
