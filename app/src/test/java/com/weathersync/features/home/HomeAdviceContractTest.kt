@@ -8,7 +8,6 @@ import com.weathersync.features.home.domain.HomeTip
 import com.weathersync.features.home.domain.InvalidHomeAdvice
 import com.weathersync.features.home.domain.homeWeatherFacts
 import kotlinx.serialization.json.*
-import com.google.ai.edge.litertlm.ResponseFormat
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.test.assertFailsWith
@@ -28,6 +27,7 @@ class HomeAdviceContractTest {
         assertTrue(expected.contains("Wind: 13.1 km/h (gentle breeze)"))
         assertTrue(expected.contains("Reported conditions: Overcast"))
         assertFalse(expected.contains(weather.locality))
+        assertTrue(expected.contains("Unknown: road/path surfaces, ice, gusts, UV intensity and later weather."))
         for (mph in listOf("mp/h", "mi/h", "mph")) {
             assertEquals(expected, homeWeatherFacts(weather.copy(temp = 5.9, tempUnit = "°C",
                 windSpeed = 13.1 / 1.609344, windSpeedUnit = mph)))
@@ -51,16 +51,9 @@ class HomeAdviceContractTest {
         }.problem)
     }
 
-    @Test fun localizedWarningsAreCheckedAfterDecodingWithoutForcingTokensInsideStrings() {
+    @Test fun localizedWarningsAreCheckedAfterDecoding() {
         for ((language, opening) in mapOf("en" to "Avoid", "pl" to "Unikaj", "ru" to "Избегай")) {
             val contract = HomeAdviceContract(language)
-            val properties = Json.parseToJsonElement(ResponseFormat.json(contract.schema()).schemaOrPattern)
-                .jsonObject.getValue("properties").jsonObject
-            for (field in properties.values) {
-                val parts = field.jsonObject.getValue("properties").jsonObject
-                assertEquals(setOf("action", "reason"), parts.keys)
-                for (part in parts.values) assertEquals(mapOf("type" to JsonPrimitive("string")), part.jsonObject.toMap())
-            }
             assertTrue(contract.instructions.contains(opening))
             val warnings = listOf("$opening a long stop outdoors in cool air.", "$opening an exposed route in the breeze.")
             contract.validate(advice.copy(unrecommendedActivities = warnings))
@@ -68,6 +61,17 @@ class HomeAdviceContractTest {
                 contract.validate(advice.copy(unrecommendedActivities = listOf("Go skating!", warnings[1])))
             }.problem)
         }
+    }
+
+    @Test fun repairsKeepTheSameLimitsOnUnmeasuredWeather() {
+        val contract = HomeAdviceContract("en")
+        val review = contract.review(roleJson(wear = "{}"))
+        val repair = contract.repairInstructions(review)
+        val constraint = "Unknown measurements are unavailable. Do not infer road or path surfaces, ice, gusts, UV intensity or later weather from temperature or sky conditions."
+        assertTrue(contract.instructions.contains(constraint))
+        assertTrue(repair.contains(constraint))
+        assertTrue(repair.contains("wear: a garment to wear"))
+        assertFalse(repair.contains("outing:"))
     }
 
     @Test fun namedRolesKeepActionsAndReasonsTogetherInTheOriginalLists() {
@@ -108,6 +112,20 @@ class HomeAdviceContractTest {
             put("everyday", Json.parseToJsonElement(duplicate))
         }
         assertEquals("duplicate", HomeAdviceContract("en").review(JsonObject(raw).toString()).issues[HomeTip.EVERYDAY])
+    }
+
+    @Test fun aWeatherReasonCannotSupplyTheMissingActivityInABareWarning() {
+        for (opening in listOf("Avoid", "Skip", "Do not", "Don't")) {
+            val fields = Json.parseToJsonElement(roleJson()).jsonObject.toMutableMap().apply {
+                put("caution1", buildJsonObject {
+                    put("action", opening)
+                    put("reason", "The air is cool and breezy.")
+                })
+            }
+            val review = HomeAdviceContract("en").review(JsonObject(fields).toString())
+            assertEquals(mapOf(HomeTip.CAUTION_ONE to "empty"), review.issues)
+            assertEquals(5, review.accepted.size)
+        }
     }
 
     @Test fun aWeatherExplanationCanUseCjkTextWithoutSpaces() {

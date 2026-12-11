@@ -8,6 +8,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -38,7 +41,7 @@ class LocalHomeAdviceRepairTest {
         for (warning in listOf("Skip a picnic on wet grass", "Do not picnic on wet grass", "Don’t picnic on wet grass")) {
             val source = fields + ("caution2" to (fields.getValue("caution2") + ("action" to warning)))
             var calls = 0
-            val raw = generateLocalHomeAdvice(options, onRetry = { error(it) }) { _, _, _, _ ->
+            val raw = generateLocalHomeAdvice(options, onRetry = { error(it) }) { _, _, _ ->
                 calls++
                 Json.encodeToString(source)
             }
@@ -56,16 +59,18 @@ class LocalHomeAdviceRepairTest {
         )
         var calls = 0
         val reports = mutableListOf<String>()
-        val raw = generateLocalHomeAdvice(options, reports::add) { _, weather, limit, format ->
+        val raw = generateLocalHomeAdvice(options, reports::add) { instructions, weather, limit ->
             calls++
             if (calls == 1) Json.encodeToString(first) else {
                 assertTrue(weather.contains(options.prompt))
                 for (text in fields.values) assertFalse(weather.contains(text.getValue("action")))
                 assertTrue(weather.contains("outing, caution1, wear"))
                 assertTrue(limit < options.maxOutputTokens)
-                val properties = Json.parseToJsonElement(format!!.schemaOrPattern).jsonObject.getValue("properties").jsonObject
-                assertEquals(setOf("everyday", "caution2", "bring"), properties.keys)
-                val repair = fields.filterKeys { it in properties.keys } +
+                val required = setOf("everyday", "caution2", "bring")
+                for (role in required) assertTrue(instructions.contains("$role:"))
+                assertFalse(instructions.contains("outing:"))
+                assertTrue(instructions.contains("Do not infer road or path surfaces, ice, gusts, UV intensity or later weather"))
+                val repair = fields.filterKeys { it in required } +
                     ("outing" to mapOf("action" to "This must never overwrite the first tip", "reason" to "The air is cool."))
                 Json.encodeToString(repair)
             }
@@ -83,7 +88,7 @@ class LocalHomeAdviceRepairTest {
         var calls = 0
         val initial = fields + ("bring" to (fields.getValue("bring") + ("reason" to "")))
         val failure = assertFailsWith<InvalidHomeAdvice> {
-            generateLocalHomeAdvice(options, {}) { _, _, _, _ ->
+            generateLocalHomeAdvice(options, {}) { _, _, _ ->
                 if (++calls == 1) Json.encodeToString(initial) else Json.encodeToString(mapOf(
                     "bring" to mapOf("action" to fields.getValue("outing").getValue("action"),
                         "reason" to "A different explanation cannot make this another action.")))
@@ -97,20 +102,35 @@ class LocalHomeAdviceRepairTest {
 
     @Test fun malformedFirstReplyCanBeReplacedWithSixRealModelFields() = runTest {
         var calls = 0
-        val raw = generateLocalHomeAdvice(options, {}) { _, _, _, _ ->
+        val raw = generateLocalHomeAdvice(options, {}) { _, _, _ ->
             if (++calls == 1) "{" else Json.encodeToString(fields)
         }
         assertEquals(2, calls)
         assertEquals(advice, contract.decode(raw))
     }
 
-    @Test fun nativeGrammarRecoveryAndContentRepairShareOneRetryBudget() = runTest {
+    @Test fun plainJsonReturnsTheValidatedRolesInOneCanonicalFormat() = runTest {
+        val source = Json.parseToJsonElement(Json.encodeToString(fields)).jsonObject.toMutableMap().apply {
+            put("recommendedActivities", JsonArray(listOf(JsonPrimitive("An extra legacy section must not replace the validated roles."))))
+        }
+        var calls = 0
+        val raw = generateLocalHomeAdvice(options, {}) { _, _, _ ->
+            calls++
+            JsonObject(source).toString()
+        }
+        assertEquals(1, calls)
+        assertEquals(advice, contract.decode(raw))
+        assertEquals(setOf("recommendedActivities", "unrecommendedActivities", "whatToBring"),
+            Json.parseToJsonElement(raw).jsonObject.keys)
+        assertFalse(raw.contains("An extra legacy section"))
+    }
+
+    @Test fun aRepeatedInvalidContentReplyStopsAfterOneRepair() = runTest {
         var calls = 0
         val partial = fields + ("caution1" to (fields.getValue("caution1") + ("action" to "Don't forget to go skating")))
         val error = assertFailsWith<InvalidHomeAdvice> {
-            generateLocalHomeAdvice(options, {}) { _, _, _, format ->
+            generateLocalHomeAdvice(options, {}) { _, _, _ ->
                 calls++
-                if (format != null) throw IllegalStateException("Stop: ParserTooComplex")
                 Json.encodeToString(partial)
             }
         }
@@ -119,11 +139,39 @@ class LocalHomeAdviceRepairTest {
         assertTrue(error.message!!.contains("caution1=warning_wording"))
     }
 
+    @Test fun anEngineFailureBeforeAnAnswerDoesNotStartContentRepair() = runTest {
+        for (failure in listOf(IllegalStateException("engine unavailable"), CancellationException("Home yielded"))) {
+            var calls = 0
+            val thrown = assertFailsWith<Exception> {
+                generateLocalHomeAdvice(options, onRetry = { error(it) }) { _, _, _ ->
+                    calls++
+                    throw failure
+                }
+            }
+            assertSame(failure, thrown)
+            assertEquals(1, calls)
+        }
+    }
+
+    @Test fun anEngineFailureDuringRepairPreservesTheAcceptedTips() = runTest {
+        val engineFailure = IllegalStateException("engine unavailable")
+        var calls = 0
+        val thrown = assertFailsWith<InvalidHomeAdvice> {
+            generateLocalHomeAdvice(options, {}) { _, _, _ ->
+                if (++calls == 1) Json.encodeToString(fields.minus("bring"))
+                else throw engineFailure
+            }
+        }
+        assertSame(engineFailure, thrown.cause)
+        assertEquals(advice.copy(whatToBring = advice.whatToBring.take(1)), thrown.accepted)
+        assertEquals(2, calls)
+    }
+
     @Test fun cancellationDuringRepairPropagatesWithoutStartingAnotherInference() = runTest {
         val cancelled = CancellationException("Home yielded to the planner")
         var calls = 0
         val thrown = assertFailsWith<CancellationException> {
-            generateLocalHomeAdvice(options, {}) { _, _, _, _ ->
+            generateLocalHomeAdvice(options, {}) { _, _, _ ->
                 if (++calls == 1) Json.encodeToString(fields.minus("bring"))
                 else throw cancelled
             }

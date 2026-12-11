@@ -50,17 +50,3 @@ internal fun compactHours(ids: List<Int>, times: List<LocalDateTime>, rows: List
 }
 
 internal data class ExplainedHour(val id: Int, val reason: String)
-
-internal fun parseExplainedHours(text: String, allowed: List<Int>): List<ExplainedHour> {
-    val lines = text.trim().lines()
-    require(lines.size in 1..3)
-    val items = lines.map { line ->
-        val parts = line.split('|', limit = 2)
-        require(parts.size == 2 && parts[1].isNotBlank())
-        val id = parts[0].trim().toInt()
-        require(id in allowed)
-        ExplainedHour(id, parts[1].trim())
-    }
-    require(items.distinctBy { it.id }.size == items.size)
-    return items
-}

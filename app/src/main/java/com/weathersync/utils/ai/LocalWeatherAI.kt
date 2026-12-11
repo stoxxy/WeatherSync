@@ -48,15 +48,25 @@ internal class LocalWeatherAI(
         store.withTextEngine { engine ->
             generateLocalHomeAdvice(generationOptions, onRetry = { diagnostic ->
                 if (com.weathersync.BuildConfig.DEBUG) android.util.Log.w("WeatherSyncAI", diagnostic)
-            }) { instructions, prompt, limit, format -> engine.answer(instructions, prompt, limit, format, allowEmpty = true) }
+            }) { instructions, prompt, limit -> engine.answer(instructions, prompt, limit, allowEmpty = true) }
         }
     }
 
-    suspend fun plan(activity: String, forecast: Forecast, use24h: Boolean): String = priority.plan {
-        generatePlan(activity, forecast, use24h)
+    suspend fun plan(
+        activity: String,
+        forecast: Forecast,
+        use24h: Boolean,
+        replayOutput: ((String) -> Unit)? = null
+    ): String = priority.plan {
+        generatePlan(activity, forecast, use24h, replayOutput)
     }
 
-    private suspend fun generatePlan(activity: String, forecast: Forecast, use24h: Boolean): String {
+    private suspend fun generatePlan(
+        activity: String,
+        forecast: Forecast,
+        use24h: Boolean,
+        replayOutput: ((String) -> Unit)?
+    ): String {
         require(activity.isNotBlank() && forecast.forecast.isNotEmpty())
         val rows = forecast.forecast
         val now = nowAtRequest()
@@ -98,57 +108,36 @@ internal class LocalWeatherAI(
                 val end = if (duration > 1) " – " + times[id].plusHours(duration.toLong()).format(formatter) else ""
                 return "${times[id].format(formatter)}$end · ${w.temp.value} ${w.temp.unit} · ${w.windSpeed.value} ${w.windSpeed.unit} · ${w.precipProb.value}${w.precipProb.unit}\n${item.reason}"
             }
-            if (!multipass && candidates.isNotEmpty()) {
-                // Keep a reserve for the chat template, Unicode requests and the answer.
-                // UTF-8 bytes give a conservative sizing heuristic without a second prefill.
-                val directive = "Select up to three distinct suitable starts. For a broad request give 2-3 if available. " +
-                    "Respect time, duration and place. Each line: id|one complete sentence explaining why the supplied weather suits the activity, in the request language. " +
-                    "Describe actual conditions qualitatively. An activity name or weather label alone is not an explanation. " +
-                    "INVALID for an unintelligible request or wrong place. NONE|one complete explanation if no suitable start."
-                val preface = "$heading\nWindow hours: $duration\n$columns\n"
-                var ids = compactHours(candidates, times, rows)
-                var prompt = preface + table(ids)
-                val minimum = candidates.distinctBy { times[it].toLocalDate() }.size.coerceAtMost(ids.size)
-                while (ids.size > minimum && (directive + prompt).toByteArray().size > 816) {
-                    ids = compactHours(candidates, times, rows, ids.size - 1)
-                    prompt = preface + table(ids)
-                }
-                val choices = ids.joinToString("|")
-                val line = "($choices)\\|[^\\r\\n|]+"
-                val reply = engine.answer(
-                    directive, prompt, 144,
-                    ResponseFormat.regex("INVALID|NONE\\|[^\\r\\n|]+|$line(\\n$line){0,2}")
-                )
-                return@withTextEngine when {
-                    reply == "INVALID" -> ""
-                    reply.startsWith("NONE|") -> reply.substringAfter('|').trim().also { require(it.isNotBlank()) }
-                    else -> validatePlannerExplanations(reply, ids, activity) { incomplete ->
-                        val retryIds = incomplete.map { it.id }
-                        val retryLine = "(${retryIds.joinToString("|")})\\|[^\\r\\n|]+"
-                        engine.answer(
-                            "Explain each supplied start in one complete sentence in the request language. " +
-                                "Link the actual weather to the requested activity. Use only these rows. " +
-                                "Return every supplied ID exactly once as id|sentence. Do not repeat just the activity or weather label.",
-                            "$preface${table(retryIds)}", 144,
-                            ResponseFormat.regex("$retryLine(\\n$retryLine){0,2}")
-                        )
-                    }.joinToString("\n\n", transform = ::render)
-                }
-            }
+            val selectionInstructions = "Select up to three distinct best hours for the request. " +
+                "For a broad request give 2-3 suitable starts if available. Respect exact date, time, duration and place. " +
+                "Return INVALID for an unintelligible activity, illegal activity or a different requested location. " +
+                "Return NONE if these hours do not suit the request. Otherwise return only IDs separated by commas."
+            val preface = "$heading\nWindow hours: $duration\n$columns\n"
             suspend fun shortlist(ids: List<Int>): List<Int> {
                 val alternatives = ids.joinToString("|")
                 val pattern = "INVALID|NONE|($alternatives)(,($alternatives)){0,2}"
                 val answer = engine.answer(
-                    "Select up to three distinct best hours for the request. Respect exact date, time and place. " +
-                        "Return INVALID for an unintelligible activity, illegal activity or a different requested location. " +
-                        "Return NONE if these hours do not suit the request. Otherwise return only IDs separated by commas.",
-                    "$heading\n$columns\n${table(ids)}", 24, ResponseFormat.regex(pattern)
+                    selectionInstructions, preface + table(ids), 24, ResponseFormat.regex(pattern)
                 )
+                replayOutput?.invoke("Planner selection reply:\n$answer")
                 if (answer == "INVALID") throw InvalidActivity()
                 return parseForecastSelection(answer, ids)
             }
             val chosen = try {
-                rankForecastHours(candidates, ::shortlist)
+                when {
+                    candidates.isEmpty() -> emptyList()
+                    multipass -> rankForecastHours(candidates, ::shortlist)
+                    else -> {
+                        // Reserve context for the chat template, Unicode requests and the answer.
+                        var ids = compactHours(candidates, times, rows)
+                        val minimum = candidates.distinctBy { times[it].toLocalDate() }.size.coerceAtMost(ids.size)
+                        while (ids.size > minimum &&
+                            (selectionInstructions + preface + table(ids)).toByteArray().size > 816) {
+                            ids = compactHours(candidates, times, rows, ids.size - 1)
+                        }
+                        shortlist(ids)
+                    }
+                }
             } catch (_: InvalidActivity) {
                 return@withTextEngine ""
             }
@@ -157,15 +146,18 @@ internal class LocalWeatherAI(
                     else "No suitable hour was found for this activity in the available forecast."
                 engine.answer("Translate this message into the request's language. Output just the translated message: $message", heading, 64)
             } else {
-                chosen.map { id ->
+                explainSelectedForecastHours(chosen, activity) { id, repairing ->
+                    val correction = if (repairing) "The previous reply was incomplete. " else ""
                     val reason = engine.answer(
-                        "Give one complete sentence explaining why the supplied weather suits this activity. Use the request's language. " +
-                            "Describe the conditions qualitatively. The app supplies exact dates and numbers.",
-                        "$heading\n$columns\n${table(listOf(id))}", 64
+                        correction + "Write one complete sentence explaining how this forecast window affects the requested activity. " +
+                            "Use the request's language. Base the benefit or limitation on the supplied conditions and their stated intensity. " +
+                            "Describe only this window. Do not infer road surfaces, ice, gusts or weather outside this window. " +
+                            "The app supplies exact dates and numbers.",
+                        preface + table(listOf(id)), 64
                     )
-                    require(isCompletePlannerExplanation(reason, activity)) { "Incomplete planner explanation" }
-                    render(ExplainedHour(id, reason))
-                }.joinToString("\n\n")
+                    replayOutput?.invoke("Planner window=$id repair=$repairing reply:\n$reason")
+                    reason
+                }.joinToString("\n\n", transform = ::render)
             }
         }
     }
@@ -214,30 +206,20 @@ internal class LocalWeatherAI(
 internal suspend fun generateLocalHomeAdvice(
     options: GenerationOptions,
     onRetry: (String) -> Unit,
-    answer: suspend (String, String, Int, ResponseFormat?) -> String
+    answer: suspend (String, String, Int) -> String
 ): String {
     val contract = HomeAdviceContract(options.language)
-    var usedGrammarRetry = false
-    val raw = generateHomeJson(ResponseFormat.json(contract.schema())) { format ->
-        if (format == null) {
-            usedGrammarRetry = true
-            onRetry("home format=plain-json reason=constraint_parser")
-            options.replayOutput?.invoke("Retrying after a native grammar error.")
-        }
-        answer(options.systemInstructions, options.prompt, options.maxOutputTokens, format)
-    }
-    options.replayOutput?.invoke(if (usedGrammarRetry) "Plain JSON reply:\n$raw" else "First reply:\n$raw")
+    val raw = answer(options.systemInstructions, options.prompt, options.maxOutputTokens)
+    options.replayOutput?.invoke("First reply:\n$raw")
     val first = try {
         contract.review(raw)
-    } catch (e: InvalidHomeAdvice) {
-        if (usedGrammarRetry) throw e
+    } catch (_: InvalidHomeAdvice) {
         HomeAdviceReview(emptyMap(), HomeTip.entries.associateWith { "invalid_json" })
     }
-    if (first.issues.isEmpty()) return raw
-    if (usedGrammarRetry) return Json.encodeToString(first.requireComplete())
+    if (first.issues.isEmpty()) return Json.encodeToString(first.requireComplete())
 
     currentCoroutineContext().ensureActive()
-    val report = "home format=repair fields=${first.describeIssues()}"
+    val report = "home format=plain-json-repair fields=${first.describeIssues()}"
     onRetry(report)
     options.replayOutput?.invoke(report)
     val prompt = buildString {
@@ -249,31 +231,12 @@ internal suspend fun generateLocalHomeAdvice(
     }
     val limit = minOf(options.maxOutputTokens, 24 + 60 * first.issues.size)
     val repair = try {
-        answer(contract.repairInstructions(first), prompt, limit, ResponseFormat.json(contract.repairSchema(first)))
+        answer(contract.repairInstructions(first), prompt, limit)
     } catch (e: Exception) {
-        if (e is CancellationException || !e.isHomeGrammarFailure()) throw e
-        throw InvalidHomeAdvice(AdviceProblem.INCOMPLETE, "repair_parser ${first.describeIssues()}", first.suggestions())
+        if (e is CancellationException) throw e
+        throw InvalidHomeAdvice(AdviceProblem.INCOMPLETE,
+            "repair_failed=${e.javaClass.simpleName} ${first.describeIssues()}", first.suggestions()).apply { initCause(e) }
     }
     options.replayOutput?.invoke("Repair reply:\n$repair")
     return Json.encodeToString(contract.mergeRepair(first, repair).requireComplete())
-}
-
-/** A failed structured conversation is closed by answer() before starting a fresh one on the same engine. */
-internal suspend fun generateHomeJson(
-    shape: ResponseFormat,
-    answer: suspend (ResponseFormat?) -> String
-): String {
-    try {
-        return answer(shape)
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        if (!e.isHomeGrammarFailure()) throw e
-    }
-    currentCoroutineContext().ensureActive()
-    return answer(null)
-}
-
-private fun Exception.isHomeGrammarFailure() = generateSequence<Throwable>(this) { it.cause }.any {
-    val message = it.message.orEmpty()
-    message.contains("Failed to commit token: Parser Error") || message.contains("Stop: ParserTooComplex")
 }

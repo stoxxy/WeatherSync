@@ -48,8 +48,15 @@ class LocalAIComparisonTest {
         }
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val ai = LocalWeatherAI(LocalPlannerStore(context), { now })
+        fun report(message: String) {
+            InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
+                putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$message\n")
+            })
+        }
         val started = SystemClock.elapsedRealtime()
-        val answer = runBlocking { ai.plan("walking", Forecast(rows, 2, "Wrocław, Poland"), true) }
+        val answer = runBlocking {
+            ai.plan("walking", Forecast(rows, 2, "Wrocław, Poland"), true, replayOutput = ::report)
+        }
         InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
             putString(Instrumentation.REPORT_KEY_STREAMRESULT,
                 "\nWalking case elapsedMs=${SystemClock.elapsedRealtime() - started}\n$answer\n")

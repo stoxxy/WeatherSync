@@ -50,7 +50,7 @@ internal class InvalidHomeAdvice(
     val accepted: Suggestions = Suggestions()
 ) : IllegalArgumentException("${problem.name} ($detail)")
 
-internal const val HOME_ADVICE_VERSION = "home-advice-3"
+internal const val HOME_ADVICE_VERSION = "home-advice-4"
 
 internal class HomeAdviceContract(private val language: String) {
     private val cautionOpenings = when (language) {
@@ -62,17 +62,7 @@ internal class HomeAdviceContract(private val language: String) {
     private val punctuation = ".!?。！？؟।"
     private val words = Regex("[\\p{L}\\p{N}]+(?:['’][\\p{L}\\p{N}]+)*")
 
-    val instructions = buildString {
-        append("Write JSON in $language with these six fields: ")
-        append(HomeTip.entries.joinToString { "${it.key}: ${it.role}" })
-        append(". Each field is an object with two strings: action and reason. ")
-        append("action is a short practical instruction. reason is a complete sentence of at least four words explaining the action using the supplied current weather. ")
-        cautionOpenings.firstOrNull()?.let { append("Start caution actions with \"$it\" followed by the plan to avoid. ") }
-        append("Use different everyday ideas and ordinary words. Give a weather reason for every action, including clothing. ")
-        append("Do not invent places, facilities, ice, gusts or future weather. Return only JSON, no lists or Markdown.")
-    }
-
-    fun schema(): Map<String, Any> = fieldsSchema(HomeTip.entries)
+    val instructions = instructionsFor(HomeTip.entries)
 
     fun decode(raw: String): Suggestions {
         val obj = jsonObject(raw) ?: throw InvalidHomeAdvice(AdviceProblem.JSON, "expected a JSON object")
@@ -101,33 +91,25 @@ internal class HomeAdviceContract(private val language: String) {
 
     fun validate(advice: Suggestions): Suggestions = review(advice).requireComplete()
 
-    fun repairInstructions(review: HomeAdviceReview) = buildString {
-        append("Fill only these JSON fields in $language: ")
-        append(review.issues.keys.joinToString { "${it.key}: ${it.role}" })
-        append(". Each value is an object with action and reason strings. ")
-        append("Give a practical instruction and a complete sentence of at least four words explaining it using the supplied current weather. ")
-        if (review.issues.keys.any { it == HomeTip.CAUTION_ONE || it == HomeTip.CAUTION_TWO }) {
-            cautionOpenings.firstOrNull()?.let { append("Start caution actions with \"$it\" followed by the plan to avoid. ") }
-        }
-        append("Use distinct everyday ideas and ordinary words. Do not invent places or weather. Return only JSON.")
-    }
+    fun repairInstructions(review: HomeAdviceReview) = instructionsFor(review.issues.keys)
 
-    fun repairSchema(review: HomeAdviceReview): Map<String, Any> = fieldsSchema(review.issues.keys)
+    private fun instructionsFor(tips: Collection<HomeTip>) = buildString {
+        append("Write JSON in $language. Required keys: ")
+        append(tips.joinToString { "${it.key}: ${it.role}" })
+        append(". Each value has this shape: {\"action\":\"...\",\"reason\":\"...\"}. ")
+        append("Name the activity or item in each action. Each reason needs at least four words and final punctuation. ")
+        if (tips.any { it == HomeTip.CAUTION_ONE || it == HomeTip.CAUTION_TWO }) {
+            cautionOpenings.firstOrNull()?.let { append("Both caution actions must start with \"$it\" and name a plan to avoid. ") }
+        }
+        append("Use ordinary words and different practical ideas. Base every reason on the reported air temperature, wind or conditions. ")
+        append("Unknown measurements are unavailable. Do not infer road or path surfaces, ice, gusts, UV intensity or later weather from temperature or sky conditions. ")
+        append("Do not invent named places or facilities. Return only the required JSON fields, without Markdown.")
+    }
 
     fun mergeRepair(first: HomeAdviceReview, raw: String): HomeAdviceReview {
         val replacements = jsonObject(raw)
             ?: throw InvalidHomeAdvice(AdviceProblem.JSON, "repair for ${first.describeIssues()}", first.suggestions())
         return reviewFields(replacements, first.issues.keys, first.accepted)
-    }
-
-    private fun fieldsSchema(tips: Collection<HomeTip>): Map<String, Any> {
-        // Force structure only. Forcing text inside strings can conflict with Gemma tokens.
-        val parts = mapOf("action" to mapOf("type" to "string"), "reason" to mapOf("type" to "string"))
-        val item = mapOf("type" to "object", "properties" to parts,
-            "required" to parts.keys.toList(), "additionalProperties" to false)
-        val fields = tips.associate { it.key to item }
-        return mapOf("type" to "object", "properties" to fields,
-            "required" to fields.keys.toList(), "additionalProperties" to false)
     }
 
     private fun reviewFields(
@@ -182,6 +164,7 @@ internal class HomeAdviceContract(private val language: String) {
             val warning = tip == HomeTip.CAUTION_ONE || tip == HomeTip.CAUTION_TWO
             val normalized = key(text)
             val issue = sentenceIssue(text) ?: when {
+                normalized.none { it.isLetterOrDigit() } -> "empty"
                 warning && cautionOpenings.isNotEmpty() && opening(text) == null -> "warning_wording"
                 !seen.add(normalized) -> "duplicate"
                 else -> null
@@ -243,7 +226,8 @@ internal fun homeWeatherFacts(weather: CurrentWeather): String {
         String.format(Locale.ROOT, "%.1f km/h (%s)", speed, beaufortDescription(speed.roundToInt()))
     } else "${weather.windSpeed} ${weather.windSpeedUnit}"
     return listOfNotNull(weather.time?.let { "Local time: $it" },
-        "Air: $temperature", "Wind: $wind", "Reported conditions: ${weatherCodeToDescription(weather.weatherCode)}")
+        "Air: $temperature", "Wind: $wind", "Reported conditions: ${weatherCodeToDescription(weather.weatherCode)}",
+        "Unknown: road/path surfaces, ice, gusts, UV intensity and later weather.")
         .joinToString("\n")
 }
 
