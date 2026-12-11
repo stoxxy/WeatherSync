@@ -24,13 +24,17 @@ import kotlin.coroutines.resumeWithException
 
 internal class LocationTimeoutException : Exception("Timed out waiting for a location fix")
 
+fun interface WeatherLocation {
+    suspend fun getCoordinates(): Coordinates
+}
+
 class LocationClient(
     private val fusedLocationProviderClient: FusedLocationProviderClient,
     private val geocoder: Geocoder,
     private val geocodingDispatcher: CoroutineDispatcher = Dispatchers.IO
-) {
+) : WeatherLocation {
     @SuppressLint("MissingPermission")
-    suspend fun getCoordinates(): Coordinates {
+    override suspend fun getCoordinates(): Coordinates {
         val location = withTimeoutOrNull(30_000L) { getLocation() } ?: throw LocationTimeoutException()
         val locality = withContext(geocodingDispatcher) { getLocality(location) }
         return Coordinates(

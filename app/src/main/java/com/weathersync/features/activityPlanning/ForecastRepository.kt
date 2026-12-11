@@ -2,7 +2,7 @@ package com.weathersync.features.activityPlanning
 
 import com.weathersync.features.activityPlanning.data.ForecastDates
 import com.weathersync.features.activityPlanning.data.OpenMeteoForecast
-import com.weathersync.utils.weather.LocationClient
+import com.weathersync.utils.weather.WeatherLocation
 import com.weathersync.features.settings.data.SelectedWeatherUnits
 import com.weathersync.features.settings.data.WeatherUnit
 import com.weathersync.utils.weather.WeatherUnitsManager
@@ -21,13 +21,13 @@ enum class ForecastDays(val days: Int) {
 
 class ForecastRepository(
     engine: HttpClientEngine,
-    private val locationClient: LocationClient,
+    private val locationClient: WeatherLocation,
     networkLogging: Boolean = false,
     private val selectedUnits: suspend () -> SelectedWeatherUnits
 ): WeatherRepository {
     constructor(
         engine: HttpClientEngine,
-        locationClient: LocationClient,
+        locationClient: WeatherLocation,
         weatherUnitsManager: WeatherUnitsManager
     ) : this(engine, locationClient, false, weatherUnitsManager::getUnits)
 

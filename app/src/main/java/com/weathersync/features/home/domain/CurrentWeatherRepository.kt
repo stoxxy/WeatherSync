@@ -4,7 +4,7 @@ import com.weathersync.features.home.data.CurrentOpenMeteoWeather
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.db.HomeCache
 import com.weathersync.features.settings.data.WeatherUnit
-import com.weathersync.utils.weather.LocationClient
+import com.weathersync.utils.weather.WeatherLocation
 import com.weathersync.utils.weather.WeatherUnitsManager
 import com.weathersync.utils.weather.WeatherRepository
 import io.ktor.client.call.body
@@ -13,7 +13,7 @@ import io.ktor.client.request.get
 
 class CurrentWeatherRepository(
     engine: HttpClientEngine,
-    private val locationClient: LocationClient,
+    private val locationClient: WeatherLocation,
     private val currentWeatherDAO: HomeCache,
     private val weatherUnitsManager: WeatherUnitsManager
     ): WeatherRepository {
