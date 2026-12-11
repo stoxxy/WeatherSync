@@ -83,7 +83,9 @@ class HomeModelReplacementTests {
         coEvery { model.generate(any()) } returns Json.encodeToString(home.testSuggestions)
         val repository = HomeRepository(limits, mockSubscriptionManager(false), weather,
             HomeAIRepository(AIClientProvider(model), cache), home.testDispatcher)
-        fun openHome() = HomeViewModel(repository, home.analyticsManager, mockk(relaxed = true),
+        // The real ads DataStore writes on Dispatchers.IO, outside the test scheduler.
+        val analytics = home.testHelper.getAnalyticsManager(mockk(relaxed = true))
+        fun openHome() = HomeViewModel(repository, analytics, mockk(relaxed = true),
             home.subscriptionInfoDatastore, home.weatherUpdater).also {
             it.handleIntent(HomeIntent.GetCurrentWeather)
             testScheduler.advanceUntilIdle()

@@ -36,6 +36,7 @@ import com.weathersync.utils.weather.limits.NextUpdateTimeFormatter
 import io.ktor.http.HttpStatusCode
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.mockk
 import java.time.LocalDateTime
 import java.util.Locale
 import kotlinx.coroutines.launch
@@ -62,6 +63,9 @@ class HomeCurrentWeatherUITests {
     @Test
     fun retainedHomeChecksFreshnessWhenResumedAndOnlyReloadsAtTwoHours() = runTest {
         homeBaseRule.manageLocationPermission(true)
+        // Keep the ad preference write out of the real DataStore IO dispatcher.
+        homeBaseRule.analyticsManager = homeBaseRule.testHelper.getAnalyticsManager(mockk(relaxed = true))
+        homeBaseRule.setupViewModel()
         val owner = object : LifecycleOwner {
             override val lifecycle = LifecycleRegistry(this)
         }
@@ -99,6 +103,7 @@ class HomeCurrentWeatherUITests {
             coVerify(exactly = 0) { repository.recordTimestamp() }
             resumeAfter(1)
             assertEquals(updated, vm.uiState.value.currentWeather)
+            assertEquals(advice, vm.uiState.value.suggestions)
             resumeAfter(1)
             assertEquals(updated, vm.uiState.value.currentWeather)
             coVerify(exactly = 1) { repository.calculateLimit(false, false) }
