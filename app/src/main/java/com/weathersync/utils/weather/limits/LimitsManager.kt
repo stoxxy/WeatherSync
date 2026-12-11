@@ -68,9 +68,9 @@ class LimitManager(
         }
         if (generationType is GenerationType.CurrentWeather && generationType.refresh == false) {
             val saved = currentWeatherDAO.readSnapshot()
-            // An explicit model replacement invalidates the previous model's cooldown.
-            // Saving the new snapshot binds subsequent checks to the new revision.
-            if (saved?.modelChanged == true) return Limit(isReached = false)
+            // Regenerate once for a new advice contract or installed model. The resulting
+            // snapshot carries the current generator revision through the usual cooldown.
+            if (saved?.adviceGeneratorChanged == true) return Limit(isReached = false)
             val fresh = saved?.weather?.time?.let(weatherUpdater::isLocalWeatherFresh) == true
             if (fresh && saved?.suggestions.hasAdvice()) return Limit(isReached = true)
         }

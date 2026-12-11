@@ -1,5 +1,10 @@
 package com.weathersync.utils.ai
 
+import com.weathersync.features.activityPlanning.data.SingleForecast
+import com.weathersync.features.home.domain.AdviceWeather
+import com.weathersync.features.home.domain.canonicalWindUnit
+import com.weathersync.features.home.domain.convertTemperature
+import com.weathersync.features.home.domain.convertWindSpeed
 import com.weathersync.utils.weather.weatherCodeToDescription
 import java.util.Locale
 
@@ -20,7 +25,7 @@ private fun normalizedExplanation(text: String): String =
 // the relationship between the supplied weather and the activity in its instructions.
 internal fun isCompletePlannerExplanation(reason: String, activity: String): Boolean {
     val sentence = reason.trim().trimEnd('"', '\'', '”', '»')
-    if (sentence.any(Char::isDigit)) return false
+    if ('\n' in sentence || sentence.any(Char::isDigit)) return false
     if (sentence.lastOrNull() !in setOf('.', '!', '?', '。', '！', '？')) return false
     val normalized = normalizedExplanation(sentence)
     if (normalized == normalizedExplanation(activity) || normalized in forecastLabels ||
@@ -28,20 +33,141 @@ internal fun isCompletePlannerExplanation(reason: String, activity: String): Boo
     return explanationWords.findAll(sentence).count() >= 4 || explanationCjk.findAll(sentence).count() >= 12
 }
 
+internal fun SingleForecast.adviceWeather(): AdviceWeather? {
+    if (temp.unit !in setOf("°C", "°F") ||
+        canonicalWindUnit(windSpeed.unit) !in setOf("km/h", "m/s", "mi/h")) return null
+    return AdviceWeather(
+        convertTemperature((temp.value as Number).toDouble(), temp.unit, "°C"),
+        convertWindSpeed((windSpeed.value as Number).toDouble(), windSpeed.unit, "km/h"),
+        (weatherCode.value as Number).toInt(), hour = null
+    )
+}
+
+internal fun SingleForecast.visibilityMetres(): Double? {
+    val scale = when (visibility.unit) {
+        "m" -> 1.0
+        "km" -> 1_000.0
+        "mi" -> 1_609.344
+        else -> return null
+    }
+    return (visibility.value as Number).toDouble() * scale
+}
+
+// Reject specific unsupported claims in the supported languages. These checks are
+// deliberately narrower than a semantic verifier: the model still writes the prose.
+private val obscured = Regex(
+    """\b(?:poor|low|bad|limit\w*|impair\w*|reduc\w*|decreas\w*|restrict\w*|obscur\w*|affect\w*) (?:\w+ ){0,2}visibility\b|""" +
+        """\bvisibility (?:\w+ ){0,2}(?:poor|low|bad|limited|impaired|reduced|restricted|decreased|decreases|drops)\b|""" +
+        """\b(?:hard|difficult) to see\b|(?:słab|ogranicz|utrudn|zmniejsz|pogorsz)\p{L}* (?:\p{L}+ )?widoczno|""" +
+        """(?:плох|низк|ухудш|огранич|сниж)\p{L}* (?:\p{L}+ )?видимост"""
+)
+private val fog = Regex("""\b(?:fog|foggy|misty|mg[łl]\p{L}*|туман\p{L}*)\b""")
+private val snowfall = Regex("""\b(?:snow|snowfall|snowing|snowy|śnie[gż]\p{L}*|сне[гж]\p{L}*)\b""")
+private val storm = Regex("""\b(?:thunderstorms?|lightning|thunder|burz\p{L}*|гроз\p{L}*)\b""")
+private val strongWind = Regex(
+    """\b(?:(?:strong|high|powerful|gusty) winds?|gusts|(?:siln|mocn)\p{L}* wiatr\p{L}*|""" +
+        """(?:сильн|порывист)\p{L}* ветр\p{L}*|сильный ветер)\b"""
+)
+
+// Each generation sees one window, so claims comparing it with other windows
+// cannot be substantiated, even if an absolute probability was supplied.
+private val comparesRain = Regex(
+    """\b(?:less|more|lower|higher|reduced|increased) (?:(?:chance|risk|probability) of )?(?:rain|precipitation)\b|""" +
+        """\b(?:rain|precipitation) (?:is )?(?:less|more) likely\b|""" +
+        """\b(?:mniejsz|większ)\p{L}* (?:szans|ryzyk)\p{L}* (?:na )?(?:deszcz|opad)|""" +
+        """\b(?:меньше|больше) (?:дождя|осадков)|вероятность (?:дождя|осадков) (?:выше|ниже)"""
+)
+private val likelyRain = Regex(
+    """\b(?:(?:high|significant|strong) (?:chance|risk|probability) of (?:rain|precipitation)|""" +
+        """likely rain|rain (?:is |will be )?(?:likely|expected)|rainy (?:weather|conditions)|""" +
+        """duże ryzyko (?:deszczu|opadów)|высокая вероятность (?:дождя|осадков))\b"""
+)
+private val downpour = Regex("""\b(?:heavy rain|downpours?|torrential rain|ulew\p{L}*|ливн\p{L}*|ливень)\b""")
+private val hotWeather = Regex(
+    """\b(?:(?:hot|warm) (?:weather|temperatures?|air|conditions)|upał\p{L}*|ciepł\p{L}* pogod\p{L}*|""" +
+        """(?:жарк|т[её]пл)\p{L}* погод\p{L}*)\b"""
+)
+private val coldWeather = Regex(
+    """\b(?:(?:cold|chilly|freezing) (?:weather|temperatures?|air|conditions)|mro[zź]\p{L}*|мороз\p{L}*|холодн\p{L}* погод\p{L}*)\b"""
+)
+
+internal class PlannerConditions(window: List<SingleForecast>) {
+    private val weather = window.mapNotNull { it.adviceWeather() }
+    private val known = weather.size == window.size
+    private val foggy = weather.any { it.fog }
+    private val clearVisibility = !foggy && window.all { (it.visibilityMetres() ?: 0.0) >= 10_000 }
+    private val lowChance = window.all { (it.precipProb.value as Number).toDouble() < 50.0 }
+    private val lightWind = known && weather.all { it.windKmh < 20.0 }
+    private val cold = known && weather.all { it.celsius < 10 }
+    private val warm = known && weather.all { it.celsius >= 25 }
+
+    // Give equal windows different questions, not prewritten responses. All the
+    // measurements remain in the prompt so the model can weigh the whole window.
+    private val topics = buildList {
+        if (foggy || window.any { (it.visibilityMetres() ?: Double.MAX_VALUE) < 1000 }) add("visibility")
+        if (weather.any { it.wet }) add("the forecast precipitation")
+        add(when {
+            cold -> "the cold air"
+            warm -> "the warm air"
+            else -> "air temperature"
+        })
+        add(if (lightWind) "the light wind" else "wind speed")
+        add("the forecast sky conditions")
+    }
+
+    fun instructions(index: Int, repairing: Boolean): String {
+        val offset = if (repairing) 1 else 0
+        val topic = topics[(index + offset) % topics.size]
+        return buildString {
+            if (repairing) append("Use a different reason. ")
+            append("In the language of the activity, write one short sentence explaining how ")
+            append(topic)
+            append(" affects this specific activity. Use only the forecast facts. ")
+            if (clearVisibility) append("Visibility is good. ")
+            if (lightWind) append("Wind is weak. ")
+            append("No comparisons, extra hazards, measurements, numbers, dates or times.")
+        }
+    }
+
+    fun supports(reason: String): Boolean {
+        val text = normalizedExplanation(reason)
+        if (clearVisibility && obscured.containsMatchIn(text)) return false
+        if (comparesRain.containsMatchIn(text)) return false
+        if (!known) return true
+        if (cold && hotWeather.containsMatchIn(text)) return false
+        if (warm && coldWeather.containsMatchIn(text)) return false
+        if (lowChance && weather.none { it.rain || it.icy || it.storm } && likelyRain.containsMatchIn(text)) return false
+        if (weather.none { it.code in setOf(65, 67, 82) || it.storm } && downpour.containsMatchIn(text)) return false
+        if (!foggy && fog.containsMatchIn(text)) return false
+        if (weather.none { it.snow } && snowfall.containsMatchIn(text)) return false
+        if (weather.none { it.storm } && storm.containsMatchIn(text)) return false
+        if (lightWind && strongWind.containsMatchIn(text)) return false
+        return true
+    }
+}
+
 internal suspend fun explainSelectedForecastHours(
     selected: List<Int>,
     activity: String,
+    supported: (id: Int, reason: String) -> Boolean = { _, _ -> true },
     explain: suspend (id: Int, repairing: Boolean) -> String
 ): List<ExplainedHour> {
+    val used = mutableSetOf<String>()
     var repaired = false
-    return selected.map { id ->
+    val accepted = selected.distinct().mapNotNull { id ->
+        fun valid(text: String) = isCompletePlannerExplanation(text, activity) &&
+            normalizedExplanation(text) !in used && supported(id, text)
+
         var reason = explain(id, false).trim()
-        if (!isCompletePlannerExplanation(reason, activity)) {
-            require(!repaired) { "Incomplete planner explanation after the request's repair was used" }
+        if (!valid(reason)) {
+            if (repaired) return@mapNotNull null
             repaired = true
             reason = explain(id, true).trim()
+            if (!valid(reason)) return@mapNotNull null
         }
-        require(isCompletePlannerExplanation(reason, activity)) { "Incomplete planner explanation after repair" }
+        used += normalizedExplanation(reason)
         ExplainedHour(id, reason)
     }
+    require(accepted.isNotEmpty()) { "No complete, supported planner explanation after repair" }
+    return accepted
 }

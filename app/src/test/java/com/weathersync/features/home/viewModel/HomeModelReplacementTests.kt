@@ -15,6 +15,7 @@ import com.weathersync.features.home.data.db.HomeContext
 import com.weathersync.features.home.data.db.HomeSnapshot
 import com.weathersync.features.home.data.db.HomeSnapshotDao
 import com.weathersync.features.home.domain.CurrentWeatherRepository
+import com.weathersync.features.home.domain.HOME_ADVICE_VERSION
 import com.weathersync.features.home.domain.HomeAIRepository
 import com.weathersync.features.home.domain.HomeRepository
 import com.weathersync.features.home.getMockedWeather
@@ -51,7 +52,15 @@ class HomeModelReplacementTests {
 
     @Test fun replacementWithExpiredObservationFetchesWeatherBeforeInference() = checkReplacement(fresh = false)
 
-    private fun checkReplacement(fresh: Boolean) = runTest {
+    @Test fun previousAdviceContractRegeneratesOnceWithSameInstalledModel() = checkReplacement(
+        fresh = true, previousVersion = "home-advice-5", currentModel = "584417280-100"
+    )
+
+    private fun checkReplacement(
+        fresh: Boolean,
+        previousVersion: String = HOME_ADVICE_VERSION,
+        currentModel: String = "2588147712-200"
+    ) = runTest {
         val now = LocalDateTime.now(home.testClock)
         val saved = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
             .copy(time = now.minusMinutes(if (fresh) 15L else 121L).toString())
@@ -61,12 +70,12 @@ class HomeModelReplacementTests {
             override suspend fun get(owner: String) = row?.takeIf { it.owner == owner }
             override suspend fun put(snapshot: HomeSnapshot) { row = snapshot }
         }
-        var key = HomeContext.key(userId, "v1", "en", 0, "584417280-100")
+        var key = HomeContext.key(userId, previousVersion, "en", 0, "584417280-100")
         AccountHomeCache(dao, userId) { key }.saveSnapshot(saved, Suggestions(whatToBring = listOf("Old tip")))
-        key = HomeContext.key(userId, "v1", "en", 0, "2588147712-200")
+        key = HomeContext.key(userId, HOME_ADVICE_VERSION, "en", 0, currentModel)
         val cache = AccountHomeCache(dao, userId) { key }
         assertNull(cache.getSuggestions())
-        assertTrue(requireNotNull(cache.readSnapshot()).modelChanged)
+        assertTrue(requireNotNull(cache.readSnapshot()).adviceGeneratorChanged)
 
         val serverNow = Date(home.testClock.millis())
         val time = mockk<TimeAPI>()
@@ -95,17 +104,17 @@ class HomeModelReplacementTests {
         val first = openHome().uiState.value
         assertEquals(expected, first.currentWeather)
         assertEquals(home.testSuggestions, first.suggestions)
-        assertFalse(requireNotNull(cache.readSnapshot()).modelChanged)
+        assertFalse(requireNotNull(cache.readSnapshot()).adviceGeneratorChanged)
         assertEquals(home.testSuggestions, openHome().uiState.value.suggestions)
         coVerify(exactly = 1) { weather.getCurrentWeather(fresh) }
         coVerify(exactly = 0) { weather.getCurrentWeather(!fresh) }
         coVerify(exactly = 1) { model.generate(any()) }
         coVerify(exactly = 0) { time.getRealDateTime() }
 
-        // Changing units or language invalidates text, but does not signal a different model.
-        key = HomeContext.key(userId, "v1", "pl", 1, "2588147712-200")
+        // Changing units or language leaves the automatic cooldown in force.
+        key = HomeContext.key(userId, HOME_ADVICE_VERSION, "pl", 1, currentModel)
         assertNull(cache.getSuggestions())
-        assertFalse(requireNotNull(cache.readSnapshot()).modelChanged)
+        assertFalse(requireNotNull(cache.readSnapshot()).adviceGeneratorChanged)
         assertTrue(limits.calculateLimit(false, GenerationType.CurrentWeather(false)).isReached)
         coVerify(exactly = 1) { time.getRealDateTime() }
     }

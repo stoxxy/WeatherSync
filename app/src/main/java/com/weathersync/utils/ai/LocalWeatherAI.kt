@@ -75,11 +75,14 @@ internal class LocalWeatherAI(
         require(times.any { it >= now }) { "Forecast has expired" }
         val duration = durationHours(activity)
         val valid = rows.indices.filter { rows[it].usable() }.toSet()
-        val candidates = requestedHours(activity, now, times).filter { start ->
+        val starts = requestedHours(activity, now, times).filter { start ->
             duration <= rows.size - start && (0 until duration).all { offset ->
                 start + offset in valid && times[start + offset] == times[start].plusHours(offset.toLong())
             }
         }
+        val walking = WalkingForecast.create(activity, starts, times, rows, duration)
+        val candidates = walking?.candidates ?: starts
+        if (walking != null && candidates.isEmpty()) return walking.unavailable(starts.isEmpty())
         val heading = "Local time: ${now.withSecond(0).withNano(0)}. Place: ${forecast.locality}. Request: $activity"
         val unit = rows.first()
         val factorNames = listOf("temperature (${unit.temp.unit})", "wind (${unit.windSpeed.unit})",
@@ -111,14 +114,18 @@ internal class LocalWeatherAI(
                 val end = if (duration > 1) " – " + times[id].plusHours(duration.toLong()).format(formatter) else ""
                 return "${times[id].format(formatter)}$end · ${w.temp.value} ${w.temp.unit} · ${w.windSpeed.value} ${w.windSpeed.unit} · ${w.precipProb.value}${w.precipProb.unit}\n${item.reason}"
             }
-            val selectionInstructions = "Select up to three distinct best hours for the request. " +
+            val selectionInstructions = if (walking != null) {
+                "Choose up to three distinct starts for this walk. Prefer mild, dry, calm hours and spread similar options across the days. " +
+                    "Return only comma-separated IDs or NONE if unsuitable."
+            } else "Select up to three distinct best hours for the request. " +
                 "For a broad request give 2-3 suitable starts if available. Respect exact date, time, duration and place. " +
                 "Return INVALID for an unintelligible activity, illegal activity or a different requested location. " +
                 "Return NONE if these hours do not suit the request. Otherwise return only IDs separated by commas."
             val preface = "$heading\nWindow hours: $duration\n$columns\n"
             suspend fun shortlist(ids: List<Int>): List<Int> {
                 val alternatives = ids.joinToString("|")
-                val pattern = "INVALID|NONE|($alternatives)(,($alternatives)){0,2}"
+                val outcomes = if (walking == null) "INVALID|NONE" else "NONE"
+                val pattern = "$outcomes|($alternatives)(,($alternatives)){0,2}"
                 val answer = engine.answer(
                     selectionInstructions, preface + table(ids), 24, ResponseFormat.regex(pattern)
                 )
@@ -145,19 +152,19 @@ internal class LocalWeatherAI(
                 return@withTextEngine ""
             }
             if (chosen.isEmpty()) {
-                val message = if (candidates.isEmpty()) "No hourly record falls within the requested time window."
+                if (walking != null) return@withTextEngine walking.unavailable(noRecords = false)
+                val message = if (starts.isEmpty()) "No hourly record falls within the requested time window."
                     else "No suitable hour was found for this activity in the available forecast."
                 engine.answer("Translate this message into the request's language. Output just the translated message: $message", heading, 64)
             } else {
-                explainSelectedForecastHours(chosen, activity) { id, repairing ->
-                    val correction = if (repairing) "Write the explanation again as a complete qualitative sentence using words only. " else ""
+                val windows = chosen.associateWith { id -> PlannerConditions(rows.subList(id, id + duration)) }
+                explainSelectedForecastHours(chosen, activity, supported = { id, reason ->
+                    windows.getValue(id).supports(reason)
+                }) { id, repairing ->
                     val conditions = factorNames.zip(factors(id)).joinToString("\n") { (name, value) -> "$name: $value" }
                     val reason = engine.answer(
-                        correction + "Write one complete sentence explaining how the supplied weather affects the requested activity. " +
-                            "Use the request's language. Base the benefit or limitation on the supplied conditions and their stated intensity. " +
-                            "Use qualitative effects only, without dates, times, durations or numerical measurements. The app displays those. " +
-                            "Use measured conditions as given, without adding hazards, stronger weather or reduced visibility.",
-                        "Activity: $activity\n$conditions", 64
+                        windows.getValue(id).instructions(chosen.indexOf(id), repairing),
+                        "Activity: $activity\n$conditions", 64, allowEmpty = true
                     )
                     replayOutput?.invoke("Planner window=$id repair=$repairing reply:\n$reason")
                     reason
@@ -212,7 +219,7 @@ internal suspend fun generateLocalHomeAdvice(
     onRetry: (String) -> Unit,
     answer: suspend (String, String, Int) -> String
 ): String {
-    val contract = HomeAdviceContract(options.language)
+    val contract = HomeAdviceContract(options.language, options.homeWeather)
     val limit = minOf(64, options.maxOutputTokens / HomeTip.entries.size)
     require(limit > 0) { "The Home token budget must allow one sentence per role" }
     val accepted = mutableMapOf<HomeTip, String>()

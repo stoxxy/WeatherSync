@@ -3,6 +3,7 @@ package com.weathersync.features.home
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.Suggestions
 import com.weathersync.features.home.domain.AdviceProblem
+import com.weathersync.features.home.domain.AdviceWeather
 import com.weathersync.features.home.domain.HomeAdviceContract
 import com.weathersync.features.home.domain.HomeTip
 import com.weathersync.features.home.domain.InvalidHomeAdvice
@@ -32,21 +33,20 @@ class HomeAdviceContractTest {
         assertEquals(expected, homeWeatherFacts(weather.copy(windSpeed = 13.1 / 3.6, windSpeedUnit = "m/s")))
     }
 
-    @Test fun newHomeQuestionsMatchTheMeasuredOnlyPrototype() {
-        val expectedQuestions = listOf(
-            "Recommend one worthwhile activity appropriate for the reported weather.",
-            "Recommend one worthwhile everyday activity that can be done indoors in this weather.",
-            "Name one specific clothing mistake to avoid in this weather. Start with Avoid.",
-            "Name one comfort mistake to avoid during a long outdoor activity in this weather. Start with Avoid.",
-            "Recommend one specific garment to wear in this weather. Start with Wear.",
-            "Recommend one useful small handheld accessory or drink container to carry in this weather. Start with Bring."
-        )
-        val common = "Answer in English with one short complete sentence giving the action and its reason from the reported weather. " +
-            "Use only the reported facts. Return only the sentence."
-        val contract = HomeAdviceContract("en")
-        for ((tip, question) in HomeTip.entries.zip(expectedQuestions)) {
-            assertEquals("$question $common", contract.instructionsFor(tip))
+    @Test fun eachPromptAsksForOriginalProseAndTargetsTheMeasuredConditions() {
+        val rain = HomeAdviceContract("en", AdviceWeather.from(weather.copy(weatherCode = 61)))
+        val clear = HomeAdviceContract("en", AdviceWeather.from(weather.copy(weatherCode = 0, temp = 82.4)))
+        val storm = HomeAdviceContract("en", AdviceWeather.from(weather.copy(weatherCode = 95)))
+        for (profile in listOf(rain, clear, storm)) {
+            val tasks = HomeTip.entries.map { profile.instructionsFor(it) }
+            assertEquals(6, tasks.toSet().size)
+            assertTrue(tasks.all { it.contains("sentence") && it.contains("why") })
+            assertTrue(tasks.none { it.contains("Read a book") || it.contains("Wrocław") })
         }
+        assertTrue(rain.instructionsFor(HomeTip.WEAR).contains("water-resistant"))
+        assertTrue(clear.instructionsFor(HomeTip.WEAR).contains("breathable"))
+        assertTrue(storm.instructionsFor(HomeTip.OUTING).contains("indoors"))
+        assertNotEquals(clear.instructionsFor(HomeTip.EVERYDAY), rain.instructionsFor(HomeTip.EVERYDAY))
     }
 
     @Test fun shortLabelsFragmentsAndPositiveWarningsAreRejected() {
