@@ -27,8 +27,8 @@ interface CurrentWeatherDAO : HomeCache {
     }
 
     @androidx.room.Transaction
-    override suspend fun readSnapshot(): Pair<CurrentWeather, Suggestions?>? =
-        getWeather()?.let { it to getSuggestions() }
+    override suspend fun readSnapshot(): CachedHome? =
+        getWeather()?.let { CachedHome(it, getSuggestions()) }
 
     @Query("DELETE FROM CURRENTWEATHER")
     suspend fun deleteWeather()

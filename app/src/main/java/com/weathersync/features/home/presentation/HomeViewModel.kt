@@ -67,13 +67,16 @@ class HomeViewModel(
     private fun getCurrentWeather(refresh: Boolean) {
         val updateMethod: (CustomResult) -> Unit = if (refresh) { res -> updateCurrentWeatherRefreshResult(res) }
         else { res -> updateCurrentWeatherFetchResult(res) }
-        if (refreshJob?.isActive == true) return
+        if (refreshJob?.isActive == true || !isCurrent()) return
+        val visible = _uiState.value
+        if (!refresh && visible.suggestions.hasAdvice() &&
+            visible.currentWeather?.time?.let(weatherUpdater::isLocalWeatherFresh) == true) return
         _uiState.update { it.copy(weatherIssue = null, suggestionsError = null) }
         updateMethod(CustomResult.InProgress)
         refreshJob = viewModelScope.launch {
             val snapshot = if (!refresh) readSavedWeather() else null
             if (!isCurrent()) return@launch
-            val fresh = snapshot?.first?.time?.let(weatherUpdater::isLocalWeatherFresh) == true
+            val fresh = snapshot?.weather?.time?.let(weatherUpdater::isLocalWeatherFresh) == true
             if (snapshot != null) {
                 val (weather, advice) = snapshot
                 _uiState.update { it.copy(currentWeather = weather, suggestions = advice, showingSavedWeather = true) }

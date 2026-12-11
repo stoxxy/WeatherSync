@@ -1,0 +1,110 @@
+package com.weathersync.features.home.viewModel
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.google.firebase.Timestamp
+import com.weathersync.common.MainDispatcherRule
+import com.weathersync.common.auth.mockAuth
+import com.weathersync.common.auth.userId
+import com.weathersync.common.utils.mockLimitManagerFirestore
+import com.weathersync.common.utils.mockSubscriptionManager
+import com.weathersync.common.weather.fetchedWeatherUnits
+import com.weathersync.features.home.HomeBaseRule
+import com.weathersync.features.home.data.Suggestions
+import com.weathersync.features.home.data.db.AccountHomeCache
+import com.weathersync.features.home.data.db.HomeContext
+import com.weathersync.features.home.data.db.HomeSnapshot
+import com.weathersync.features.home.data.db.HomeSnapshotDao
+import com.weathersync.features.home.domain.CurrentWeatherRepository
+import com.weathersync.features.home.domain.HomeAIRepository
+import com.weathersync.features.home.domain.HomeRepository
+import com.weathersync.features.home.getMockedWeather
+import com.weathersync.features.home.presentation.HomeIntent
+import com.weathersync.features.home.presentation.HomeViewModel
+import com.weathersync.features.home.toCurrentWeather
+import com.weathersync.utils.TimeAPI
+import com.weathersync.utils.ai.AIClient
+import com.weathersync.utils.ai.AIClientProvider
+import com.weathersync.utils.weather.limits.GenerationType
+import com.weathersync.utils.weather.limits.LimitManager
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.LocalDateTime
+import java.util.Date
+
+@RunWith(AndroidJUnit4::class)
+class HomeModelReplacementTests {
+    @get:Rule(order = 1) val home = HomeBaseRule()
+    @get:Rule(order = 0) val dispatcher = MainDispatcherRule(home.testDispatcher)
+
+    @Test fun replacementWithinCooldownUsesFreshObservationOnce() = checkReplacement(fresh = true)
+
+    @Test fun replacementWithExpiredObservationFetchesWeatherBeforeInference() = checkReplacement(fresh = false)
+
+    private fun checkReplacement(fresh: Boolean) = runTest {
+        val now = LocalDateTime.now(home.testClock)
+        val saved = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+            .copy(time = now.minusMinutes(if (fresh) 15L else 121L).toString())
+        val latest = saved.copy(time = now.toString(), temp = 5.0)
+        val dao = object : HomeSnapshotDao {
+            var row: HomeSnapshot? = null
+            override suspend fun get(owner: String) = row?.takeIf { it.owner == owner }
+            override suspend fun put(snapshot: HomeSnapshot) { row = snapshot }
+        }
+        var key = HomeContext.key(userId, "v1", "en", 0, "584417280-100")
+        AccountHomeCache(dao, userId) { key }.saveSnapshot(saved, Suggestions(whatToBring = listOf("Old tip")))
+        key = HomeContext.key(userId, "v1", "en", 0, "2588147712-200")
+        val cache = AccountHomeCache(dao, userId) { key }
+        assertNull(cache.getSuggestions())
+        assertTrue(requireNotNull(cache.readSnapshot()).modelChanged)
+
+        val serverNow = Date(home.testClock.millis())
+        val time = mockk<TimeAPI>()
+        coEvery { time.getRealDateTime() } returns serverNow
+        val firestore = mockLimitManagerFirestore(listOf(Timestamp(serverNow)), null)
+        val limits = LimitManager(mockAuth(), firestore, cache, home.weatherUpdater, time)
+        val weather = mockk<CurrentWeatherRepository>()
+        coEvery { weather.getCurrentWeather(true) } returns saved
+        coEvery { weather.getCurrentWeather(false) } coAnswers {
+            cache.saveObservation(latest)
+            latest
+        }
+        val model = mockk<AIClient>()
+        coEvery { model.generate(any()) } returns Json.encodeToString(home.testSuggestions)
+        val repository = HomeRepository(limits, mockSubscriptionManager(false), weather,
+            HomeAIRepository(AIClientProvider(model), cache), home.testDispatcher)
+        fun openHome() = HomeViewModel(repository, home.analyticsManager, mockk(relaxed = true),
+            home.subscriptionInfoDatastore, home.weatherUpdater).also {
+            it.handleIntent(HomeIntent.GetCurrentWeather)
+            testScheduler.advanceUntilIdle()
+        }
+
+        val expected = if (fresh) saved else latest
+        val first = openHome().uiState.value
+        assertEquals(expected, first.currentWeather)
+        assertEquals(home.testSuggestions, first.suggestions)
+        assertFalse(requireNotNull(cache.readSnapshot()).modelChanged)
+        assertEquals(home.testSuggestions, openHome().uiState.value.suggestions)
+        coVerify(exactly = 1) { weather.getCurrentWeather(fresh) }
+        coVerify(exactly = 0) { weather.getCurrentWeather(!fresh) }
+        coVerify(exactly = 1) { model.generate(any()) }
+        coVerify(exactly = 0) { time.getRealDateTime() }
+
+        // Changing units or language invalidates text, but does not signal a different model.
+        key = HomeContext.key(userId, "v1", "pl", 1, "2588147712-200")
+        assertNull(cache.getSuggestions())
+        assertFalse(requireNotNull(cache.readSnapshot()).modelChanged)
+        assertTrue(limits.calculateLimit(false, GenerationType.CurrentWeather(false)).isReached)
+        coVerify(exactly = 1) { time.getRealDateTime() }
+    }
+}

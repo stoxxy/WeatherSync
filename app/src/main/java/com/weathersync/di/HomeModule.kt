@@ -57,7 +57,8 @@ val homeModule = module {
         val prefs = androidContext().getSharedPreferences("home-unit-revisions", android.content.Context.MODE_PRIVATE)
         HomeContext(model.modelRevisions) {
             auth.currentUser?.uid?.let { uid ->
-                listOf(uid, HOME_ADVICE_VERSION, Locale.getDefault().toLanguageTag(), prefs.getLong(uid, 0), model.modelRevision()).joinToString("|")
+                HomeContext.key(uid, HOME_ADVICE_VERSION, Locale.getDefault().toLanguageTag(),
+                    prefs.getLong(uid, 0), model.modelRevisions.value)
             }
         }
     }

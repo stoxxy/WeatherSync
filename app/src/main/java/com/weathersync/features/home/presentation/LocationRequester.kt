@@ -5,14 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,11 +16,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,10 +24,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
-import com.google.accompanist.permissions.shouldShowRationale
 import com.weathersync.R
 import com.weathersync.common.ui.CustomButton
 import com.weathersync.ui.theme.WeatherSyncTheme
@@ -47,18 +39,12 @@ fun LocationRequester(
     onPermissionGranted: () -> Unit
 ) {
     val permissionState = rememberPermissionState(permission = Manifest.permission.ACCESS_COARSE_LOCATION)
-    var showLocationRequestDialog by rememberSaveable {
-        mutableStateOf(false)
-    }
-    LaunchedEffect(permissionState.status) {
-        if (permissionState.status.isGranted) {
-            showLocationRequestDialog = false
-            onPermissionGranted()
+    if (permissionState.status.isGranted) {
+        // The Home back stack entry can survive both tab changes and a backgrounded activity.
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            if (permissionState.status.isGranted) onPermissionGranted()
         }
-        else showLocationRequestDialog = true
-    }
-
-    if (showLocationRequestDialog) {
+    } else {
         LocationRequestDialog(onPermissionRequest = { permissionState.launchPermissionRequest() })
     }
 }

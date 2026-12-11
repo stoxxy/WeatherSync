@@ -66,13 +66,13 @@ class LimitManager(
         if (generationType is GenerationType.CurrentWeather && generationType.refresh == true) {
             return Limit(isReached = false)
         }
-        if (generationType is GenerationType.CurrentWeather && generationType.refresh != null
-            && !generationType.refresh) {
-            val savedWeather = currentWeatherDAO.getWeather()
-            val isLocalWeatherFresh = savedWeather?.time?.let { time ->
-                weatherUpdater.isLocalWeatherFresh(time)
-            } ?: false
-            if (isLocalWeatherFresh && currentWeatherDAO.getSuggestions().hasAdvice()) return Limit(isReached = true)
+        if (generationType is GenerationType.CurrentWeather && generationType.refresh == false) {
+            val saved = currentWeatherDAO.readSnapshot()
+            // An explicit model replacement invalidates the previous model's cooldown.
+            // Saving the new snapshot binds subsequent checks to the new revision.
+            if (saved?.modelChanged == true) return Limit(isReached = false)
+            val fresh = saved?.weather?.time?.let(weatherUpdater::isLocalWeatherFresh) == true
+            if (fresh && saved?.suggestions.hasAdvice()) return Limit(isReached = true)
         }
         val realDateTime = timeAPI.getRealDateTime()
         val currentTime = Timestamp(realDateTime)
