@@ -7,11 +7,9 @@ import com.weathersync.features.settings.data.SelectedWeatherUnits
 import com.weathersync.features.settings.data.WeatherUnit
 import com.weathersync.utils.weather.WeatherUnitsManager
 import com.weathersync.utils.weather.WeatherRepository
-import com.weathersync.utils.LocationRequestException
 import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.request.get
-import kotlinx.coroutines.withTimeoutOrNull
 
 
 enum class ForecastDays(val days: Int) {
@@ -44,10 +42,7 @@ class ForecastRepository(
     }
 
     suspend fun getHourlyForecast(forecastDates: ForecastDates): OpenMeteoForecast {
-        val coordinates = withTimeoutOrNull(20_000) { locationClient.getCoordinates() }
-            ?: throw LocationRequestException(
-                "Location timed out. Make sure location services are enabled and try again"
-            )
+        val coordinates = locationClient.getCoordinates()
         val fetchedUnits = selectedUnits()
         // all parameters except temperature, wind speed and visibility are available in only 1 unit format
         val requestUrl =

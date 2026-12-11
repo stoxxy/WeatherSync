@@ -28,7 +28,5 @@ fi
 
 bash gradlew :app:assembleDebug
 "${target[@]}" install -r app/build/outputs/apk/debug/app-debug.apk
-"${target[@]}" shell run-as com.weathersync mkdir -p no_backup
-"${target[@]}" shell run-as com.weathersync touch no_backup/screenshot-location-wroclaw
 "${target[@]}" shell am start -S -n com.weathersync/.MainActivity
-echo "WeatherSync on $serial will request weather for Wrocław (51.1093, 17.0386)."
+echo "WeatherSync is using Android location on $serial."

@@ -107,7 +107,7 @@ fun HomeScreenContent(
                 weather = uiState.currentWeather,
                 isFetchInProgress = uiState.currentWeather == null && waitingForWeather)
             uiState.weatherIssue?.let { issue ->
-                Text(stringResource(issue.stage.message))
+                Text(stringResource(issue.message))
                 if (BuildConfig.DEBUG) {
                     Text("${issue.stage.name}/${issue.code}", style = MaterialTheme.typography.bodySmall)
                 }
