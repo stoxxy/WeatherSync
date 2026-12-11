@@ -38,6 +38,9 @@ jobs:
           PY
       - name: Compile app and tests, then run unit tests
         run: bash gradlew --no-daemon assembleDebug :app:assembleDebugAndroidTest testDebugUnitTest
+      - name: Verify the production location path on an Android 35 emulator
+        timeout-minutes: 18
+        run: bash .github/scripts/test-device-location.sh
       - name: Check full app with R8
         if: ${{ !cancelled() }}
         run: bash gradlew --no-daemon :app:minifyReleaseWithR8

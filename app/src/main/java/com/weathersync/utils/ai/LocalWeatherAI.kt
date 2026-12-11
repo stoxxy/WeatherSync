@@ -30,6 +30,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 internal fun localErrorResource(error: Exception, fallback: Int): Int = when (error) {
+    is com.weathersync.utils.weather.WeatherLocationException -> error.problem.messageId
     is com.weathersync.features.activityPlanning.local.MissingLocalModel -> com.weathersync.R.string.local_model_setup
     is com.weathersync.features.activityPlanning.local.InsufficientMemoryException -> com.weathersync.R.string.local_memory_error
     else -> fallback

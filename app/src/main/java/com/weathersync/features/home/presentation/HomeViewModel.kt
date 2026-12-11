@@ -18,7 +18,7 @@ import com.weathersync.utils.CustomResult
 import com.weathersync.utils.FirebaseEvent
 import com.weathersync.utils.subscription.IsSubscribed
 import com.weathersync.utils.subscription.data.SubscriptionInfoDatastore
-import com.weathersync.utils.weather.LocationTimeoutException
+import com.weathersync.utils.weather.WeatherLocationException
 import com.weathersync.utils.weather.limits.Limit
 import com.weathersync.utils.weather.limits.NextUpdateTimeFormatter
 import io.ktor.client.plugins.ResponseException
@@ -98,12 +98,13 @@ class HomeViewModel(
                 if (e is CancellationException) throw e
                 if (!isCurrent()) return@launch
                 val code = when (e) {
-                    is LocationTimeoutException -> "LOCATION_TIMEOUT"
+                    is WeatherLocationException -> "LOCATION_${e.problem.name}"
                     is FirebaseFirestoreException -> e.code.name
                     is ResponseException -> "HTTP_${e.response.status.value}"
                     else -> e.javaClass.simpleName
                 }
-                _uiState.update { it.copy(weatherIssue = WeatherLoadIssue(stage, code),
+                val message = (e as? WeatherLocationException)?.problem?.messageId ?: stage.message
+                _uiState.update { it.copy(weatherIssue = WeatherLoadIssue(stage, code, message),
                     showingSavedWeather = it.currentWeather != null) }
                 updateMethod(CustomResult.Error)
                 logHomeFailure(stage.name, e, code)
@@ -212,7 +213,7 @@ enum class WeatherLoadStage(val message: Int) {
     LiveObservation(R.string.could_not_fetch_current_weather)
 }
 
-data class WeatherLoadIssue(val stage: WeatherLoadStage, val code: String)
+data class WeatherLoadIssue(val stage: WeatherLoadStage, val code: String, val message: Int = stage.message)
 
 data class HomeUIState(
     val currentWeather: CurrentWeather? = null,

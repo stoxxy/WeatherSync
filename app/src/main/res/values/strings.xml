@@ -8,6 +8,9 @@
     <string name="google_sign_in_error">Sign in error, make sure you are signed in to Google on this device</string>
 
     <string name="location_permission_required">WeatherSync requires location permission for accurate weather information</string>
+    <string name="weather_location_permission">Allow approximate location while using WeatherSync, then refresh.</string>
+    <string name="weather_location_disabled">Location is turned off. Turn on Location in Android settings, then refresh.</string>
+    <string name="weather_location_no_fix">Android could not determine your current location. Try again when a location signal is available.</string>
     <string name="request_permission">Request permission</string>
     <string name="go_to_settings">Go to settings</string>
 
