@@ -115,7 +115,7 @@ internal class LocalPlannerStore(private val context: Context) {
     private val _modelRevisions = MutableStateFlow(modelRevision())
     val modelRevisions = _modelRevisions.asStateFlow()
 
-    fun modelRevision() = "${modelFile.length()}-${modelFile.lastModified()}"
+    fun modelRevision() = if (hasModel()) "${modelFile.length()}-${modelFile.lastModified()}" else ""
 
     fun hasModel(): Boolean = modelFile.isFile && modelFile.length() > MODEL_PREFIX_SIZE
 

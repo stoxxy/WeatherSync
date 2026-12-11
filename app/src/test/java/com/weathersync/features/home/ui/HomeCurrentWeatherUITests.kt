@@ -1,5 +1,6 @@
 package com.weathersync.features.home.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -8,6 +9,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.firebase.Timestamp
 import com.weathersync.R
 import com.weathersync.common.MainDispatcherRule
@@ -19,13 +24,19 @@ import com.weathersync.common.utils.createDescendingTimestamps
 import com.weathersync.common.weather.fetchedWeatherUnits
 import com.weathersync.features.home.HomeBaseRule
 import com.weathersync.features.home.data.CurrentWeather
+import com.weathersync.features.home.data.db.CachedHome
+import com.weathersync.features.home.domain.HomeAdviceResult
 import com.weathersync.features.home.getMockedWeather
 import com.weathersync.features.home.presentation.ui.HomeScreen
 import com.weathersync.features.home.toCurrentWeather
 import com.weathersync.utils.ads.AdBannerType
 import com.weathersync.utils.weather.limits.GenerationType
+import com.weathersync.utils.weather.limits.Limit
 import com.weathersync.utils.weather.limits.NextUpdateTimeFormatter
 import io.ktor.http.HttpStatusCode
+import io.mockk.coEvery
+import io.mockk.coVerify
+import java.time.LocalDateTime
 import java.util.Locale
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -47,6 +58,55 @@ class HomeCurrentWeatherUITests {
     @get: Rule
     val composeRule = createComposeRule()
     private val snackbarScope = TestScope()
+
+    @Test
+    fun retainedHomeChecksFreshnessWhenResumedAndOnlyReloadsAtTwoHours() = runTest {
+        homeBaseRule.manageLocationPermission(true)
+        val owner = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry(this)
+        }
+        val clock = homeBaseRule.testClock
+        val initial = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+            .copy(time = LocalDateTime.now(clock).toString())
+        val updated = initial.copy(time = LocalDateTime.now(clock).plusHours(2).toString(), temp = 8.0)
+        val advice = homeBaseRule.testSuggestions
+        val repository = homeBaseRule.homeRepository
+        coEvery { repository.cachedSnapshot() } returns CachedHome(initial, advice)
+        coEvery { repository.calculateLimit(false, false) } returns Limit(false)
+        coEvery { repository.getCurrentWeather(false) } returns updated
+        coEvery { repository.generateSuggestions(false, false, updated, false) } returns HomeAdviceResult(advice, true)
+        coEvery { repository.insertWeatherAndSuggestions(updated, advice) } returns Unit
+        coEvery { repository.recordTimestamp() } returns Unit
+        val vm = homeBaseRule.viewModel
+        setContentWithSnackbar(composeRule, snackbarScope, uiContent = {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) { HomeScreen(viewModel = vm) }
+        }) {
+            fun resumeAfter(minutes: Long) {
+                runOnIdle {
+                    owner.lifecycle.currentState = Lifecycle.State.CREATED
+                    clock.advanceBy(minutes * 60_000)
+                    owner.lifecycle.currentState = Lifecycle.State.RESUMED
+                }
+                testScheduler.advanceUntilIdle()
+                waitForIdle()
+            }
+            resumeAfter(0)
+            assertEquals(initial, vm.uiState.value.currentWeather)
+            resumeAfter(119)
+            assertEquals(initial, vm.uiState.value.currentWeather)
+            coVerify(exactly = 1) { repository.cachedSnapshot() }
+            coVerify(exactly = 0) { repository.isSubscribed() }
+            coVerify(exactly = 0) { repository.recordTimestamp() }
+            resumeAfter(1)
+            assertEquals(updated, vm.uiState.value.currentWeather)
+            resumeAfter(1)
+            assertEquals(updated, vm.uiState.value.currentWeather)
+            coVerify(exactly = 1) { repository.calculateLimit(false, false) }
+            coVerify(exactly = 1) { repository.getCurrentWeather(false) }
+            coVerify(exactly = 1) { repository.generateSuggestions(false, false, updated, false) }
+            coVerify(exactly = 1) { repository.recordTimestamp() }
+        }
+    }
 
     @Test
     fun fetchCurrentWeather_notSubscribed_successAdsShown() = runTest {

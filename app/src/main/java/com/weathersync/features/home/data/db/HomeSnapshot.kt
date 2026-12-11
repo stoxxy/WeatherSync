@@ -23,13 +23,31 @@ internal class HomeContext(
     private val read: () -> String?
 ) {
     fun token() = read()
+
+    companion object {
+        // Keep the installed model revision last for compatibility with existing Room rows.
+        fun key(owner: String, version: String, locale: String, units: Long, model: String) =
+            listOf(owner, version, locale, units, model).joinToString("|")
+
+        fun modelChanged(previous: String, current: String): Boolean {
+            val before = previous.substringAfterLast('|', "")
+            val now = current.substringAfterLast('|', "")
+            return '|' in previous && now.isNotEmpty() && now != before
+        }
+    }
 }
+
+data class CachedHome(
+    val weather: CurrentWeather,
+    val suggestions: Suggestions?,
+    val modelChanged: Boolean = false
+)
 
 interface HomeCache {
     suspend fun saveObservation(weather: CurrentWeather) {}
     suspend fun getWeather(): CurrentWeather?
     suspend fun getSuggestions(): Suggestions?
-    suspend fun readSnapshot(): Pair<CurrentWeather, Suggestions?>?
+    suspend fun readSnapshot(): CachedHome?
     suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions)
 }
 
@@ -63,18 +81,18 @@ internal class AccountHomeCache(
 ) : HomeCache {
     private val originalKey = contextKey()
 
-    override suspend fun readSnapshot(): Pair<CurrentWeather, Suggestions?>? {
+    override suspend fun readSnapshot(): CachedHome? {
         val key = contextKey() ?: return null
         val row = owner?.let { dao.get(it) } ?: return null
         return runCatching {
             val weather = Json.decodeFromString<CurrentWeather>(row.weather)
             val suggestions = if (key == row.contextKey && row.suggestions.isNotEmpty()) Json.decodeFromString<Suggestions>(row.suggestions) else null
-            weather to suggestions
+            CachedHome(weather, suggestions, HomeContext.modelChanged(row.contextKey, key))
         }.getOrNull()
     }
 
-    override suspend fun getWeather() = readSnapshot()?.first
-    override suspend fun getSuggestions() = readSnapshot()?.second
+    override suspend fun getWeather() = readSnapshot()?.weather
+    override suspend fun getSuggestions() = readSnapshot()?.suggestions
 
     override suspend fun saveObservation(weather: CurrentWeather) {
         if (owner == null || originalKey == null || originalKey != contextKey()) return

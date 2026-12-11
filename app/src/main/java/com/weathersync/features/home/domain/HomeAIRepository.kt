@@ -21,7 +21,7 @@ class HomeAIRepository(
         currentWeather: CurrentWeather,
         refresh: Boolean = false): HomeAdviceResult {
         val saved = if (refresh) null else currentWeatherDAO.readSnapshot()
-        if (saved?.first == currentWeather) saved.second?.takeIf { it.hasAdvice() }?.let {
+        if (saved?.weather == currentWeather) saved.suggestions?.takeIf { it.hasAdvice() }?.let {
             return HomeAdviceResult(it, generated = false)
         }
         if (isLimitReached) return HomeAdviceResult(Suggestions(), generated = false)

@@ -61,9 +61,7 @@ fun HomeScreen(
             }
         }
     }
-    LocationRequester(onPermissionGranted = {
-        if (uiState.currentWeatherFetchResult.isNone()) viewModel.handleIntent(HomeIntent.GetCurrentWeather)
-    })
+    LocationRequester { viewModel.handleIntent(HomeIntent.GetCurrentWeather) }
     HomeScreenContent(
         uiState = uiState,
         showBannerAds = showBannerAds,
