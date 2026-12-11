@@ -36,18 +36,25 @@ jobs:
           client = {"client_info":{"mobilesdk_app_id":"1:1234567890:android:0123456789abcdef","android_client_info":{"package_name":"com.weathersync"}},"api_key":[{"current_key":"ci-placeholder"}]}
           pathlib.Path("app/google-services.json").write_text(json.dumps({"project_info":project,"client":[client],"configuration_version":"1"}))
           PY
-      - name: Compile app and tests, then run unit tests
-        run: bash gradlew --no-daemon assembleDebug :app:assembleDebugAndroidTest testDebugUnitTest
+      - name: Compile app and instrumentation tests
+        run: bash gradlew --no-daemon assembleDebug :app:assembleDebugAndroidTest
       - name: Verify location and native model advice on Android 35
         timeout-minutes: 18
         run: bash .github/scripts/test-device-location.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: native-model-reports
+          path: ${{ runner.temp }}/weather-native-model-replays/
+          if-no-files-found: ignore
+      - name: Run unit tests
+        if: ${{ !cancelled() }}
+        run: bash gradlew --no-daemon testDebugUnitTest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
           name: local-ai-test-reports
-          path: |
-            app/build/reports/tests/
-            ${{ runner.temp }}/weather-native-model-replays/
+          path: app/build/reports/tests/
           if-no-files-found: ignore
       - name: Check full release with R8 and build the standalone planner
         if: ${{ !cancelled() }}

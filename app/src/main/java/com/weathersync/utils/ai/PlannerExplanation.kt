@@ -27,22 +27,20 @@ internal fun isCompletePlannerExplanation(reason: String, activity: String): Boo
     return explanationWords.findAll(sentence).count() >= 4 || explanationCjk.findAll(sentence).count() >= 12
 }
 
-internal suspend fun validatePlannerExplanations(
-    reply: String,
-    allowed: List<Int>,
+internal suspend fun explainSelectedForecastHours(
+    selected: List<Int>,
     activity: String,
-    repair: suspend (List<ExplainedHour>) -> String
+    explain: suspend (id: Int, repairing: Boolean) -> String
 ): List<ExplainedHour> {
-    val selected = parseExplainedHours(reply, allowed)
-    val incomplete = selected.filterNot { isCompletePlannerExplanation(it.reason, activity) }
-    if (incomplete.isEmpty()) return selected
-
-    val expectedIds = incomplete.map { it.id }
-    val corrected = parseExplainedHours(repair(incomplete), expectedIds)
-    require(corrected.map { it.id }.toSet() == expectedIds.toSet() &&
-        corrected.all { isCompletePlannerExplanation(it.reason, activity) }) {
-        "Incomplete planner explanations after repair"
+    var repaired = false
+    return selected.map { id ->
+        var reason = explain(id, false).trim()
+        if (!isCompletePlannerExplanation(reason, activity)) {
+            require(!repaired) { "Incomplete planner explanation after the request's repair was used" }
+            repaired = true
+            reason = explain(id, true).trim()
+        }
+        require(isCompletePlannerExplanation(reason, activity)) { "Incomplete planner explanation after repair" }
+        ExplainedHour(id, reason)
     }
-    val byId = corrected.associateBy { it.id }
-    return selected.map { byId[it.id] ?: it }
 }
