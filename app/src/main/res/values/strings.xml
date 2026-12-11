@@ -21,7 +21,7 @@
     <string name="wind_speed">Wind speed: %1$s</string>
 
     <string name="could_not_fetch_current_weather">Could not fetch current weather</string>
-    <string name="local_invalid_home_advice">The model returned incomplete or conflicting advice. Pull down to retry.</string>
+    <string name="local_invalid_home_advice">The model could not generate reliable suggestions. Try another local model in Settings.</string>
     <string name="could_not_generate_suggestions">Could not generate suggestions</string>
     <string name="home_subscription_check_failed">Could not check your subscription for this update.</string>
     <string name="home_update_limit_check_failed">Could not check when your next weather update is available.</string>
@@ -49,7 +49,7 @@
     <string name="local_importing_model">Importing local model…</string>
     <string name="local_use_snapshot">Use saved forecast · %1$s</string>
     <string name="local_saved_conditions">Saved weather · %1$s</string>
-    <string name="local_model_setup">Import a .litertlm model in Settings to generate recommendations.</string>
+    <string name="local_model_setup">Import a .litertlm model in Settings. Gemma 4 E2B IT is recommended for weather advice.</string>
     <string name="local_import_model">Import .litertlm model</string>
     <string name="local_replace_model">Replace local model</string>
     <string name="local_on_device_ai">On-device AI</string>

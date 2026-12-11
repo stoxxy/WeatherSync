@@ -29,6 +29,19 @@ class PlannerExplanationTest {
         }
     }
 
+    @Test fun numericalMeasurementsAndInventedDurationsStayOutOfTheExplanation() {
+        for (reason in listOf(
+            "The forecast window of 1 day makes walking challenging.",
+            "The temperature of 1.0°C makes walking chilly.",
+            "There is a 43.0% chance of snow grains.",
+            "Spacer przy 3°C wymaga ciepłego ubrania.",
+            "Для прогулки при ３°C нужна тёплая одежда."
+        )) {
+            assertFalse(reason, isCompletePlannerExplanation(reason, "walking"))
+        }
+        assertTrue(isCompletePlannerExplanation("Cool air calls for warm clothing while walking.", "walking"))
+    }
+
     @Test fun aCompleteReplyUsesNoRepair() = runTest {
         var calls = 0
         val result = explainSelectedForecastHours(listOf(3), "walking") { id, repairing ->
@@ -66,6 +79,17 @@ class PlannerExplanationTest {
             }
         }
         assertEquals(1, repairs)
+    }
+
+    @Test fun aNumericalExplanationUsesTheSameSingleRepair() = runTest {
+        val calls = mutableListOf<Boolean>()
+        val result = explainSelectedForecastHours(listOf(3), "walking") { _, repairing ->
+            calls += repairing
+            if (repairing) "Light snow can make walking less comfortable."
+            else "The forecast window of 1 day makes walking challenging."
+        }
+        assertEquals(listOf(false, true), calls)
+        assertEquals("Light snow can make walking less comfortable.", result.single().reason)
     }
 
     @Test fun onlyOneExplanationRepairIsAllowedAcrossTheWholeRequest() = runTest {
