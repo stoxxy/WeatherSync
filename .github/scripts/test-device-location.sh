@@ -16,12 +16,7 @@ echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name "$name" -
 "$sdk/emulator/emulator" -avd "$name" -port 5580 -no-window -no-audio -no-snapshot -no-boot-anim \
     -gpu swiftshader_indirect -memory 2048 >"$emulator_log" 2>&1 &
 emulator_pid=$!
-emitter_pid=''
-cleanup() {
-    if [[ -n "$emitter_pid" ]]; then kill "$emitter_pid" 2>/dev/null || true; fi
-    kill "$emulator_pid" 2>/dev/null || true
-}
-trap cleanup EXIT
+trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
 boot_deadline=$((SECONDS + 360))
 until [[ "$("${adb[@]}" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
     if ! kill -0 "$emulator_pid" 2>/dev/null || (( SECONDS >= boot_deadline )); then
@@ -56,11 +51,9 @@ check_location() {
 check_location reportsDisabledSystemLocation
 "${adb[@]}" shell cmd location set-location-enabled true
 
+# Send exactly one fix before launch, as with a single press of Set Location in Android Studio.
 # Kraków is deliberately different from both Wrocław and the AVD's default position.
 latitude=50.0647
 longitude=19.9450
-(
-    while "${adb[@]}" emu geo fix "$longitude" "$latitude" >/dev/null; do sleep 1; done
-) &
-emitter_pid=$!
+"${adb[@]}" emu geo fix "$longitude" "$latitude"
 check_location readsAndroidLocationWithApproximatePermission -e expectedLatitude "$latitude" -e expectedLongitude "$longitude"
