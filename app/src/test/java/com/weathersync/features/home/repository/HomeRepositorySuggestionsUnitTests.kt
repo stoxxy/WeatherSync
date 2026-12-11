@@ -6,6 +6,7 @@ import com.weathersync.common.testInterfaces.BaseGenerationTest
 import com.weathersync.common.weather.fetchedWeatherUnits
 import com.weathersync.features.home.HomeBaseRule
 import com.weathersync.features.home.data.Suggestions
+import com.weathersync.features.home.domain.HomeAdviceResult
 import com.weathersync.features.home.getMockedWeather
 import com.weathersync.features.home.toCurrentWeather
 import com.weathersync.utils.NullGeminiResponse
@@ -18,6 +19,8 @@ import io.ktor.http.HttpStatusCode
 import io.mockk.coVerify
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,7 +80,8 @@ class HomeRepositorySuggestionsUnitTests: BaseGenerationTest {
             aiClient = homeBaseRule.aiClientProvider.getAIClient(true),
             expectedType = OpenAIClient::class
         )
-        assertEquals(homeBaseRule.testSuggestions, generatedSuggestions)
+        assertEquals(homeBaseRule.testSuggestions, generatedSuggestions!!.suggestions)
+        assertTrue(generatedSuggestions.generated)
     }
     @Test
     override fun generateSuggestions_notSubscribed_limitNotReached() = runTest {
@@ -86,7 +90,8 @@ class HomeRepositorySuggestionsUnitTests: BaseGenerationTest {
             aiClient = homeBaseRule.aiClientProvider.getAIClient(false),
             expectedType = GeminiClient::class
         )
-        assertEquals(homeBaseRule.testSuggestions, generatedSuggestions)
+        assertEquals(homeBaseRule.testSuggestions, generatedSuggestions!!.suggestions)
+        assertTrue(generatedSuggestions.generated)
     }
     @Test
     fun generateSuggestions_limitReached_localSuggestionsAreNull() = runTest {
@@ -97,7 +102,8 @@ class HomeRepositorySuggestionsUnitTests: BaseGenerationTest {
         val suggestions = generateSuggestions(isLimitReached = true, isSubscribed = false)
         val localSuggestions = dao.getSuggestions()
         coVerify(inverse = true) { homeBaseRule.aiClientProvider.getAIClient(any())}
-        assertEquals(Suggestions(), suggestions)
+        assertEquals(Suggestions(), suggestions!!.suggestions)
+        assertFalse(suggestions.generated)
         assertEquals(null, localSuggestions)
     }
     @Test
@@ -111,12 +117,88 @@ class HomeRepositorySuggestionsUnitTests: BaseGenerationTest {
         val suggestions = generateSuggestions(isLimitReached = true, isSubscribed = false)
         val localSuggestions = dao.getSuggestions()
         coVerify(inverse = true) { homeBaseRule.aiClientProvider.getAIClient(any()) }
-        assertEquals(homeBaseRule.testSuggestions, suggestions)
+        assertEquals(homeBaseRule.testSuggestions, suggestions!!.suggestions)
+        assertFalse(suggestions.generated)
         assertEquals(homeBaseRule.testSuggestions, localSuggestions)
     }
+
+    @Test
+    fun sameObservationReusesFullAdviceWithoutGenerating() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(weather, homeBaseRule.testSuggestions)
+
+        val result = homeBaseRule.homeRepository.generateSuggestions(false, false, weather)
+
+        assertEquals(homeBaseRule.testSuggestions, result.suggestions)
+        assertFalse(result.generated)
+        coVerify(exactly = 0) { homeBaseRule.aiClientProvider.getAIClient(any()) }
+    }
+
+    @Test
+    fun deliberateRefreshGeneratesAgainForTheSameObservation() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(weather, homeBaseRule.testSuggestions)
+
+        val result = homeBaseRule.homeRepository.generateSuggestions(false, false, weather, refresh = true)
+
+        assertEquals(homeBaseRule.testSuggestions, result.suggestions)
+        assertTrue(result.generated)
+        coVerify(exactly = 1) { homeBaseRule.aiClientProvider.getAIClient(false) }
+    }
+
+    @Test
+    fun deliberateRefreshRetriesAPartialResultForTheSameObservation() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+        val partial = Suggestions(whatToBring = listOf("Bring an umbrella because the forecast reports rain."))
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(weather, partial)
+
+        val result = homeBaseRule.homeRepository.generateSuggestions(false, false, weather, refresh = true)
+
+        assertEquals(homeBaseRule.testSuggestions, result.suggestions)
+        assertTrue(result.generated)
+        coVerify(exactly = 1) { homeBaseRule.aiClientProvider.getAIClient(false) }
+    }
+
+    @Test
+    fun sameObservationReusesPartialAdviceWithMissingSections() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+        val partial = Suggestions(whatToBring = listOf("Bring an umbrella because the forecast reports rain."))
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(weather, partial)
+
+        for (limitReached in listOf(false, true)) {
+            val result = homeBaseRule.homeRepository.generateSuggestions(limitReached, false, weather)
+            assertEquals(partial, result.suggestions)
+            assertFalse(result.generated)
+        }
+        coVerify(exactly = 0) { homeBaseRule.aiClientProvider.getAIClient(any()) }
+    }
+
+    @Test
+    fun reachedLimitWithoutSnapshotDoesNotGenerate() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+
+        val result = homeBaseRule.homeRepository.generateSuggestions(true, false, weather)
+
+        assertEquals(Suggestions(), result.suggestions)
+        assertFalse(result.generated)
+        coVerify(exactly = 0) { homeBaseRule.aiClientProvider.getAIClient(any()) }
+    }
+
+    @Test
+    fun reachedLimitCannotReuseAdviceFromAnotherObservation() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(weather, homeBaseRule.testSuggestions)
+
+        val result = homeBaseRule.homeRepository.generateSuggestions(true, false, weather.copy(weatherCode = 95))
+
+        assertEquals(Suggestions(), result.suggestions)
+        assertFalse(result.generated)
+        coVerify(exactly = 0) { homeBaseRule.aiClientProvider.getAIClient(any()) }
+    }
+
     private suspend fun generateSuggestions(
         isLimitReached: Boolean = false,
-        isSubscribed: IsSubscribed): Suggestions? {
+        isSubscribed: IsSubscribed): HomeAdviceResult? {
         val weather = homeBaseRule.homeRepository.getCurrentWeather(isLimitReached) ?: return null
         return homeBaseRule.homeRepository.generateSuggestions(
             isLimitReached = isLimitReached,

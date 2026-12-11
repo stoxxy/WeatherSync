@@ -16,6 +16,7 @@
 
     <string name="upgrade_to_premium">Upgrade to Premium</string>
     <string name="next_update_time">Next update available at %1$s</string>
+    <string name="home_next_automatic_update_time">Next automatic update at %1$s</string>
     <string name="next_generation_available_at">Next generation available at %1$s</string>
     <string name="current_weather">Current weather</string>
     <string name="wind_speed">Wind speed: %1$s</string>
@@ -29,8 +30,6 @@
     <string name="home_no_weather">No weather available yet.</string>
     <string name="home_retry_update">Retry update</string>
     <string name="home_no_saved_advice">No saved advice for these conditions. Refresh when the next update is available.</string>
-    <string name="home_recommended_now">Worth doing now</string>
-    <string name="home_better_to_avoid">Better to avoid</string>
     <string name="suggestions">Suggestions</string>
     <string name="what_to_wear_bring">What to wear/bring today</string>
 

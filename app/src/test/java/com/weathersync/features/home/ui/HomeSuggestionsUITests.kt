@@ -65,7 +65,7 @@ class HomeSuggestionsUITests {
     }
 
     @Test
-    fun incompleteAnswerShowsUsableTipsWithoutCachingItAsACompleteResult() = runTest {
+    fun incompleteAnswerShowsAndCachesOnlyAcceptedTips() = runTest {
         homeBaseRule.manageLocationPermission(true)
         val partial = homeBaseRule.testSuggestions.copy(unrecommendedActivities = emptyList(),
             whatToBring = listOf("Bring a raincoat because"))
@@ -75,13 +75,16 @@ class HomeSuggestionsUITests {
             waitForIdle()
             homeBaseRule.advance(this@runTest)
             for (tip in partial.recommendedActivities) onNodeWithText(tip).performScrollTo().assertIsDisplayed()
-            onNodeWithText(getString(R.string.home_better_to_avoid)).assertDoesNotExist()
+            onNodeWithText("Better to avoid").assertDoesNotExist()
             onNodeWithText("Bring a raincoat because").assertDoesNotExist()
             onNodeWithTag("SuggestionsProgress").assertDoesNotExist()
             onNodeWithTag("WhatToBringProgress").assertDoesNotExist()
             assertSnackbarTextEquals(R.string.local_partial_home_advice, snackbarScope)
         }
-        assertEquals(null, homeBaseRule.currentWeatherLocalDB.currentWeatherDao().getSuggestions())
+        assertEquals(
+            partial.copy(unrecommendedActivities = emptyList(), whatToBring = emptyList()),
+            homeBaseRule.currentWeatherLocalDB.currentWeatherDao().getSuggestions()
+        )
     }
 
     @Test
@@ -100,6 +103,8 @@ class HomeSuggestionsUITests {
             assertEquals(homeBaseRule.testSuggestions.whatToBring, suggestions?.whatToBring)
 
             assertSuggestionsUI(suggestions, displayed = true)
+            onNodeWithText("Worth doing now").assertDoesNotExist()
+            onNodeWithText("Better to avoid").assertDoesNotExist()
             assertSnackbarIsNotDisplayed(snackbarScope)
         }
     }

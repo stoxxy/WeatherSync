@@ -159,7 +159,7 @@ class HomeBaseRule: TestWatcher() {
             timestamps = timestamps,
             exception = exception
         )
-        weatherUpdater = spyk(WeatherUpdater(testClock, minutes = 60))
+        weatherUpdater = spyk(WeatherUpdater(testClock, minutes = 120))
         limitManager = spyk(mockLimitManager(
             limitManagerFirestore = limitManagerFirestore,
             currentWeatherDAO = currentWeatherLocalDB.currentWeatherDao(),

@@ -69,5 +69,5 @@ val homeModule = module {
         }
     }
     single { Room.databaseBuilder(androidContext(), AccountWeatherDB::class.java, "home_snapshots").build() }
-    single { WeatherUpdater(clock = Clock.systemDefaultZone(), minutes = 60) }
+    single { WeatherUpdater(clock = Clock.systemDefaultZone(), minutes = 120) }
 }

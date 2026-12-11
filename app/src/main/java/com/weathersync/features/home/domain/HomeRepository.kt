@@ -40,10 +40,12 @@ class HomeRepository(
     suspend fun generateSuggestions(
         isLimitReached: Boolean,
         isSubscribed: IsSubscribed,
-        currentWeather: CurrentWeather): Suggestions = withContext(dispatcher) {
+        currentWeather: CurrentWeather,
+        refresh: Boolean = false): HomeAdviceResult = withContext(dispatcher) {
         homeAIRepository.generateSuggestions(
             isLimitReached = isLimitReached,
             isSubscribed = isSubscribed,
-            currentWeather = currentWeather)
+            currentWeather = currentWeather,
+            refresh = refresh)
     }
 }

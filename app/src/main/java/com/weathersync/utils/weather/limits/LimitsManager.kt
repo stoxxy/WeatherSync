@@ -23,8 +23,8 @@ sealed class GenerationType(
     val premiumLimitManagerConfig: LimitManagerConfig
 ) {
     data class CurrentWeather(val refresh: Boolean?): GenerationType(
-        regularLimitManagerConfig = LimitManagerConfig(2, 2),
-        premiumLimitManagerConfig = LimitManagerConfig(4, 2)
+        regularLimitManagerConfig = LimitManagerConfig(1, 2),
+        premiumLimitManagerConfig = LimitManagerConfig(1, 2)
     )
     data object ActivityRecommendations: GenerationType(
         regularLimitManagerConfig = LimitManagerConfig(2, 6),
@@ -62,7 +62,10 @@ class LimitManager(
     suspend fun calculateLimit(isSubscribed: IsSubscribed,
                                generationType: GenerationType
     ): Limit {
-        // ignore local weather limits and fetch remote ones on refresh
+        // A deliberate Home refresh is unrestricted; timestamps only pace automatic updates.
+        if (generationType is GenerationType.CurrentWeather && generationType.refresh == true) {
+            return Limit(isReached = false)
+        }
         if (generationType is GenerationType.CurrentWeather && generationType.refresh != null
             && !generationType.refresh) {
             val savedWeather = currentWeatherDAO.getWeather()

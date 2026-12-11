@@ -99,12 +99,14 @@ class HomeCurrentWeatherViewModelTests {
     }
 
     @Test
-    fun freshCompleteSnapshotOpensWithoutNetworkOrInference() = runTest {
+    fun repeatedEntryWithinTwoHoursUsesCompleteSnapshotWithoutNetworkOrInference() = runTest {
         val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather().copy(
-            time = LocalDateTime.now(homeBaseRule.testClock).minusMinutes(5).toString())
+            time = LocalDateTime.now(homeBaseRule.testClock).minusMinutes(119).toString())
         homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(weather, homeBaseRule.testSuggestions)
-        homeBaseRule.viewModel.handleIntent(HomeIntent.GetCurrentWeather)
-        homeBaseRule.advance(this)
+        repeat(2) {
+            homeBaseRule.viewModel.handleIntent(HomeIntent.GetCurrentWeather)
+            homeBaseRule.advance(this)
+        }
 
         val state = homeBaseRule.viewModel.uiState.value
         assertEquals(CustomResult.Success, state.currentWeatherFetchResult)
@@ -116,8 +118,9 @@ class HomeCurrentWeatherViewModelTests {
             coVerify(exactly = 0) { isSubscribed() }
             coVerify(exactly = 0) { calculateLimit(any(), any()) }
             coVerify(exactly = 0) { getCurrentWeather(any()) }
-            coVerify(exactly = 0) { generateSuggestions(any(), any(), any()) }
+            coVerify(exactly = 0) { generateSuggestions(any(), any(), any(), any()) }
             coVerify(exactly = 0) { recordTimestamp() }
+            coVerify(exactly = 0) { insertWeatherAndSuggestions(any(), any()) }
         }
     }
 

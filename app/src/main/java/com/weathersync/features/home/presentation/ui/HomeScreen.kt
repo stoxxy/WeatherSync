@@ -25,7 +25,6 @@ import com.weathersync.R
 import com.weathersync.common.ui.ConstrainedComponent
 import com.weathersync.common.ui.LocalSnackbarController
 import com.weathersync.common.ui.NextGenerationComponent
-import com.weathersync.common.ui.UpgradeToPremium
 import com.weathersync.common.ui.backgroundBrush
 import com.weathersync.features.home.data.tipCount
 import com.weathersync.features.home.presentation.HomeIntent
@@ -96,9 +95,10 @@ fun HomeScreenContent(
             .fillMaxSize()) {
         ConstrainedComponent {
             formattedNextUpdateTime?.let {
-                NextGenerationComponent(nextUpdateTime = stringResource(id = R.string.next_update_time, it)) {
-                    if (showBannerAds == true) UpgradeToPremium(onClick = { onIntent(HomeIntent.NavigateToPremium) })
-                }
+                NextGenerationComponent(
+                    nextUpdateTime = stringResource(id = R.string.home_next_automatic_update_time, it),
+                    upgradePrompt = {}
+                )
             }
             if (uiState.showingSavedWeather) {
                 Text(stringResource(R.string.local_saved_conditions, uiState.currentWeather?.time.orEmpty()))

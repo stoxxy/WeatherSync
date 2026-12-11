@@ -16,6 +16,8 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.android.ext.koin.androidContext
@@ -46,10 +48,12 @@ class LocalAIWiringTest {
             val home = app.koin.get<HomeAIRepository>()
             val planner = app.koin.get<ActivityPlanningAIRepository>()
             for (subscribed in listOf(false, true)) {
-                assertEquals(listOf("Walk in a sheltered park.", "Run errands on foot."), home.generateSuggestions(false, subscribed, weather).recommendedActivities)
+                val advice = home.generateSuggestions(false, subscribed, weather)
+                assertEquals(listOf("Walk in a sheltered park.", "Run errands on foot."), advice.suggestions.recommendedActivities)
+                assertTrue(advice.generated)
                 assertEquals("Local plan", planner.generateRecommendations("walking", subscribed, forecast))
             }
-            home.generateSuggestions(true, false, weather)
+            assertFalse(home.generateSuggestions(true, false, weather).generated)
             coVerify(exactly = 2) { model.generate(any()) }
             coVerify(exactly = 2) { model.plan("walking", forecast, any()) }
         } finally {

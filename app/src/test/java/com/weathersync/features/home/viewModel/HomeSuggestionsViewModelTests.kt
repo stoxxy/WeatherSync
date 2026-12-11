@@ -1,12 +1,14 @@
 package com.weathersync.features.home.viewModel
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.weathersync.R
 import com.weathersync.common.MainDispatcherRule
 import com.weathersync.common.TestException
 import com.weathersync.common.utils.createDescendingTimestamps
 import com.weathersync.common.weather.fetchedWeatherUnits
 import com.weathersync.features.home.HomeBaseRule
 import com.weathersync.features.home.data.Suggestions
+import com.weathersync.features.home.domain.HomeAdviceResult
 import com.weathersync.features.home.getMockedWeather
 import com.weathersync.features.home.presentation.HomeIntent
 import com.weathersync.features.home.toCurrentWeather
@@ -18,6 +20,8 @@ import io.ktor.http.HttpStatusCode
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyAll
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -25,6 +29,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @RunWith(AndroidJUnit4::class)
@@ -133,6 +139,155 @@ class HomeSuggestionsViewModelTests {
         assertEquals(homeBaseRule.testSuggestions, state.suggestions)
         assertEquals(null, state.suggestionsError)
         coVerify(exactly = 1) { homeBaseRule.homeRepository.recordTimestamp() }
+    }
+
+    @Test
+    fun acceptedPartialAdviceIsCachedAndRecordedOnceThenReopenedWithoutGeneration() = runTest {
+        useObservationClock()
+        val partial = homeBaseRule.testSuggestions.copy(
+            unrecommendedActivities = emptyList(),
+            whatToBring = listOf("Bring a raincoat because")
+        )
+        val accepted = partial.copy(whatToBring = emptyList())
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+        homeBaseRule.setupHomeRepository(isSubscribed = false, generatedSuggestions = partial)
+        homeBaseRule.setupViewModel()
+
+        homeBaseRule.viewModel.handleIntent(HomeIntent.GetCurrentWeather)
+        homeBaseRule.advance(this)
+
+        assertEquals(accepted, homeBaseRule.currentWeatherLocalDB.currentWeatherDao().getSuggestions())
+        assertEquals(accepted, homeBaseRule.viewModel.uiState.value.suggestions)
+        assertEquals(R.string.local_partial_home_advice, homeBaseRule.viewModel.uiState.value.suggestionsError)
+
+        homeBaseRule.setupViewModel()
+        homeBaseRule.viewModel.handleIntent(HomeIntent.GetCurrentWeather)
+        homeBaseRule.advance(this)
+
+        val reopened = homeBaseRule.viewModel.uiState.value
+        assertEquals(accepted, reopened.suggestions)
+        assertEquals(R.string.local_partial_home_advice, reopened.suggestionsError)
+        assertEquals(CustomResult.Success, reopened.currentWeatherFetchResult)
+        assertTrue(reopened.showingSavedWeather)
+        homeBaseRule.homeRepository.apply {
+            coVerify(exactly = 1) { isSubscribed() }
+            coVerify(exactly = 1) { calculateLimit(false, false) }
+            coVerify(exactly = 1) { getCurrentWeather(false) }
+            coVerify(exactly = 1) { generateSuggestions(false, false, weather, false) }
+            coVerify(exactly = 1) { insertWeatherAndSuggestions(weather, accepted) }
+            coVerify(exactly = 1) { recordTimestamp() }
+        }
+        val model = homeBaseRule.aiClientProvider.getAIClient(false)
+        coVerify(exactly = 1) { model.generate(any()) }
+    }
+
+    @Test
+    fun fullAdviceCacheHitAfterObservationFetchDoesNotRecordAnotherGeneration() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(weather, homeBaseRule.testSuggestions)
+        // Force the observation path so the repository cache-hit outcome is exercised too.
+        coEvery { homeBaseRule.homeRepository.cachedSnapshot() } returns null
+
+        homeBaseRule.viewModel.handleIntent(HomeIntent.GetCurrentWeather)
+        homeBaseRule.advance(this)
+
+        assertEquals(homeBaseRule.testSuggestions, homeBaseRule.viewModel.uiState.value.suggestions)
+        assertEquals(CustomResult.Success, homeBaseRule.viewModel.uiState.value.suggestionsGenerationResult)
+        homeBaseRule.homeRepository.apply {
+            coVerify(exactly = 1) { generateSuggestions(false, false, weather, false) }
+            coVerify(exactly = 0) { insertWeatherAndSuggestions(any(), any()) }
+            coVerify(exactly = 0) { recordTimestamp() }
+        }
+        val model = homeBaseRule.aiClientProvider.getAIClient(false)
+        coVerify(exactly = 0) { model.generate(any()) }
+    }
+
+    @Test
+    fun eachManualRefreshRegeneratesSameObservationDespiteHistoricalQuota() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(weather, homeBaseRule.testSuggestions)
+        homeBaseRule.setupLimitManager(
+            timestamps = createDescendingTimestamps(homeBaseRule.regularLimitManagerConfig, homeBaseRule.testClock.millis()),
+            timeApiStatusCode = HttpStatusCode.BadGateway
+        )
+        homeBaseRule.setupHomeRepository(isSubscribed = false, generatedSuggestions = homeBaseRule.testSuggestions)
+        homeBaseRule.setupViewModel()
+
+        repeat(2) {
+            homeBaseRule.viewModel.handleIntent(HomeIntent.RefreshCurrentWeather)
+            homeBaseRule.advance(this)
+        }
+
+        val state = homeBaseRule.viewModel.uiState.value
+        assertEquals(CustomResult.Success, state.currentWeatherRefreshResult)
+        assertEquals(CustomResult.Success, state.suggestionsGenerationResult)
+        assertEquals(homeBaseRule.testSuggestions, state.suggestions)
+        assertEquals(null, state.weatherIssue)
+        assertEquals(false, state.limit.isReached)
+        homeBaseRule.homeRepository.apply {
+            coVerify(exactly = 2) { calculateLimit(false, true) }
+            coVerify(exactly = 2) { getCurrentWeather(false) }
+            coVerify(exactly = 2) { generateSuggestions(false, false, weather, true) }
+            coVerify(exactly = 2) { insertWeatherAndSuggestions(weather, homeBaseRule.testSuggestions) }
+            coVerify(exactly = 2) { recordTimestamp() }
+        }
+        val model = homeBaseRule.aiClientProvider.getAIClient(false)
+        coVerify(exactly = 2) { model.generate(any()) }
+    }
+
+    @Test
+    fun refreshWhileGenerationIsInProgressDoesNotStartAnotherRequest() = runTest {
+        val pending = CompletableDeferred<HomeAdviceResult>()
+        coEvery { homeBaseRule.homeRepository.generateSuggestions(any(), any(), any(), any()) } coAnswers {
+            pending.await()
+        }
+        homeBaseRule.viewModel.handleIntent(HomeIntent.RefreshCurrentWeather)
+        homeBaseRule.advance(this)
+
+        assertEquals(CustomResult.InProgress, homeBaseRule.viewModel.uiState.value.currentWeatherRefreshResult)
+        assertEquals(CustomResult.InProgress, homeBaseRule.viewModel.uiState.value.suggestionsGenerationResult)
+        homeBaseRule.viewModel.handleIntent(HomeIntent.RefreshCurrentWeather)
+        homeBaseRule.advance(this)
+
+        coVerify(exactly = 1) { homeBaseRule.homeRepository.generateSuggestions(any(), any(), any(), true) }
+        coVerify(exactly = 0) { homeBaseRule.homeRepository.recordTimestamp() }
+        pending.complete(HomeAdviceResult(homeBaseRule.testSuggestions, generated = true))
+        homeBaseRule.advance(this)
+
+        assertEquals(CustomResult.Success, homeBaseRule.viewModel.uiState.value.currentWeatherRefreshResult)
+        coVerify(exactly = 1) { homeBaseRule.homeRepository.recordTimestamp() }
+    }
+
+    @Test
+    fun stalledTimestampWriteReleasesRefreshAndAllowsNextGeneration() = runTest {
+        coEvery { homeBaseRule.homeRepository.recordTimestamp() } coAnswers { awaitCancellation() }
+        val startedAt = testScheduler.currentTime
+
+        homeBaseRule.viewModel.handleIntent(HomeIntent.RefreshCurrentWeather)
+        homeBaseRule.advance(this)
+
+        val state = homeBaseRule.viewModel.uiState.value
+        assertEquals(CustomResult.Success, state.currentWeatherRefreshResult)
+        assertEquals(CustomResult.Success, state.suggestionsGenerationResult)
+        assertEquals(homeBaseRule.testSuggestions, state.suggestions)
+        assertEquals(null, state.suggestionsError)
+        assertTrue(testScheduler.currentTime >= startedAt + 5_000)
+        assertEquals(homeBaseRule.testSuggestions, homeBaseRule.currentWeatherLocalDB.currentWeatherDao().getSuggestions())
+
+        homeBaseRule.viewModel.handleIntent(HomeIntent.RefreshCurrentWeather)
+        homeBaseRule.advance(this)
+
+        assertEquals(CustomResult.Success, homeBaseRule.viewModel.uiState.value.currentWeatherRefreshResult)
+        coVerify(exactly = 2) { homeBaseRule.homeRepository.generateSuggestions(any(), any(), any(), true) }
+        coVerify(exactly = 2) { homeBaseRule.homeRepository.recordTimestamp() }
+        val model = homeBaseRule.aiClientProvider.getAIClient(false)
+        coVerify(exactly = 2) { model.generate(any()) }
+    }
+
+    private fun useObservationClock() {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+        val observation = LocalDateTime.parse(weather.time, DateTimeFormatter.ISO_DATE_TIME)
+        homeBaseRule.testClock.setInstant(observation.atZone(homeBaseRule.testClock.zone).toInstant())
     }
 
     @Test
