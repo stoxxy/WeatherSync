@@ -22,6 +22,8 @@ import com.weathersync.features.activityPlanning.data.toForecast
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -110,6 +112,8 @@ internal class LocalPlannerStore(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val modelFile = File(context.noBackupFilesDir, "planner.litertlm")
     private val forecastFile = File(context.noBackupFilesDir, "planner_forecast.json")
+    private val _modelRevisions = MutableStateFlow(modelRevision())
+    val modelRevisions = _modelRevisions.asStateFlow()
 
     fun modelRevision() = "${modelFile.length()}-${modelFile.lastModified()}"
 
@@ -125,6 +129,7 @@ internal class LocalPlannerStore(private val context: Context) {
                     }
                 }
             }
+            _modelRevisions.value = modelRevision()
         }
     }
 

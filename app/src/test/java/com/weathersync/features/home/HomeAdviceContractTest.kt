@@ -66,6 +66,36 @@ class HomeAdviceContractTest {
         }
     }
 
+    @Test fun completeSixAndSevenWordTipsAreNotRejectedAsBareLabels() {
+        val contract = HomeAdviceContract("en")
+        val tips = listOf(
+            HomeTip.OUTING to "Go outside to enjoy the moderate snowfall.",
+            HomeTip.WEAR to "Wear warm layers in freezing weather.",
+            HomeTip.BRING to "Bring an umbrella for the rain."
+        )
+        for ((tip, text) in tips) {
+            val review = contract.reviewSentence(tip, text, emptyMap())
+            assertTrue(review.issues.isEmpty())
+            assertEquals(mapOf(tip to text), review.accepted)
+        }
+    }
+
+    @Test fun bareLabelsBelowSixWordsStillRequireMoreDetail() {
+        val contract = HomeAdviceContract("en")
+        val labels = listOf(
+            HomeTip.WEAR to "A warm coat.",
+            HomeTip.WEAR to "Wear a warm coat.",
+            HomeTip.WEAR to "Wear a warm winter coat.",
+            HomeTip.BRING to "Bring a warm scarf.",
+            HomeTip.CAUTION_ONE to "Avoid light clothes."
+        )
+        for ((tip, text) in labels) {
+            val review = contract.reviewSentence(tip, text, emptyMap())
+            assertEquals(mapOf(tip to "tip_too_short"), review.issues)
+            assertTrue(review.accepted.isEmpty())
+        }
+    }
+
     @Test fun aRepeatedSentenceCannotFillAnotherRole() {
         val text = "Take a short walk because the air is cool and breezy."
         val review = HomeAdviceContract("en").reviewSentence(HomeTip.EVERYDAY, text, mapOf(HomeTip.OUTING to text))

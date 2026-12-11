@@ -16,12 +16,15 @@ import com.weathersync.features.navigation.BaseNavRule
 import com.weathersync.features.navigation.presentation.ui.NavManager
 import com.weathersync.features.navigation.presentation.ui.Route
 import com.weathersync.features.navigation.presentation.ui.defaultTopLevelRoutes
+import com.weathersync.utils.CustomResult
+import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,6 +48,31 @@ class NavIntegrationTests {
                     navController = baseNavIntegrationRule.navController, navManagerViewModel = baseNavRule.viewModel)
             }) {
             baseNavIntegrationRule.assertRouteEquals(Route.Home)
+        }
+    }
+
+    @Test
+    fun completedModelImportWhileHomeVisibleRecreatesHomeAndStartsLoading() {
+        setContentWithSnackbar(composeRule = composeRule, snackbarScope = snackbarScope,
+            uiContent = {
+                NavManager(activity = mockk(),
+                    navController = baseNavIntegrationRule.navController, navManagerViewModel = baseNavRule.viewModel)
+            }) {
+            waitForIdle()
+            runOnIdle {
+                baseNavIntegrationRule.assertRouteEquals(Route.Home)
+                assertEquals(1, baseNavRule.homeViewModels.size)
+                assertEquals(CustomResult.Success, baseNavRule.homeViewModels.single().uiState.value.currentWeatherFetchResult)
+                baseNavRule.homeModelRevisions.value = "replacement-model"
+            }
+            waitForIdle()
+            runOnIdle {
+                assertEquals(2, baseNavRule.homeViewModels.size)
+                assertNotSame(baseNavRule.homeViewModels.first(), baseNavRule.homeViewModels.last())
+                assertEquals(CustomResult.Success, baseNavRule.homeViewModels.last().uiState.value.currentWeatherFetchResult)
+                coVerify(exactly = 1) { baseNavRule.homeRepositories.last().cachedSnapshot() }
+                coVerify(exactly = 1) { baseNavRule.homeRepositories.last().calculateLimit(any(), false) }
+            }
         }
     }
 

@@ -11,6 +11,8 @@ import com.weathersync.common.data.createInMemoryDataStore
 import com.weathersync.features.activityPlanning.presentation.ActivityPlanningViewModel
 import com.weathersync.features.auth.presentation.AuthViewModel
 import com.weathersync.features.home.presentation.HomeViewModel
+import com.weathersync.features.home.data.db.HomeContext
+import com.weathersync.features.home.domain.HomeRepository
 import com.weathersync.features.navigation.presentation.ui.NavManagerViewModel
 import com.weathersync.features.settings.SettingsRepository
 import com.weathersync.features.settings.data.ThemeManager
@@ -29,6 +31,7 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.unmockkAll
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import org.koin.core.context.startKoin
@@ -44,6 +47,9 @@ class BaseNavRule: TestWatcher() {
     lateinit var subscriptionInfoDatastore: SubscriptionInfoDatastore
     private val themeManager = ThemeManager(dataStore = ApplicationProvider.getApplicationContext<Context>().themeDatastore)
     val authStateListenerSlot = slot<AuthStateListener>()
+    val homeModelRevisions = MutableStateFlow("initial-model")
+    val homeViewModels = mutableListOf<HomeViewModel>()
+    val homeRepositories = mutableListOf<HomeRepository>()
 
     fun setupKoin(
         inputAuth: FirebaseAuth = mockAuth(authStateListenerSlot = authStateListenerSlot)
@@ -79,18 +85,24 @@ class BaseNavRule: TestWatcher() {
             ) }
         }
         val homeModule = module {
-            single { com.weathersync.features.home.data.db.HomeContext { "navigation-test-account" } }
-            factory { HomeViewModel(
-                weatherUpdater = mockk(relaxed = true),
-                homeRepository = mockk(relaxed = true) {
+            single { HomeContext(homeModelRevisions) { "navigation-test-account|${homeModelRevisions.value}" } }
+            factory {
+                val revision = homeModelRevisions.value
+                val repository = mockk<HomeRepository>(relaxed = true) {
                     coEvery { cachedSnapshot() } returns null
                     coEvery { calculateLimit(any(), any()) } returns com.weathersync.utils.weather.limits.Limit(false)
                     coEvery { getCurrentWeather(any()) } returns null
-                },
-                analyticsManager = mockk(relaxed = true),
-                nextUpdateTimeFormatter = mockk(relaxed = true),
-                subscriptionInfoDatastore = mockk(relaxed = true)
-            ) }
+                }
+                homeRepositories += repository
+                HomeViewModel(
+                    weatherUpdater = mockk(relaxed = true),
+                    homeRepository = repository,
+                    analyticsManager = mockk(relaxed = true),
+                    nextUpdateTimeFormatter = mockk(relaxed = true),
+                    subscriptionInfoDatastore = mockk(relaxed = true),
+                    isCurrent = { homeModelRevisions.value == revision }
+                ).also { homeViewModels += it }
+            }
         }
         val utilsModule = module {
             factory { mockk<LimitManager>(relaxed = true) }
