@@ -15,6 +15,7 @@ import com.weathersync.features.home.toCurrentWeather
 import com.weathersync.features.home.toSuggestions
 import com.weathersync.utils.CustomResult
 import com.weathersync.utils.NullGeminiResponse
+import com.weathersync.utils.ai.data.GenerationOptions
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.http.HttpStatusCode
 import io.mockk.coEvery
@@ -178,7 +179,7 @@ class HomeSuggestionsViewModelTests {
             coVerify(exactly = 1) { recordTimestamp() }
         }
         val model = homeBaseRule.aiClientProvider.getAIClient(false)
-        coVerify(exactly = 1) { model.generate(any()) }
+        coVerify(exactly = 1) { model.generate(ofType<GenerationOptions>()) }
     }
 
     @Test
@@ -199,7 +200,7 @@ class HomeSuggestionsViewModelTests {
             coVerify(exactly = 0) { recordTimestamp() }
         }
         val model = homeBaseRule.aiClientProvider.getAIClient(false)
-        coVerify(exactly = 0) { model.generate(any()) }
+        coVerify(exactly = 0) { model.generate(ofType<GenerationOptions>()) }
     }
 
     @Test
@@ -232,7 +233,7 @@ class HomeSuggestionsViewModelTests {
             coVerify(exactly = 2) { recordTimestamp() }
         }
         val model = homeBaseRule.aiClientProvider.getAIClient(false)
-        coVerify(exactly = 2) { model.generate(any()) }
+        coVerify(exactly = 2) { model.generate(ofType<GenerationOptions>()) }
     }
 
     @Test
@@ -281,7 +282,7 @@ class HomeSuggestionsViewModelTests {
         coVerify(exactly = 2) { homeBaseRule.homeRepository.generateSuggestions(any(), any(), any(), true) }
         coVerify(exactly = 2) { homeBaseRule.homeRepository.recordTimestamp() }
         val model = homeBaseRule.aiClientProvider.getAIClient(false)
-        coVerify(exactly = 2) { model.generate(any()) }
+        coVerify(exactly = 2) { model.generate(ofType<GenerationOptions>()) }
     }
 
     private fun useObservationClock() {
