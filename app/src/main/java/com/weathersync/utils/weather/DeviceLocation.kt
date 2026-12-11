@@ -11,7 +11,6 @@ import android.os.CancellationSignal
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
-import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -22,7 +21,6 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal enum class LocationProblem(val messageId: Int) {
@@ -87,16 +85,19 @@ internal class DeviceLocation(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private suspend fun playServicesFix(): Location? {
-        val token = CancellationTokenSource()
         val request = CurrentLocationRequest.Builder()
             .setPriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
             .setMaxUpdateAgeMillis(MAX_FIX_AGE_MS)
             .setDurationMillis(FIX_TIMEOUT_MS)
             .build()
-        return try {
-            LocationServices.getFusedLocationProviderClient(context).getCurrentLocation(request, token.token).await()
-        } finally {
-            token.cancel()
+        return suspendCancellableCoroutine { continuation ->
+            val token = CancellationTokenSource()
+            continuation.invokeOnCancellation { token.cancel() }
+            LocationServices.getFusedLocationProviderClient(context)
+                .getCurrentLocation(request, token.token)
+                .addOnCompleteListener(callbacks) { task ->
+                    continuation.resume(if (task.isSuccessful) task.result else null)
+                }
         }
     }
 }
@@ -108,8 +109,6 @@ private inline fun availableLocation(read: () -> Location?): Location? = try {
 } catch (_: SecurityException) {
     null
 } catch (_: IllegalArgumentException) {
-    null
-} catch (_: ApiException) {
     null
 }
 

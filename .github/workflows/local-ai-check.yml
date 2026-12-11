@@ -41,9 +41,9 @@ jobs:
       - name: Verify the production location path on an Android 35 emulator
         timeout-minutes: 18
         run: bash .github/scripts/test-device-location.sh
-      - name: Check full app with R8
+      - name: Check full release with R8 and build the standalone planner
         if: ${{ !cancelled() }}
-        run: bash gradlew --no-daemon :app:minifyReleaseWithR8
+        run: bash gradlew --no-daemon :app:minifyReleaseWithR8 :app:assembleLocalDemo
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && env.APP_CONFIGURED == 'true' && hashFiles('app/build/outputs/apk/debug/*.apk') != '' }}
         with:

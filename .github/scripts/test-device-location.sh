@@ -7,12 +7,23 @@ image='system-images;android-35;google_apis;x86_64'
 name="weather-location-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
 adb=("$sdk/platform-tools/adb" -s emulator-5580)
 emulator_log="${RUNNER_TEMP:?}/weather-location-emulator.log"
+export ANDROID_USER_HOME="$RUNNER_TEMP/weathersync-android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+avd_dir="$ANDROID_AVD_HOME/$name.avd"
+mkdir -p "$ANDROID_AVD_HOME"
 if [[ ! -w /dev/kvm ]]; then
     sudo chgrp "$(id -gn)" /dev/kvm
     sudo chmod g+rw /dev/kvm
 fi
 "$sdk/cmdline-tools/latest/bin/sdkmanager" "$image" "emulator"
-echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name "$name" --package "$image"
+"$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name "$name" --path "$avd_dir" --device pixel --package "$image"
+test -s "$avd_dir/config.ini"
+# The emulator looks up names via .ini files, including on SDK versions where
+# avdmanager and the emulator use different default directories.
+if [[ ! -s "$ANDROID_AVD_HOME/$name.ini" ]]; then
+    printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd_dir" > "$ANDROID_AVD_HOME/$name.ini"
+fi
 "$sdk/emulator/emulator" -avd "$name" -port 5580 -no-window -no-audio -no-snapshot -no-boot-anim \
     -gpu swiftshader_indirect -memory 2048 >"$emulator_log" 2>&1 &
 emulator_pid=$!

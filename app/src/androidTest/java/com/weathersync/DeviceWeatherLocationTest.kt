@@ -1,8 +1,10 @@
 package com.weathersync
 
 import android.Manifest
+import android.app.Instrumentation
 import android.content.pm.PackageManager
 import android.location.Location
+import android.os.Bundle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -36,6 +38,9 @@ class DeviceWeatherLocationTest {
             val distance = FloatArray(1)
             Location.distanceBetween(expectedLatitude, expectedLongitude, actual.lat, actual.lon, distance)
             assertTrue("Android supplied a location ${distance[0].toInt()} metres from the emulator GPS point", distance[0] < 10_000f)
+            InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
+                putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\nApproximate location error: ${distance[0].toInt()} m\n")
+            })
         }
     }
 
