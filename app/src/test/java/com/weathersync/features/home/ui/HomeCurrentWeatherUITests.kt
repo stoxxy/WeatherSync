@@ -72,7 +72,7 @@ class HomeCurrentWeatherUITests {
         }
     }
     @Test
-    fun fetchCurrentWeather_notSubscribed_limitReachedNextGenerationAndUpgradeShown() = runTest {
+    fun fetchCurrentWeather_notSubscribed_nextAutomaticUpdateShownWithoutQuotaUpgrade() = runTest {
         homeBaseRule.apply {
             setupLimitManager(
                 timestamps = createDescendingTimestamps(
@@ -103,14 +103,14 @@ class HomeCurrentWeatherUITests {
 
                 onNodeWithTag(AdBannerType.Home.name).assertExists()
                 launch {
-                    onNodeWithText(getString(R.string.next_update_time, viewModel.uiState.value.formattedNextUpdateTime!!)).assertIsDisplayed()
-                    onNodeWithText(getString(R.string.upgrade_to_premium)).assertIsDisplayed()
+                    onNodeWithText(getString(R.string.home_next_automatic_update_time, viewModel.uiState.value.formattedNextUpdateTime!!)).assertIsDisplayed()
+                    onNodeWithText(getString(R.string.upgrade_to_premium)).assertDoesNotExist()
                 }
             }
         }
     }
     @Test
-    fun fetchCurrentWeather_subscribed_limitReachedNextGenerationShown() = runTest {
+    fun fetchCurrentWeather_subscribed_nextAutomaticUpdateShownWithoutQuotaUpgrade() = runTest {
         homeBaseRule.apply {
             setupLimitManager(
                 timestamps = createDescendingTimestamps(
@@ -141,7 +141,7 @@ class HomeCurrentWeatherUITests {
 
                 onNodeWithTag(AdBannerType.Home.name).assertDoesNotExist()
                 launch {
-                    onNodeWithText(getString(R.string.next_update_time, viewModel.uiState.value.formattedNextUpdateTime!!)).assertIsDisplayed()
+                    onNodeWithText(getString(R.string.home_next_automatic_update_time, viewModel.uiState.value.formattedNextUpdateTime!!)).assertIsDisplayed()
                     onNodeWithText(getString(R.string.upgrade_to_premium)).assertDoesNotExist()
                 }
             }
@@ -320,7 +320,7 @@ class HomeCurrentWeatherUITests {
             limitManagerConfig = homeBaseRule.regularLimitManagerConfig,
             timestamps = timestamps)
         assertDisplayedLimitIsCorrect(
-            resId = R.string.next_update_time,
+            resId = R.string.home_next_automatic_update_time,
             formattedNextUpdateDate = NextUpdateTimeFormatter(
                 clock = homeBaseRule.testClock,
                 locale = locale

@@ -11,17 +11,22 @@ import com.google.firebase.firestore.Source
 import com.weathersync.common.MainDispatcherRule
 import com.weathersync.common.TestException
 import com.weathersync.common.mockTask
+import com.weathersync.common.auth.mockAuth
 import com.weathersync.common.auth.userId
 import com.weathersync.common.testInterfaces.BaseLimitTest
 import com.weathersync.common.utils.createDescendingTimestamps
 import com.weathersync.common.weather.fetchedWeatherUnits
 import com.weathersync.features.home.HomeBaseRule
+import com.weathersync.features.home.data.db.HomeCache
 import com.weathersync.features.home.getMockedWeather
 import com.weathersync.features.home.toCurrentWeather
 import com.weathersync.utils.subscription.IsSubscribed
+import com.weathersync.utils.TimeAPI
 import com.weathersync.utils.weather.limits.FirestoreLimitCollection
 import com.weathersync.utils.weather.limits.GenerationType
 import com.weathersync.utils.weather.limits.Limit
+import com.weathersync.utils.weather.limits.LimitManager
+import com.weathersync.utils.weather.limits.LimitManagerConfig
 import io.ktor.client.plugins.ResponseException
 import io.ktor.http.HttpStatusCode
 import io.mockk.coVerify
@@ -39,6 +44,8 @@ import org.junit.runner.RunWith
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Date
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertFailsWith
 
 
@@ -73,11 +80,95 @@ class HomeRepositoryLimitTests: BaseLimitTest {
         })
 
         val failure = assertFailsWith<FirebaseFirestoreException> {
-            calculateLimit(isSubscribed = false, refresh = true)
+            calculateLimit(isSubscribed = false, refresh = false)
         }
         assertEquals(FirebaseFirestoreException.Code.UNAVAILABLE, failure.code)
         verify(exactly = 1) { query.get(Source.SERVER) }
         verify(exactly = 0) { query.get() }
+    }
+
+    @Test
+    fun manualHomeRefreshDoesNotNeedTheClockQuotaServerOrCache() = runTest {
+        val unavailable = FirebaseFirestoreException("Unavailable", FirebaseFirestoreException.Code.UNAVAILABLE)
+        homeBaseRule.setupLimitManager(
+            timestamps = listOf(Timestamp(Date(homeBaseRule.testClock.millis()))),
+            exception = unavailable)
+        val cache = mockk<HomeCache>()
+        val networkClock = mockk<TimeAPI>()
+        val manager = LimitManager(mockAuth(), homeBaseRule.limitManagerFirestore, cache,
+            homeBaseRule.weatherUpdater, networkClock)
+
+        for (subscribed in listOf(false, true)) repeat(3) {
+            assertEquals(Limit(isReached = false), manager.calculateLimit(subscribed, GenerationType.CurrentWeather(true)))
+        }
+
+        coVerify(exactly = 0) { networkClock.getRealDateTime() }
+        coVerify(exactly = 0) { cache.getWeather() }
+        coVerify(exactly = 0) { cache.getSuggestions() }
+        coVerify(exactly = 0) { cache.readSnapshot() }
+        val query = homeBaseRule.limitManagerFirestore.collection(userId).document("limits")
+            .collection(FirestoreLimitCollection.CURRENT_WEATHER_LIMITS.collectionName)
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+        verify(exactly = 0) { query.get(Source.SERVER) }
+        verify(exactly = 0) { query.get() }
+    }
+
+    @Test
+    fun automaticHomeUpdatesForEitherTierWaitTwoHoursFromTheLastUpdate() = runTest {
+        val updatedAt = homeBaseRule.testClock.millis()
+        val timestamps = listOf(Timestamp(Date(updatedAt)))
+        val interval = TimeUnit.HOURS.toMillis(2)
+        homeBaseRule.setupLimitManager(timestamps = timestamps)
+
+        for (subscribed in listOf(false, true)) {
+            val immediate = calculateLimit(isSubscribed = subscribed, refresh = false)
+            assertTrue(immediate.isReached)
+            assertEquals(Date(updatedAt + interval), immediate.nextUpdateDateTime)
+        }
+
+        homeBaseRule.testClock.advanceBy(interval - 1)
+        homeBaseRule.setupLimitManager(timestamps = timestamps)
+        for (subscribed in listOf(false, true)) {
+            val justBeforeRelease = calculateLimit(isSubscribed = subscribed, refresh = false)
+            assertTrue(justBeforeRelease.isReached)
+            assertEquals(Date(updatedAt + interval), justBeforeRelease.nextUpdateDateTime)
+        }
+
+        homeBaseRule.testClock.advanceBy(1)
+        homeBaseRule.setupLimitManager(timestamps = timestamps)
+        for (subscribed in listOf(false, true)) {
+            val released = calculateLimit(isSubscribed = subscribed, refresh = false)
+            assertFalse(released.isReached)
+            assertEquals(null, released.nextUpdateDateTime)
+        }
+    }
+
+    @Test
+    fun previousBurstUpdatesWaitTwoHoursFromTheMostRecentUpdate() = runTest {
+        val now = homeBaseRule.testClock.millis()
+        val recent = now - TimeUnit.MINUTES.toMillis(30)
+        val older = now - TimeUnit.MINUTES.toMillis(90)
+        homeBaseRule.setupLimitManager(timestamps = listOf(Timestamp(Date(recent)), Timestamp(Date(older))))
+
+        val limit = calculateLimit(isSubscribed = false, refresh = false)
+
+        assertTrue(limit.isReached)
+        assertEquals(Date(recent + TimeUnit.HOURS.toMillis(2)), limit.nextUpdateDateTime)
+    }
+
+    @Test
+    fun automaticHomeIntervalDoesNotChangePlannerQuotas() = runTest {
+        val home = GenerationType.CurrentWeather(false)
+        val planner = GenerationType.ActivityRecommendations
+        assertEquals(LimitManagerConfig(1, 2), home.regularLimitManagerConfig)
+        assertEquals(LimitManagerConfig(1, 2), home.premiumLimitManagerConfig)
+        assertEquals(LimitManagerConfig(2, 6), planner.regularLimitManagerConfig)
+        assertEquals(LimitManagerConfig(8, 6), planner.premiumLimitManagerConfig)
+        homeBaseRule.setupLimitManager(timestamps = listOf(Timestamp(Date(homeBaseRule.testClock.millis()))))
+
+        assertTrue(calculateLimit(isSubscribed = true, refresh = false).isReached)
+        assertFalse(homeBaseRule.limitManager.calculateLimit(false, planner).isReached)
+        assertFalse(homeBaseRule.limitManager.calculateLimit(true, planner).isReached)
     }
 
     @Test
@@ -130,8 +221,8 @@ class HomeRepositoryLimitTests: BaseLimitTest {
             refresh = true)
         // verify that local limits check was not performed
         coVerify(inverse = true) { homeBaseRule.weatherUpdater.isLocalWeatherFresh(any()) }
-        // verify that the remote limits check was not performed if local weather is fresh
-        coVerify { homeBaseRule.limitManagerFirestore.collection(userId).document("limits")
+        // A manual refresh has no remote or local quota check.
+        coVerify(inverse = true) { homeBaseRule.limitManagerFirestore.collection(userId).document("limits")
             .collection(FirestoreLimitCollection.CURRENT_WEATHER_LIMITS.collectionName)}
         assertFalse(secondLimit.isReached)
     }

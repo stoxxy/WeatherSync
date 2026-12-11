@@ -9,6 +9,8 @@ import com.weathersync.utils.ai.data.GenerationOptions
 import com.weathersync.utils.subscription.IsSubscribed
 import java.util.Locale
 
+data class HomeAdviceResult(val suggestions: Suggestions, val generated: Boolean)
+
 class HomeAIRepository(
     private val aiClientProvider: AIClientProvider,
     private val currentWeatherDAO: HomeCache
@@ -16,11 +18,14 @@ class HomeAIRepository(
     suspend fun generateSuggestions(
         isLimitReached: Boolean,
         isSubscribed: IsSubscribed,
-        currentWeather: CurrentWeather): Suggestions {
-        val saved = currentWeatherDAO.readSnapshot()
-        if (saved?.first == currentWeather) saved.second?.takeIf { it.hasAdvice() }?.let { return it }
-        if (isLimitReached) return Suggestions()
-        return generateFreshSuggestions(isSubscribed, currentWeather)
+        currentWeather: CurrentWeather,
+        refresh: Boolean = false): HomeAdviceResult {
+        val saved = if (refresh) null else currentWeatherDAO.readSnapshot()
+        if (saved?.first == currentWeather) saved.second?.takeIf { it.hasAdvice() }?.let {
+            return HomeAdviceResult(it, generated = false)
+        }
+        if (isLimitReached) return HomeAdviceResult(Suggestions(), generated = false)
+        return HomeAdviceResult(generateFreshSuggestions(isSubscribed, currentWeather), generated = true)
     }
 
     internal suspend fun generateFreshSuggestions(

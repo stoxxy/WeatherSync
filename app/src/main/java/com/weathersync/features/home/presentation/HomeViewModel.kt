@@ -8,6 +8,7 @@ import com.weathersync.common.ui.UIText
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.Suggestions
 import com.weathersync.features.home.data.hasAdvice
+import com.weathersync.features.home.data.hasCompleteAdvice
 import com.weathersync.features.home.data.tipCount
 import com.weathersync.features.home.domain.HomeRepository
 import com.weathersync.features.home.domain.InvalidHomeAdvice
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class HomeViewModel(
     private val homeRepository: HomeRepository,
@@ -75,8 +77,8 @@ class HomeViewModel(
             if (snapshot != null) {
                 val (weather, advice) = snapshot
                 _uiState.update { it.copy(currentWeather = weather, suggestions = advice, showingSavedWeather = true) }
-                if (fresh && advice.hasAdvice()) {
-                    _uiState.update { it.copy(suggestionsGenerationResult = CustomResult.Success) }
+                if (fresh && advice != null && advice.hasAdvice()) {
+                    showAdvice(advice)
                     updateMethod(CustomResult.Success)
                     return@launch
                 }
@@ -120,14 +122,15 @@ class HomeViewModel(
                     suggestions = previous.suggestions.takeIf { previous.currentWeather == weather }
                 )
             }
-            updateMethod(CustomResult.Success)
+            if (!refresh) updateMethod(CustomResult.Success)
             homeSideEffect("weather_analytics") {
                 if (limit.isReached) analyticsManager.logEvent(FirebaseEvent.CURRENT_WEATHER_FETCH_LIMIT,
                     showInterstitialAd = null, "next_update_time" to (limit.nextUpdateDateTime?.toString() ?: ""))
                 analyticsManager.logEvent(FirebaseEvent.FETCH_CURRENT_WEATHER, showInterstitialAd = !subscribed,
                     "is_limit_reached" to limit.isReached.toString())
             }
-            if (weather != null && isCurrent()) generateSuggestions(limit.isReached, subscribed, weather)
+            if (weather != null && isCurrent()) generateSuggestions(limit.isReached, subscribed, weather, refresh)
+            if (refresh && isCurrent()) updateMethod(CustomResult.Success)
         }
     }
 
@@ -149,10 +152,11 @@ class HomeViewModel(
     private suspend fun generateSuggestions(
         isLimitReached: Boolean,
         isSubscribed: IsSubscribed,
-        currentWeather: CurrentWeather) {
+        currentWeather: CurrentWeather,
+        refresh: Boolean) {
         _uiState.update { it.copy(suggestionsError = null, suggestionsGenerationResult = CustomResult.InProgress) }
-        val suggestions = try {
-            homeRepository.generateSuggestions(isLimitReached, isSubscribed, currentWeather)
+        val outcome = try {
+            homeRepository.generateSuggestions(isLimitReached, isSubscribed, currentWeather, refresh)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (!isCurrent()) return
@@ -163,25 +167,38 @@ class HomeViewModel(
                 else -> com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_generate_suggestions)
             }
             _uiState.update { state ->
-                val best = partial?.takeIf { it.tipCount() > (state.suggestions?.tipCount() ?: 0) }
-                state.copy(suggestions = best ?: state.suggestions, suggestionsError = message,
+                state.copy(suggestions = partial?.takeIf { it.hasAdvice() } ?: state.suggestions, suggestionsError = message,
                     suggestionsGenerationResult = CustomResult.Error)
             }
+            if (partial != null && partial.hasAdvice() && !isLimitReached) persistGeneratedAdvice(currentWeather, partial)
             logHomeFailure("generate", e)
             _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(message)))
             return
         }
         if (!isCurrent()) return
-        _uiState.update { it.copy(suggestions = suggestions, suggestionsGenerationResult = CustomResult.Success) }
-        if (!isLimitReached) {
-            homeSideEffect("cache") { homeRepository.insertWeatherAndSuggestions(currentWeather, suggestions) }
-            if (!isCurrent()) return
-            homeSideEffect("timestamp") { homeRepository.recordTimestamp() }
+        showAdvice(outcome.suggestions)
+        if (outcome.generated) persistGeneratedAdvice(currentWeather, outcome.suggestions)
+    }
+
+    private fun showAdvice(suggestions: Suggestions) {
+        val partial = suggestions.hasAdvice() && !suggestions.hasCompleteAdvice()
+        _uiState.update { it.copy(suggestions = suggestions,
+            suggestionsError = if (partial) R.string.local_partial_home_advice else null,
+            suggestionsGenerationResult = if (partial) CustomResult.Error else CustomResult.Success) }
+    }
+
+    private suspend fun persistGeneratedAdvice(currentWeather: CurrentWeather, suggestions: Suggestions) {
+        homeSideEffect("cache") { homeRepository.insertWeatherAndSuggestions(currentWeather, suggestions) }
+        if (!isCurrent()) return
+        homeSideEffect("timestamp") {
+            check(withTimeoutOrNull(5_000) { homeRepository.recordTimestamp(); true } == true) {
+                "Home update timestamp write timed out"
+            }
         }
         if (!isCurrent()) return
         homeSideEffect("analytics") {
             analyticsManager.logEvent(event = FirebaseEvent.GENERATE_SUGGESTIONS, showInterstitialAd = null,
-                "is_limit_reached" to isLimitReached.toString())
+                "is_limit_reached" to false.toString())
         }
     }
 

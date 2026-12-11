@@ -83,6 +83,8 @@ class LocalAIComparisonTest {
                 windSpeed = 14.3, windSpeedUnit = "km/h", weatherCode = 3, time = "2026-12-11T14:00"),
             "cold-rain" to CurrentWeather(locality = "Wrocław, Poland", temp = 41.9, tempUnit = "°F",
                 windSpeed = 12.6, windSpeedUnit = "km/h", weatherCode = 61, time = "2026-12-10T16:30"),
+            "cold-snow" to CurrentWeather(locality = "Wrocław, Poland", temp = 0.7, tempUnit = "°C",
+                windSpeed = 6.2, windSpeedUnit = "km/h", weatherCode = 73, time = "2026-12-11T16:20"),
             "warm-clear" to CurrentWeather(locality = "Wrocław, Poland", temp = 28.0, tempUnit = "°C",
                 windSpeed = 5.0, windSpeedUnit = "km/h", weatherCode = 0, time = "2026-07-15T14:00"),
             "thunderstorm" to CurrentWeather(locality = "Wrocław, Poland", temp = 18.0, tempUnit = "°C",

@@ -18,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -40,7 +39,6 @@ fun RecommendedActivitiesComposable(
             if (!recommendedActivities.isNullOrEmpty()) Column(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Text(stringResource(R.string.home_recommended_now), style = MaterialTheme.typography.labelLarge)
                 recommendedActivities.forEach { activity ->
                     ActivityComposable(activity = activity, recommended = true)
                 }
@@ -49,7 +47,6 @@ fun RecommendedActivitiesComposable(
             if (!unrecommendedActivities.isNullOrEmpty()) Column(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Text(stringResource(R.string.home_better_to_avoid), style = MaterialTheme.typography.labelLarge)
                 unrecommendedActivities.forEach { activity ->
                     ActivityComposable(activity = activity, recommended = false)
                 }
