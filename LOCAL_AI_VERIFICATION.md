@@ -10,6 +10,18 @@ Base on GitHub: `6250592` (original cloud product before the MVP: `1c77a25`). Us
 | Weather | Snapshot and manual refresh | Fetch current forecast by default. Previous forecast requires explicit selection and displays its place and fetch time. Reject snapshots aged 24 hours or more, future fetch times and expired horizons. Billing, quota, sign-in and weather refresh can still require network. |
 | Telemetry | Product and benchmark paths differed | Keep event counts and ad triggers. Omit activity text, recommendation bodies and weather JSON from generation events and error reports. |
 
+## Capture the original screens on an Android Studio emulator
+
+Start a Pixel AVD with a Google Play image. From this checkout run `bash scripts/emulator-screenshots.sh`. With several running emulators pass the specific serial, for example `bash scripts/emulator-screenshots.sh emulator-5554`. The script builds the full debug app with the project's Firebase configuration and local signing key, installs it on the selected emulator and opens its launcher activity. A connected physical phone is ignored.
+
+The script enables a private debug setting that supplies Wrocław (51.1093° N, 17.0386° E) to Home and Activity Planning. It works without a GPS fix and survives an ordinary debug update. Release builds always use the device location. Sign in, grant location access when prompted, and import the model in the full app's Settings on this AVD. Keep the emulator online for fresh weather. Set its time zone to Europe/Warsaw for Polish local times.
+
+1. On Home, refresh when available and wait for Wrocław's weather and the generated suggestions. Capture the finished screen with **Take Screenshot** (camera icon) on the emulator toolbar.
+2. Open **Activity Planning**, enter `walking`, use the fresh forecast and start generation. Capture the returned recommendations after they appear. Each capture shows what the app actually returned for that run.
+3. For a terminal capture, use `adb -s emulator-5554 exec-out screencap -p > WeatherSync-Home.png` and use a separate filename for Activity Planning. Substitute the AVD serial shown by `adb devices`.
+
+Identify the emulator and the preset location in the figure caption. Use the observation or forecast time displayed by the app when reporting the weather. The preset does not supply weather, model text or timing data. For fresh screenshots, check the place and timestamp if the app initially displays a saved result. To use the AVD's device location again, run `adb -s emulator-5554 shell run-as com.weathersync rm -f no_backup/screenshot-location-wroclaw` and restart the app. Existing model, user and weather data are retained.
+
 ## Firebase and signing on a development Mac
 
 1. From the project root on `thesis/unified-local-ai`, run `./gradlew :app:signingReport`. If an older checkout reports `permission denied`, run `bash gradlew :app:signingReport` or restore the execute bit with `chmod +x gradlew`.

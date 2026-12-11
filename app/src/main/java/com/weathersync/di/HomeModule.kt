@@ -2,23 +2,27 @@ package com.weathersync.di
 
 import android.location.Geocoder
 import androidx.room.Room
+import com.google.android.gms.location.LocationServices
 import com.google.firebase.auth.FirebaseAuth
+import com.weathersync.BuildConfig
+import com.weathersync.features.home.data.Coordinates
 import com.weathersync.features.home.data.db.AccountHomeCache
 import com.weathersync.features.home.data.db.HomeCache
 import com.weathersync.features.home.data.db.AccountWeatherDB
 import com.weathersync.features.home.data.db.HomeContext
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
-import com.google.android.gms.location.LocationServices
 import com.weathersync.features.home.domain.HOME_ADVICE_VERSION
 import com.weathersync.features.home.domain.HomeAIRepository
 import com.weathersync.features.home.domain.HomeRepository
 import com.weathersync.utils.weather.LocationClient
+import com.weathersync.utils.weather.WeatherLocation
 import com.weathersync.features.home.domain.WeatherUpdater
 import com.weathersync.features.home.presentation.HomeViewModel
 import com.weathersync.features.home.domain.CurrentWeatherRepository
 import io.ktor.client.engine.cio.CIO
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
+import java.io.File
 import java.time.Clock
 import java.util.Locale
 
@@ -47,10 +51,17 @@ val homeModule = module {
         currentWeatherDAO = get(),
         weatherUnitsManager = get()
     ) }
-    factory { LocationClient(
-        fusedLocationProviderClient = LocationServices.getFusedLocationProviderClient(androidContext()),
-        geocoder = Geocoder(androidContext(), Locale.getDefault())
-    ) }
+    factory<WeatherLocation> {
+        val context = androidContext()
+        if (BuildConfig.DEBUG && File(context.noBackupFilesDir, "screenshot-location-wroclaw").isFile) {
+            WeatherLocation { Coordinates("Wrocław, Poland", 51.1093, 17.0386) }
+        } else {
+            LocationClient(
+                fusedLocationProviderClient = LocationServices.getFusedLocationProviderClient(context),
+                geocoder = Geocoder(context, Locale.getDefault())
+            )
+        }
+    }
     factory { HomeAIRepository(
         aiClientProvider = get(),
         currentWeatherDAO = get()
