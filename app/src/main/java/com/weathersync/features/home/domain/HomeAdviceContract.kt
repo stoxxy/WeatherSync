@@ -16,11 +16,11 @@ internal enum class AdviceProblem { JSON, INCOMPLETE, CONFLICT }
 
 internal enum class HomeTip(val key: String, val question: String) {
     OUTING("outing", "Recommend one worthwhile activity appropriate for the reported weather."),
-    EVERYDAY("everyday", "Recommend one worthwhile everyday activity that can be done indoors in this weather."),
-    CAUTION_ONE("caution1", "Name one specific clothing mistake to avoid in this weather."),
-    CAUTION_TWO("caution2", "Name one comfort mistake to avoid during a long outdoor activity in this weather."),
+    EVERYDAY("everyday", "Suggest a practical everyday task suited to the weather."),
+    CAUTION_ONE("caution1", "Name an unsuitable activity in these conditions."),
+    CAUTION_TWO("caution2", "Name a practical mistake to avoid in these conditions."),
     WEAR("wear", "Recommend one specific garment to wear in this weather."),
-    BRING("bring", "Recommend one useful small handheld accessory or drink container to carry in this weather.")
+    BRING("bring", "Recommend a useful item to carry in this weather.")
 }
 
 internal data class HomeAdviceReview(
@@ -50,9 +50,12 @@ internal class InvalidHomeAdvice(
     val accepted: Suggestions = Suggestions()
 ) : IllegalArgumentException("${problem.name} ($detail)")
 
-internal const val HOME_ADVICE_VERSION = "home-advice-5"
+internal const val HOME_ADVICE_VERSION = "home-advice-6"
 
-internal class HomeAdviceContract(private val language: String) {
+internal class HomeAdviceContract(
+    private val language: String,
+    private val weather: AdviceWeather? = null
+) {
     private val cautionOpenings = when (language) {
         "en" -> listOf("Avoid", "Skip", "Steer clear of", "Stay away from", "Do not", "Don't", "Don’t")
         "pl" -> listOf("Unikaj", "Zrezygnuj z", "Omiń")
@@ -64,8 +67,8 @@ internal class HomeAdviceContract(private val language: String) {
     private val languageName = Locale.forLanguageTag(language).getDisplayLanguage(Locale.ENGLISH)
         .ifBlank { language }
 
-    val instructions = "Answer in $languageName with one short complete sentence giving the action and its reason from the reported weather. " +
-        "Use only the reported facts. Return only the sentence."
+    val instructions = "Write one short $languageName sentence giving a specific action and explaining why it helps in the reported conditions. " +
+        "Use words only. No forecasts, numbers or extra conditions."
 
     fun instructionsFor(tip: HomeTip): String {
         val opening = when (tip) {
@@ -84,12 +87,23 @@ internal class HomeAdviceContract(private val language: String) {
             }
             else -> null
         }
-        val question = tip.question + (opening?.let { " Start with $it." } ?: "")
+        val question = (weather?.focus(tip) ?: tip.question) + (opening?.let { " Start with $it." } ?: "")
         return "$question $instructions"
     }
 
-    fun repairInstructions(tip: HomeTip, issue: String) = instructionsFor(tip) +
-        " The previous sentence failed this check: $issue. Give a complete action and weather reason."
+    fun repairInstructions(tip: HomeTip, issue: String): String {
+        val correction = when (issue) {
+            "duplicate", "equipment_instead_of_activity" -> "Invent a different action appropriate to this task."
+            "storm_exposure" -> "Explicitly stay inside a building."
+            "cold_protection_reversed" -> "Keep warm layers on. Focus on insufficient protection."
+            "heat_protection_reversed" -> "Focus on preventing overheating."
+            "warning_wording", "positive_wording" -> "Follow the requested opening and direction of the advice."
+            "tip_too_short", "sentence_ending", "missing_reason" ->
+                "Include the practical effect of the weather in the same full sentence, ending with a period."
+            else -> "Only describe the reported weather. Omit measurements and unsupported claims."
+        }
+        return instructionsFor(tip) + " " + correction
+    }
 
     fun decode(raw: String): Suggestions {
         val body = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
@@ -106,7 +120,8 @@ internal class HomeAdviceContract(private val language: String) {
         val text = raw.trim()
         val positive = tip == HomeTip.OUTING || tip == HomeTip.EVERYDAY
         val issue = sentenceIssue(text) ?: detailIssue(text) ?:
-            if (positive && opening(text) != null) "positive_wording" else null
+            (if (positive && opening(text) != null) "positive_wording" else null) ?:
+            weather?.contentIssue(tip, text, kept, language)
         val entries = if (issue == null) mapOf(tip to text) else emptyMap()
         val issues = if (issue == null) emptyMap() else mapOf(tip to issue)
         return checkEntries(entries, issues, kept)

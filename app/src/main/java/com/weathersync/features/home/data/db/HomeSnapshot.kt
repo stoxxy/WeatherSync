@@ -29,10 +29,20 @@ internal class HomeContext(
         fun key(owner: String, version: String, locale: String, units: Long, model: String) =
             listOf(owner, version, locale, units, model).joinToString("|")
 
-        fun modelChanged(previous: String, current: String): Boolean {
-            val before = previous.substringAfterLast('|', "")
-            val now = current.substringAfterLast('|', "")
-            return '|' in previous && now.isNotEmpty() && now != before
+        fun adviceGeneratorChanged(owner: String, previous: String, current: String): Boolean {
+            val before = generatorRevision(owner, previous) ?: return false
+            val now = generatorRevision(owner, current) ?: return false
+            return now.model.isNotEmpty() && before != now
+        }
+
+        private data class GeneratorRevision(val contract: String, val model: String)
+
+        private fun generatorRevision(owner: String, key: String): GeneratorRevision? {
+            val prefix = "$owner|"
+            if (!key.startsWith(prefix)) return null
+            val fields = key.removePrefix(prefix).split('|')
+            if (fields.size != 4 || fields.first().isEmpty()) return null
+            return GeneratorRevision(contract = fields.first(), model = fields.last())
         }
     }
 }
@@ -40,7 +50,7 @@ internal class HomeContext(
 data class CachedHome(
     val weather: CurrentWeather,
     val suggestions: Suggestions?,
-    val modelChanged: Boolean = false
+    val adviceGeneratorChanged: Boolean = false
 )
 
 interface HomeCache {
@@ -83,11 +93,13 @@ internal class AccountHomeCache(
 
     override suspend fun readSnapshot(): CachedHome? {
         val key = contextKey() ?: return null
-        val row = owner?.let { dao.get(it) } ?: return null
+        val account = owner ?: return null
+        val row = dao.get(account) ?: return null
+        if (contextKey() != key) return null
         return runCatching {
             val weather = Json.decodeFromString<CurrentWeather>(row.weather)
             val suggestions = if (key == row.contextKey && row.suggestions.isNotEmpty()) Json.decodeFromString<Suggestions>(row.suggestions) else null
-            CachedHome(weather, suggestions, HomeContext.modelChanged(row.contextKey, key))
+            CachedHome(weather, suggestions, HomeContext.adviceGeneratorChanged(account, row.contextKey, key))
         }.getOrNull()
     }
 

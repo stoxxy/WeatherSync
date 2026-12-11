@@ -53,15 +53,23 @@ class LocalAIComparisonTest {
                 putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$message\n")
             })
         }
+        val generated = mutableSetOf<String>()
         val started = SystemClock.elapsedRealtime()
         val answer = runBlocking {
-            ai.plan("walking", Forecast(rows, 2, "Wrocław, Poland"), true, replayOutput = ::report)
+            ai.plan("walking", Forecast(rows, 2, "Wrocław, Poland"), true) { message ->
+                if (message.startsWith("Planner window=")) generated += message.substringAfter("reply:\n").trim()
+                report(message)
+            }
         }
         InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
             putString(Instrumentation.REPORT_KEY_STREAMRESULT,
                 "\nWalking case elapsedMs=${SystemClock.elapsedRealtime() - started}\n$answer\n")
         })
-        val allowed = rows.map { row ->
+        // In this fixture, the warmer overcast hours dominate the colder, wetter ones.
+        val allowed = rows.filter { row ->
+            LocalDateTime.parse(row.time.value.toString()).hour in 7..20 &&
+                row.temp.value == 3.0 && row.precipProb.value == 25.0
+        }.map { row ->
             "${LocalDateTime.parse(row.time.value.toString()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))}" +
                 " · ${row.temp.value} ${row.temp.unit} · ${row.windSpeed.value} ${row.windSpeed.unit} · ${row.precipProb.value}${row.precipProb.unit}"
         }.toSet()
@@ -69,6 +77,9 @@ class LocalAIComparisonTest {
         assertTrue("Expected 1–3 time windows", selected.size in 1..3)
         val headers = selected.map { it.substringBefore('\n') }
         assertEquals(headers.size, headers.distinct().size)
+        val reasons = selected.map { it.substringAfter('\n', "").trim() }
+        assertEquals(reasons.size, reasons.distinct().size)
+        assertTrue("Every explanation must be written by the model", generated.containsAll(reasons))
         for (item in selected) {
             assertTrue("The time and measurements must come from the supplied forecast", item.substringBefore('\n') in allowed)
             assertTrue("Expected a complete explanation", isCompletePlannerExplanation(item.substringAfter('\n', ""), "walking"))
@@ -96,13 +107,28 @@ class LocalAIComparisonTest {
             })
         }
         val failures = mutableListOf<String>()
+        val everydayActions = mutableSetOf<String>()
         for ((name, weather) in cases) {
             val started = SystemClock.elapsedRealtime()
             report("Home case=$name. Inspect the generated actions and reasons against this fixed weather.")
             try {
+                val replies = mutableSetOf<String>()
                 val advice = runBlocking {
-                    home.generateFreshSuggestions(false, weather, language = "en", replayOutput = ::report)
+                    home.generateFreshSuggestions(false, weather, language = "en") { message ->
+                        if (" reply:\n" in message) replies += message.substringAfter(" reply:\n").trim()
+                        report(message)
+                    }
                 }
+                val all = advice.recommendedActivities + advice.unrecommendedActivities + advice.whatToBring
+                check(replies.containsAll(all)) { "Home must display the original generated sentences" }
+                check(all.distinct().size == 6) { "Expected six different tips" }
+                check(all.none { it.contains("strong wind", ignoreCase = true) }) { "Invented strong wind" }
+                if (name == "cold-snow") {
+                    check(all.none { it.contains("avoid wearing hats", true) }) { "Reversed winter advice" }
+                }
+                check(advice.recommendedActivities.none { it.startsWith("Take an umbrella", true) })
+                everydayActions += advice.recommendedActivities.last().lowercase().substringBefore(" because")
+                    .substringBefore(" to ").substringBefore(" since").substringBefore(" as ")
                 report("Worth doing now:\n${advice.recommendedActivities.joinToString("\n")}")
                 report("Better to avoid:\n${advice.unrecommendedActivities.joinToString("\n")}")
                 report("What to wear or bring:\n${advice.whatToBring.joinToString("\n")}")
@@ -116,6 +142,7 @@ class LocalAIComparisonTest {
                 report("Home case=$name elapsedMs=${SystemClock.elapsedRealtime() - started}")
             }
         }
+        if (failures.isEmpty()) assertTrue("Same secondary activity across weather types", everydayActions.size >= 3)
         assertTrue("Failed Home cases: ${failures.joinToString()}", failures.isEmpty())
     }
 

@@ -39,6 +39,7 @@ class HomeAIRepository(
             generationOptions = GenerationOptions(
                 systemInstructions = contract.instructions,
                 prompt = homeWeatherFacts(currentWeather),
+                homeWeather = AdviceWeather.from(currentWeather),
                 language = language,
                 replayOutput = replayOutput,
                 useStructuredOutput = true,

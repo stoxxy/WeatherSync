@@ -8,6 +8,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AccountHomeCacheTest {
+    @Test fun automaticRegenerationRequiresSameOwnerAndAnInstalledGeneratorChange() {
+        val owner = "A|B"
+        val previous = HomeContext.key(owner, "home-advice-5", "pl", 0, "model-a")
+        fun changed(version: String = "home-advice-5", locale: String = "pl", units: Long = 0,
+                    model: String = "model-a", account: String = owner) =
+            HomeContext.adviceGeneratorChanged(owner, previous, HomeContext.key(account, version, locale, units, model))
+
+        assertTrue(changed(version = "home-advice-6"))
+        assertTrue(changed(model = "model-b"))
+        assertFalse(changed())
+        assertFalse(changed(locale = "en"))
+        assertFalse(changed(units = 1))
+        assertFalse(changed(version = "home-advice-6", model = ""))
+        assertFalse(changed(version = "home-advice-6", account = "A"))
+        assertFalse(HomeContext.adviceGeneratorChanged(owner, "unknown", previous))
+    }
+
     @Test fun accountModelAndLocaleChangesInvalidateSuggestions() = runTest {
         val records = mutableMapOf<String, HomeSnapshot>()
         val dao = object : HomeSnapshotDao {
