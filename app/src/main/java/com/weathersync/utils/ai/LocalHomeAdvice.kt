@@ -52,10 +52,8 @@ internal suspend fun generateLocalHomeAdvice(
         val lines = raw.lines().groupBy { it.substringBefore(": ") }
         for (tip in card.tips) {
             val text = lines[tip.key]?.singleOrNull()?.substringAfter(": ", "")?.trim()
-            val explained = text != null && if (" — " in text) {
-                tipPattern.matches(text) && text.split(" — ").all { part -> part.any(Char::isLetter) }
-            } else contract.hasReasonClause(text)
-            if (text == null || !explained) {
+            if (text == null || !tipPattern.matches(text) ||
+                text.split(" — ").any { part -> part.none(Char::isLetter) }) {
                 issues[tip] = "invalid_line"
                 continue
             }

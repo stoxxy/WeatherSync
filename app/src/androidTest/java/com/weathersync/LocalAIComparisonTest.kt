@@ -164,7 +164,12 @@ class LocalAIComparisonTest {
                         if (message.startsWith("Home raw JSON:")) {
                             cardCalls++
                             replies += Json.parseToJsonElement(message.substringAfter("JSON:\n")).jsonObject
-                                .values.map { it.jsonPrimitive.content.trim() }
+                                .values.map { value ->
+                                    val fields = value.jsonObject
+                                    val action = fields.getValue("action").jsonPrimitive.content.trim().trimEnd('.', '。', '!', '！')
+                                    val reason = fields.getValue("reason").jsonPrimitive.content.trim()
+                                    "$action — $reason"
+                                }
                         }
                         report(message)
                     }

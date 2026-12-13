@@ -26,7 +26,9 @@ internal data class PlanQuery(
     val prompt: String,
     val pattern: String,
     val outputTokens: Int,
-    val final: Boolean
+    val final: Boolean,
+    val labels: Map<String, Int>,
+    val fixedDuration: Int?
 )
 
 private fun ForecastValue.number() = (value as Number).toDouble().toString().removeSuffix(".0")
@@ -138,13 +140,20 @@ internal class ForecastPlanner(
         val duration = if (fixedHours != null || length > 1) length.toString() else "[1-9][0-9]{0,2}"
         val entry = "$choices/$duration"
         val line = """$entry: [^\r\n0-9:!?.。！？؟।]+[.!?。！？؟।]"""
-        val instructions = "Choose the best starts for the activity across its full duration. Respect place, time and conditions. " +
-            "For flexible outdoor plans prefer daytime and milder dry hours unless requested otherwise. " +
+        // Tokens in a bare row number carry no weather information. Expose a
+        // human-readable key for every eligible start without reordering or ranking.
+        val labels = if (!final) emptyMap() else ids.associateBy { id ->
+            val profile = profiles[id]
+            "${profile[4]} ${profile[0]}${rows[id].temp.unit} ${times[id].toLocalTime()} #$id"
+        }
+        val instructions = "Compare the weather profiles over the whole requested duration. Respect place and time. " +
+            "For flexible outdoor plans choose the driest mild daytime conditions (07:00 to 20:00) unless requested otherwise. " +
             "Use only given IDs. " +
-            if (final) "Return JSON choices with one best start, up to three if useful. Each has id (one start ID), hours (duration, default 1), reason (one short sentence in the request language explaining how the weather affects the activity). No numbers in reasons. Use an empty list for unrelated or unsuitable requests."
+            if (final) "Return JSON choices. Select a start by its weather and local clock. Give the best start and only equally suitable alternatives, three at most. Hours is duration, default 1. Reason: one sentence in the request language linking a weather condition to this activity. No numbers. Empty list if unrelated or unsuitable."
             else "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
         val pattern = if (final) "INVALID|NONE|$line(\\n$line){0,2}" else "INVALID|NONE|$entry"
-        return PlanQuery(ids, instructions, input(ids, length), pattern, if (final) 160 else 12, final)
+        return PlanQuery(ids, instructions, input(ids, length), pattern, if (final) 192 else 12, final,
+            labels, length.takeIf { fixedHours != null || it > 1 })
     }
 
     /** LiteRT 0.16 exposes counts after prefill. Estimate before calling it, reserving
