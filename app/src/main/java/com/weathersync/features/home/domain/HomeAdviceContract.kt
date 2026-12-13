@@ -50,7 +50,7 @@ internal class InvalidHomeAdvice(
     val accepted: Suggestions = Suggestions()
 ) : IllegalArgumentException("${problem.name} ($detail)")
 
-internal const val HOME_ADVICE_VERSION = "home-advice-13"
+internal const val HOME_ADVICE_VERSION = "home-advice-14"
 
 internal class HomeAdviceContract(
     language: String,
@@ -80,7 +80,7 @@ internal class HomeAdviceContract(
         // The task descriptions are in English. When translating them, keep the
         // JSON keys stable and specify the native language for both text fields.
         if (nativeName.isNotBlank() && nativeName != languageName) {
-            append(" Write both action and reason in everyday $languageName ($nativeName). Keep only keys in English. Use only reported facts.")
+            append(" Write simple, natural $languageName ($nativeName) in both fields. Keep only the keys in English. Use one supplied observation per reason. Preserve its meaning. Omit predictions and extra conditions.")
         }
         if (weather?.storm == true && HomeTip.OUTING in tips) {
             append(" The reader is already sheltered. Both outing.action and everyday.action must explicitly mention indoors in the requested language. Keep the reader inside the same room.")
