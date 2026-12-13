@@ -15,6 +15,8 @@ Skrypt `.github/scripts/test-device-location.sh` tworzy na maszynie CI własny e
 
 Testy przeciwnych celów i tygodnia dotyczą E2B. Wariant 1B jest punktem odniesienia. Zielone zadanie pomiarowe 1B może zawierać negatywny wynik generowania. Należy odczytać status i treść odpowiedzi z raportu. Wynik testu tygodniowego dotyczy prognozy o małej liczbie profili. Nie wyznacza czasu działania dla 168 różnych wierszy.
 
+Eksperyment `replayNightWalkOnCpu` powtarza próbę spaceru, zmieniając wyłącznie zapytanie z „walking” na „walking at night”. Oczekiwany jest ten sam łagodniejszy profil, tym razem poza godzinami 07–20. Skrypt zgłasza ostrzeżenie w przypadku nietrafnego wyboru w dodatkowej próbie nocnej.
+
 Dodatkowy eksperyment `replayChangingForecastOnCpu` sprawdza wybór pory na zdjęcia we mgle. Każdy z 48 wierszy różni się od pozostałych. Mgła występuje tylko przez trzy godziny drugiego dnia. W raporcie E2B widać wybory pośrednie oraz odpowiedź końcową. Błędna rekomendacja w tym eksperymencie generuje ostrzeżenie i pozostaje w raporcie. Cztery testy z tabeli muszą przejść dla E2B.
 
 ## Pomiar na telefonie

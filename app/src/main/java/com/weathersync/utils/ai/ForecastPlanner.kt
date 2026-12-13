@@ -242,9 +242,9 @@ internal class ForecastPlanner(
                 }
             }
             append("Allowed starts: ").append(ranges(ids))
-            val daylight = ids.filter { times[it].hour in 7..20 }
-            if (daylight.isNotEmpty() && daylight.size != ids.size) {
-                append("\n07:00 to 20:00 start IDs: ").append(ranges(daylight))
+            val daytime = ids.filter { times[it].hour in 7..20 }
+            if (daytime.isNotEmpty() && daytime.size != ids.size) {
+                append("\n07:00 to 20:00 start IDs: ").append(ranges(daytime))
             }
         }
     }
@@ -321,7 +321,7 @@ internal class ForecastPlanner(
                 val band = when {
                     !mixedTimes -> ""
                     times[id].hour in 7..20 -> "daytime_"
-                    else -> "outside_"
+                    else -> "nighttime_"
                 }
                 labels["${sky}_P${chance}_${temp}_$band${clock}_id$id"] = id
             }
@@ -339,7 +339,7 @@ internal class ForecastPlanner(
             compact -> goal + "Start with the matching sky condition, P (precipitation %), temperature, HHmm, id. " +
                 "Hours is duration. Explain how the selected weather helps in one sentence in $outputLanguage. " +
                 "Preserve uncertainty. Omit amounts, times and numbers. Empty choices if unsuitable."
-            else -> "Match the requested weather. Otherwise choose a daytime start (07:00 to 20:00) with minimum precipitation chance. " +
+            else -> "Match the requested weather and time of day. Otherwise choose a daytime start (07:00 to 20:00) with minimum precipitation chance. " +
                 "Compare all hours of the activity. Hours is duration. In one sentence in $outputLanguage name a specific " +
                 "forecast factor and its practical benefit. Omit numbers and times. Empty choices if unsuitable."
         }
