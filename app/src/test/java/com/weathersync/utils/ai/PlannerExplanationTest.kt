@@ -42,16 +42,15 @@ class PlannerExplanationTest {
     }
 
     @Test fun onlySourceEventsCanBeCitedInAnyLanguage() {
-        val starts = mapOf("10:00" to 0, "11:00" to 1)
-        val evidence = mapOf(0 to "Overcast", 1 to "Fog")
+        val starts = mapOf("Overcast_during_1000" to 0, "Fog_during_1100" to 1)
         for (reason in listOf(
             "Fog makes distant landmarks harder to see.",
             "Mgła ogranicza widoczność podczas spaceru.",
             "Из-за тумана на прогулке хуже видны ориентиры."
         )) {
             fun parse(condition: String, start: String, relation: String) = planLines(
-                """{"choices":[{"start":"$start","hours":1,"activity_relative_to_weather_event":"$relation","condition":"$condition","reason":"$reason"}]}""",
-                starts, true, evidence
+                """{"choices":[{"start":"${condition}_${relation}_${start.replace(":", "")}","hours":1,"reason":"$reason"}]}""",
+                starts
             )
             assertTrue(parse("Fog", "11:00", "during").endsWith(reason))
             assertTrue(parse("Fog", "10:00", "during").isEmpty())

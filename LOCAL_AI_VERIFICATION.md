@@ -30,3 +30,7 @@ adb exec-out run-as com.weathersync.planner cat no_backup/local-ai-comparison.cs
 Test przywraca czas pobrania, aby kolejne próby korzystały z tych samych godzin. Porównuje domyślny podział z limitem 12 propozycji w grupie. Plik CSV zawiera identyfikator modelu, czas, próbkowaną pamięć PSS i status każdej próby. Próbkowanie co 200 ms może przeoczyć szczyt użycia pamięci. Raport nie zawiera współrzędnych ani tekstu zapytania. Nie publikuj plików urządzenia bez ich wcześniejszego sprawdzenia.
 
 Weryfikację ręczną przeprowadź także po odłączeniu sieci. Sprawdź widoczność lokalizacji, anulowanie generowania i usunięcie poprzedniej odpowiedzi po zmianie zapytania. Dla każdej rekomendacji oceń oddzielnie termin, zgodność każdego twierdzenia z danymi i poprawność językową.
+
+## Zgodność wyboru z prognozą
+
+Model wybiera klucz w pojedynczej odpowiedzi JSON. W krótkiej osi czasu klucz łączy zjawisko, relację czasową i godzinę. Każda kombinacja pochodzi z bieżącej prognozy. Zmiana pogody tuż za granicą dozwolonego terminu może stanowić kontekst, lecz nie daje prawa do rozpoczęcia aktywności po terminie. W dłuższej tabeli klucz podaje warunek na początku, prawdopodobieństwo opadów, temperaturę, godzinę i indeks w prognozie. Czas trwania i dopuszczalność sprawdzane są dla całego przedziału. Powiązanie klucza z rzeczywistym wierszem nie gwarantuje, że model dobrze zrozumiał intencję lub że każde słowo uzasadnienia jest poprawne.

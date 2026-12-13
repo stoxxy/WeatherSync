@@ -7,14 +7,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+
 jobs:
-  verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [device, baseline, unit, release]
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -22,38 +19,66 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Compile app and instrumentation tests
-        if: matrix.suite == 'device' || matrix.suite == 'baseline'
-        run: bash gradlew --no-daemon assembleDebug :app:assembleDebugAndroidTest
-      - name: Verify location and planner inference on Android 35
-        if: matrix.suite == 'device' || matrix.suite == 'baseline'
-        timeout-minutes: 25
-        run: bash .github/scripts/test-device-location.sh ${{ matrix.suite }}
+      - name: Compile app and Android tests once for both emulators
+        run: bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: actions/upload-artifact@v4
-        if: always() && (matrix.suite == 'device' || matrix.suite == 'baseline')
         with:
-          name: ${{ matrix.suite == 'baseline' && 'baseline-model-reports' || 'native-model-reports' }}
-          path: ${{ runner.temp }}/weather-native-model-replays/
-          if-no-files-found: ignore
+          name: WeatherSync-planner-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WeatherSync-planner-androidTest
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
       - uses: actions/cache@v4
-        if: matrix.suite == 'unit'
         with:
           path: ~/.m2/repository/org/robolectric/android-all-instrumented
           key: ${{ runner.os }}-robolectric-${{ hashFiles('gradle/libs.versions.toml', 'app/src/test/resources/robolectric.properties') }}
-      - name: Run unit tests
-        if: matrix.suite == 'unit'
-        run: bash gradlew --no-daemon testDebugUnitTest
+      - name: Run unit tests and assemble the optimized release
+        run: bash gradlew --no-daemon --continue :app:testDebugUnitTest :app:assembleRelease
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.suite == 'unit'
+        if: always()
         with:
           name: local-ai-test-reports
           path: app/build/reports/tests/
           if-no-files-found: ignore
-      - name: Build the planner with R8
-        if: matrix.suite == 'release'
-        run: bash gradlew --no-daemon :app:assembleRelease
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && matrix.suite == 'device' && hashFiles('app/build/outputs/apk/debug/*.apk') != '' }}
+
+  replay:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [device, baseline]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
           name: WeatherSync-planner-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug
+      - uses: actions/download-artifact@v4
+        with:
+          name: WeatherSync-planner-androidTest
+          path: app/build/outputs/apk/androidTest/debug
+      - name: Verify location and planner inference on Android 35
+        timeout-minutes: 25
+        run: bash .github/scripts/test-device-location.sh ${{ matrix.suite }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.suite == 'baseline' && 'baseline-model-reports' || 'native-model-reports' }}
+          path: ${{ runner.temp }}/weather-native-model-replays/
+          if-no-files-found: ignore
