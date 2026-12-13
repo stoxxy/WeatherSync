@@ -240,8 +240,10 @@ class ForecastPlannerTest {
             assertEquals(1, query.maxChoices)
             assertEquals((0..47).toList(), query.labels.values.toList())
             assertTrue(query.labels.keys.all { Regex("[A-Za-z0-9_-]+").matches(it) })
-            assertEquals(0, query.labels["Snow_grains_P10_12C_0000_id0"])
-            assertEquals(2, query.labels["Overcast_P10_12C_0200_id2"])
+            assertEquals(0, query.labels["Snow_grains_P10_12C_outside_0000_id0"])
+            assertEquals(2, query.labels["Overcast_P10_12C_outside_0200_id2"])
+            assertEquals(8, query.labels["Overcast_P10_12C_daytime_0800_id8"])
+            assertEquals(19, query.labels["Snow_grains_P10_12C_daytime_1900_id19"])
             assertTrue(query.prompt.contains("Snow grains"))
             assertTrue(query.prompt.contains("Overcast"))
             "2/1: The gentle breeze makes walking comfortable."

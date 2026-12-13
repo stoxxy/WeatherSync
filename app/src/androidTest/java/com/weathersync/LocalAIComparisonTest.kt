@@ -120,10 +120,12 @@ class LocalAIComparisonTest {
                 })
             }
         }
-        assertEquals(3, replies.count { it.startsWith("Planner starts=") })
-        assertTrue(replies[0].startsWith("Planner starts=12 final=false"))
-        assertTrue(replies[1].startsWith("Planner starts=1 final=false"))
-        assertTrue(replies.last().startsWith("Planner starts=2 final=true"))
+        val stages = replies.filter { it.startsWith("Planner starts=") }.map { it.substringBefore(" reply:") }
+        assertEquals(listOf(
+            "Planner starts=12 final=false",
+            "Planner starts=1 final=false",
+            "Planner starts=2 final=true"
+        ), stages)
         assertTrue(plan.firstStart in start..start.plusHours(12))
         val reasons = planReasons(replies.single { it.startsWith("Planner raw JSON:") })
         for (window in plan.text.split("\n\n")) {
