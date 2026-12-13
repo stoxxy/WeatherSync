@@ -253,7 +253,7 @@ internal class ForecastPlanner(
         } else {
             "Compare complete windows. Respect the request, place and time. " +
                 "For flexible outdoor plans prefer 07:00 to 20:00 with the lowest precipitation risk unless requested otherwise. " +
-                if (final) "JSON choices. Start=P%,sky,temp,HHmm,id. P means precipitation probability, never amount. $choiceCount Hours is duration. Explain suitability and likelihood of precipitation in one sentence in $outputLanguage. Omit numbers and time references. Empty list if unsuitable or unrelated."
+                if (final) "JSON choices. Start=P (precipitation %), condition, temperature, HHmm, id. $choiceCount Hours is duration. Explain how the forecast fits the activity in one sentence in $outputLanguage. Include precipitation risk. Omit amounts, times and numbers. Empty list if unsuitable or unrelated."
                 else "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
         }
         val pattern = if (final) "INVALID|NONE|$line(\\n$line){0,2}" else "INVALID|NONE|$entry"
