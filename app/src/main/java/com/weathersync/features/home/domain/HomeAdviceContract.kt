@@ -50,7 +50,7 @@ internal class InvalidHomeAdvice(
     val accepted: Suggestions = Suggestions()
 ) : IllegalArgumentException("${problem.name} ($detail)")
 
-internal const val HOME_ADVICE_VERSION = "home-advice-9"
+internal const val HOME_ADVICE_VERSION = "home-advice-10"
 
 internal class HomeAdviceContract(
     language: String,
@@ -68,14 +68,20 @@ internal class HomeAdviceContract(
     private val languageName = Locale.forLanguageTag(primaryLanguage).getDisplayLanguage(Locale.ENGLISH)
         .ifBlank { primaryLanguage }
 
+    private val nativeName = Locale.forLanguageTag(primaryLanguage).let { it.getDisplayLanguage(it) }
+
     val instructions = "Give original, practical tips in $languageName directly to the reader. " +
         "For each JSON key write action (short imperative, no punctuation) and reason " +
         "(one short sentence ending with a period explaining why this action fits the reported weather). " +
-        "Use different ideas. Only current conditions. Never invent future weather or hazards. No numbers. " +
-        "Use everyday $languageName. Base each reason only on the supplied sky, temperature, wind or time."
+        "Use different ideas. Only current conditions. Never invent future weather or hazards. No numbers."
 
     fun instructionsFor(tips: List<HomeTip>): String = buildString {
         append(instructions)
+        // The task descriptions are in English. When translating them, keep the
+        // JSON keys stable and specify the native language for both text fields.
+        if (nativeName.isNotBlank() && nativeName != languageName) {
+            append(" Write both action and reason in everyday $languageName ($nativeName). Keep only keys in English. Use only reported facts.")
+        }
         if (weather?.storm == true && HomeTip.OUTING in tips) {
             append(" The reader is already sheltered. Both outing.action and everyday.action must explicitly mention indoors in the requested language. Keep the reader inside the same room.")
         }

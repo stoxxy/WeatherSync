@@ -19,9 +19,7 @@ internal fun planSchema(starts: Map<String, Int>, hours: Int?, maxChoices: Int =
     require(maxChoices in 1..3)
     val labels = Json.encodeToString(starts.keys.toList())
     val duration = if (hours == null) """{"type":"integer"}""" else """{"type":"integer","enum":[$hours]}"""
-    // Ask for the user's goal before the start enum, in the same constrained
-    // response. This summary is diagnostic only and never authorizes filtering.
-    return """{"type":"object","properties":{"goal":{"type":"string"},"choices":{"type":"array","maxItems":$maxChoices,"items":{"type":"object","properties":{"start":{"type":"string","enum":$labels},"hours":$duration,"reason":{"type":"string"}},"required":["start","hours","reason"],"additionalProperties":false}}},"required":["goal","choices"],"additionalProperties":false}"""
+    return """{"type":"object","properties":{"choices":{"type":"array","maxItems":$maxChoices,"items":{"type":"object","properties":{"start":{"type":"string","enum":$labels},"hours":$duration,"reason":{"type":"string"}},"required":["start","hours","reason"],"additionalProperties":false}}},"required":["choices"],"additionalProperties":false}"""
 }
 
 private fun response(raw: String) = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()

@@ -262,6 +262,9 @@ class ForecastPlannerTest {
                 }
                 val q = requests.single()
                 assertEquals((0..7).toList(), q.starts)
+                assertEquals(0, q.labels["08:00"])
+                assertEquals(4, q.labels["12:00"])
+                assertEquals(q.starts, q.labels.values.toList())
                 assertTrue(q.instructions.contains("Polish (polski)"))
                 assertTrue(q.prompt.contains("08:00-12:00 Overcast, 12:00-14:00 Moderate snowfall, 14:00-16:00 Overcast"))
                 assertTrue(q.prompt.endsWith(text))
@@ -276,6 +279,16 @@ class ForecastPlannerTest {
         p.generate(listOf(listOf(0, 2, 4)), true, { now }) { q ->
             assertTrue(q.prompt.contains("00:00-01:00 Overcast, 02:00-03:00 Overcast, 04:00-05:00 Moderate snowfall"))
             assertFalse(q.prompt.contains("00:00-03:00"))
+            "0/1: The light breeze helps steady the camera."
+        }
+    }
+
+    @Test fun equalClockTimesOnDifferentDaysNeverShareALabel() = runTest {
+        val rows = List(25) { i -> row(i).copy(weatherCode = ForecastValue(if (i == 12) 73 else 3, "WMO")) }
+        val p = planner(rows, PlanConstraints(1), "Photos outdoors")
+        p.generate(p.batches(), true, { now }) { q ->
+            assertFalse(q.prompt.contains("Timeline:"))
+            assertEquals((0..24).toList(), q.labels.values.toList())
             "0/1: The light breeze helps steady the camera."
         }
     }
