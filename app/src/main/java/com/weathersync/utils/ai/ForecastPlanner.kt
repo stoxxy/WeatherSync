@@ -383,10 +383,11 @@ internal class ForecastPlanner(
                 "Hours is duration. Write one sentence in $outputLanguage explaining how this fits the request. " +
                 "Omit intensity, times and numbers. Empty choices if unsuitable."
             periodFirst ->
-                "Select one listed start. Begin with Nighttime for night requests, otherwise Daytime (07:00 to 20:00). " +
-                "Match any specific weather request. Otherwise choose the lowest precipitation percentage in that period. " +
-                "Hours is duration. Explain the practical benefit of the chosen conditions in one sentence in $outputLanguage. " +
-                "Omit numbers and times. Empty choices if unsuitable."
+                "Choose one start key. Percentages are the risk of precipitation, not suitability scores. " +
+                "Use these prefixes for ordinary outdoor activities: Daytime_lowest by default, " +
+                "Nighttime_lowest if requested at night. If all risks are equal, use the period alone. " +
+                "A requested weather condition takes priority: select its matching key even if it says highest. " +
+                "Hours is duration. Explain one benefit in $outputLanguage, without numbers or times. Empty choices if unsuitable."
             compact -> goal + "Start with the matching sky condition, P (precipitation %), temperature, HHmm, id. " +
                 "Hours is duration. Explain how the selected weather helps in one sentence in $outputLanguage. " +
                 "Preserve uncertainty. Omit amounts, times and numbers. Empty choices if unsuitable."
