@@ -76,7 +76,16 @@ class ActivityPlanningBaseRule: TestWatcher() {
     lateinit var weatherUnitsManager: WeatherUnitsManager
     lateinit var subscriptionInfoDatastore: SubscriptionInfoDatastore
 
-    fun advance(testScope: TestScope) = repeat(9999999) { testScope.advanceUntilIdle() }
+    fun advance(testScope: TestScope) {
+        repeat(2500) {
+            testScope.advanceUntilIdle()
+            val state = viewModel.uiState.value
+            if (state.generationResult == com.weathersync.utils.CustomResult.Success ||
+                state.generationResult == com.weathersync.utils.CustomResult.Error) return
+            Thread.sleep(2)
+        }
+        error("Planner did not finish in time")
+    }
     private var capturedUrl = ""
 
     fun setupViewModel(locale: Locale = Locale.US) {

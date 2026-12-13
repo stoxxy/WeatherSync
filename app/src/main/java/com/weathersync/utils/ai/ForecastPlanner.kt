@@ -61,7 +61,8 @@ internal class ForecastPlanner(
         if (starts.isEmpty()) throw NoForecastWindow()
         profiles = rows.mapIndexed { i, row ->
             if (!valid[i]) "" else with(row) {
-                val condition = weatherCodeToDescription((weatherCode.value as Number).toInt()) +
+                val condition = startSkyCode?.let { weatherCodeToDescription(it) + " @start / " }.orEmpty() +
+                    weatherCodeToDescription((weatherCode.value as Number).toInt()) +
                     if (conditionAtEnd) " @end" else ""
                 listOf(temp.number(), apparentTemp.number(), windSpeed.number(), precipProb.number(),
                     condition, humidity.number(), visibility.number(), pressure.number()).joinToString(",")
@@ -76,8 +77,11 @@ internal class ForecastPlanner(
 
     // Only equal profiles are coalesced. The hour IDs keep their original order and
     // date. For a varying two-hour window, exchanging the two values changes the input.
+    private fun includedHours(ids: List<Int>, length: Int): Set<Int> =
+        ids.flatMapTo(sortedSetOf()) { it until it + length }
+
     private fun table(ids: List<Int>, length: Int): String {
-        val included = ids.flatMap { (it until it + length).toList() }.distinct().sorted()
+        val included = includedHours(ids, length)
         val byProfile = included.groupBy { profiles[it] }
         val unit = rows.first()
         return buildString {
@@ -113,7 +117,8 @@ internal class ForecastPlanner(
         val duration = if (fixedHours != null || length > 1) length.toString() else "[1-9][0-9]{0,2}"
         val entry = "$choices/$duration"
         val line = """$entry: [^\r\n0-9:!?.。！？؟।]+[.!?。！？؟।]"""
-        val instructions = "Choose the best start for the activity across its full duration. Respect place, time and conditions. " +
+        val instructions = "Choose the best starts for the activity across its full duration. Respect place, time and conditions. " +
+            "For flexible outdoor plans prefer daytime and milder dry hours unless requested otherwise. " +
             "Use only given IDs. INVALID for unrelated input, NONE if unsuitable. " +
             if (final) "Write up to three distinct choices, best first. Each line: ID/hours: one brief sentence in the user's language explaining how the weather affects this activity. No numbers in reasons."
             else "Return just one ID/hours."
@@ -173,13 +178,14 @@ internal class ForecastPlanner(
     private fun read(raw: String, allowed: List<Int>, length: Int, final: Boolean): List<Choice> {
         if (raw.trim() == "NONE") return emptyList()
         val used = mutableSetOf<String>()
+        val supplied = includedHours(allowed, length)
         val answers = raw.trim().lines().mapNotNull { line ->
             val pair = line.substringBefore(": ").split('/')
             if (pair.size != 2) return@mapNotNull null
             val id = pair[0].toIntOrNull() ?: return@mapNotNull null
             val count = pair[1].toIntOrNull() ?: return@mapNotNull null
             if (id !in allowed || ((fixedHours != null || length > 1) && count != length) ||
-                !covered(id, count)) return@mapNotNull null
+                !covered(id, count) || (id until id + count).any { it !in supplied }) return@mapNotNull null
             val reason = line.substringAfter(": ", "").trim()
             if (final) {
                 if (!isCompletePlannerExplanation(reason, request) ||

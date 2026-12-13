@@ -129,6 +129,9 @@ class PlannerExplanationTest {
             assertFalse(claim, clear.supports(claim))
             assertTrue(claim, fog.supports(claim))
         }
+        val fogThenRain = PlannerConditions(listOf(forecast(code = 61).copy(startSkyCode = 45)))
+        assertTrue(fogThenRain.supports("Fog limits visibility when walking."))
+        assertFalse(clear.supports("Fog limits visibility when walking."))
         assertTrue(clear.supports("Good visibility helps you follow the path."))
         assertFalse(clear.supports("Strong winds can slow a cyclist."))
         assertFalse(clear.supports("Snow makes the trail slippery."))

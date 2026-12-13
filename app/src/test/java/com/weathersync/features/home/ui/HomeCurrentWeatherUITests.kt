@@ -126,7 +126,7 @@ class HomeCurrentWeatherUITests {
 
                 waitForIdle()
                 onNodeWithText(getString(R.string.request_permission)).assertIsNotDisplayed()
-                advance(this@runTest)
+                advance(this@runTest, waitForAds = true)
                 val currentWeather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
                 assertEquals(currentWeather, homeBaseRule.viewModel.uiState.value.currentWeather)
                 assertSnackbarIsNotDisplayed(snackbarScope = snackbarScope)
@@ -162,7 +162,7 @@ class HomeCurrentWeatherUITests {
 
                 waitForIdle()
                 onNodeWithText(getString(R.string.request_permission)).assertIsNotDisplayed()
-                advance(this@runTest)
+                advance(this@runTest, waitForAds = true)
                 assertEquals(null, homeBaseRule.viewModel.uiState.value.currentWeather)
                 assertSnackbarIsNotDisplayed(snackbarScope = snackbarScope)
 
@@ -200,7 +200,7 @@ class HomeCurrentWeatherUITests {
 
                 waitForIdle()
                 onNodeWithText(getString(R.string.request_permission)).assertIsNotDisplayed()
-                advance(this@runTest)
+                advance(this@runTest, waitForAds = true)
                 assertEquals(null, viewModel.uiState.value.currentWeather)
                 assertSnackbarIsNotDisplayed(snackbarScope = snackbarScope)
 
@@ -225,7 +225,7 @@ class HomeCurrentWeatherUITests {
 
                 waitForIdle()
                 onNodeWithText(getString(R.string.request_permission)).assertIsNotDisplayed()
-                advance(this@runTest)
+                advance(this@runTest, waitForAds = true)
                 val currentWeather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
                 assertEquals(currentWeather, viewModel.uiState.value.currentWeather)
                 assertSnackbarIsNotDisplayed(snackbarScope = snackbarScope)

@@ -4,6 +4,10 @@ import android.text.format.DateFormat
 import com.google.firebase.auth.FirebaseAuth
 import com.weathersync.features.activityPlanning.local.SavedForecast
 import com.weathersync.features.home.data.db.HomeContext
+import com.weathersync.features.home.data.ObservationArea
+import com.weathersync.utils.weather.DeviceLocation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningAIRepository
@@ -24,7 +28,13 @@ val activityPlanningModule = module {
         val owner = auth.currentUser?.uid
         val context = get<HomeContext>()
         val app = androidContext()
+        val location = DeviceLocation(app)
         ActivityPlanningViewModel(
+            recentArea = {
+                withContext(Dispatchers.IO) {
+                    location.recentFix()?.let { ObservationArea.from(it.latitude, it.longitude) }
+                }
+            },
             contextKey = {
                 context.token()?.let { "$it|${ZoneId.systemDefault().id}|${DateFormat.is24HourFormat(app)}" }
             },

@@ -2,6 +2,7 @@ package com.weathersync.features.activityPlanning
 
 import com.weathersync.features.activityPlanning.data.ForecastDates
 import com.weathersync.features.activityPlanning.data.OpenMeteoForecast
+import com.weathersync.features.home.data.ObservationArea
 import com.weathersync.utils.weather.WeatherLocation
 import com.weathersync.features.settings.data.SelectedWeatherUnits
 import com.weathersync.features.settings.data.WeatherUnit
@@ -63,6 +64,7 @@ class ForecastRepository(
                 }
             ),
             locality = coordinates.locality,
+            area = ObservationArea.from(coordinates.lat, coordinates.lon),
             displayZone = timezone.id
         )
     }

@@ -380,6 +380,7 @@ fun ActivityPlanningScreenContent(
                 constraintInput = uiState.constraintInput,
                 canCancel = uiState.canCancel,
                 retrySave = uiState.retrySave,
+                useSaved = uiState.useSaved,
                 liveSource = uiState.outputSource?.takeUnless { uiState.useSaved },
                 output = output,
                 onIntent = onIntent

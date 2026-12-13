@@ -1,0 +1,137 @@
+package com.weathersync.utils.ai
+
+import com.weathersync.features.activityPlanning.data.Forecast
+import com.weathersync.features.activityPlanning.data.ForecastValue
+import com.weathersync.features.activityPlanning.data.SingleForecast
+import com.weathersync.features.activityPlanning.domain.PlanConstraints
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalDateTime
+import kotlin.test.assertFailsWith
+
+class ForecastPlannerTest {
+    private val start = LocalDateTime.parse("2026-12-14T00:00")
+    private val now = start.minusMinutes(30)
+    private val reason = "The gentle breeze makes cycling comfortable."
+    private val request = "Cycling for 2 hours, wind below 10 km/h throughout."
+
+    private fun row(i: Int, speed: Double = 8.0, unit: String = "km/h", feels: Double = 11.0) =
+        SingleForecast(
+            ForecastValue(start.plusHours(i.toLong()).toString(), "iso8601"),
+            ForecastValue(12.0, "°C"), ForecastValue(60.0, "%"), ForecastValue(feels, "°C"),
+            ForecastValue(speed, unit), ForecastValue(10.0, "%"), ForecastValue(3, "wmo code"),
+            ForecastValue(10000.0, "m"), ForecastValue(1010.0, "hPa")
+        )
+
+    private fun planner(rows: List<SingleForecast>, limits: PlanConstraints = PlanConstraints(),
+                        text: String = request) = ForecastPlanner(
+        text, Forecast(rows, if (rows.size > 48) 7 else 2, "Wrocław, Poland"), now, limits)
+
+    @Test fun onlyFeasiblePairReachesModelAtAll214Offsets() = runTest {
+        var count = 0
+        for (size in listOf(48, 168)) for (k in 0 until size - 1) {
+            val rows = List(size) { i -> row(i, if (i in k..k + 1) 8.0 else 20.0) }
+            val typed = planner(rows, PlanConstraints(2, 10.0))
+            val all = planner(rows)
+            // Free text does not authorize deleting inconvenient hours. Model quality
+            // is measured independently. Here we only inspect its full candidate set.
+            assertEquals((0 until size - 1).toList(), all.batches().flatten())
+            var calls = 0
+            val result = typed.generate(typed.batches(), true, { now }) { query ->
+                calls++
+                assertTrue(query.final)
+                assertEquals(listOf(k), query.starts)
+                assertTrue(query.prompt.contains("8,10,Overcast"))
+                assertFalse(query.prompt.contains("20,10,Overcast"))
+                "$k/2: $reason".also { assertTrue(Regex(query.pattern).matches(it)) }
+            }
+            assertEquals(1, calls)
+            assertTrue(result.endsWith(reason))
+            count++
+        }
+        assertEquals(214, count)
+    }
+
+    @Test fun limitsApplyToEveryHourAndUseConvertedUnits() {
+        val limits = PlanConstraints(2, 10.0)
+        val calm = row(0, 2.0, "m/s")
+        assertFailsWith<NoForecastWindow> { planner(listOf(calm, row(1, 3.0, "m/s")), limits) }
+        assertFailsWith<NoForecastWindow> { planner(listOf(row(0), row(1, 10.0)), limits) }
+        assertFailsWith<NoForecastWindow> { planner(listOf(row(0), row(2)), limits) }
+        assertFailsWith<NoForecastWindow> { planner(listOf(row(0), row(1, Double.NaN)), limits) }
+        assertFailsWith<NoForecastWindow> { planner(listOf(row(0)), limits) }
+        assertEquals(listOf(0), planner(listOf(calm, row(1, 2.5, "m/s")), limits, "自転車").batches().single())
+    }
+
+    @Test fun orderAndApparentTemperatureSurviveCompression() = runTest {
+        suspend fun input(rows: List<SingleForecast>): String {
+            val planner = planner(rows, PlanConstraints(2), "Cycling, lighter wind first")
+            var prompt = ""
+            val result = planner.generate(planner.batches(), true, { now }) {
+                prompt = it.prompt
+                "0/2: The breeze affects your effort when cycling."
+            }
+            assertTrue(result.contains("8.0–20.0 km/h"))
+            return prompt
+        }
+        val original = input(listOf(row(0), row(1, 20.0)))
+        assertNotEquals(original, input(listOf(row(0, 20.0), row(1))))
+        assertNotEquals(original, input(listOf(row(0, feels = 6.0), row(1, 20.0))))
+    }
+
+    @Test fun unrecognizedLanguageCanReturnDurationWithoutInterpreterCall() = runTest {
+        val p = planner(List(4) { row(it) }, text = "Paseo en bicicleta durante 2 horas")
+        var calls = 0
+        val answer = p.generate(p.batches(), true, { now }) { query ->
+            calls++
+            assertTrue(query.prompt.contains("durante 2 horas"))
+            "0/2: El viento suave facilita el paseo en bicicleta."
+        }
+        assertEquals(1, calls)
+        assertTrue(answer.contains("00:00 – 2026-12-14 02:00"))
+    }
+
+    @Test fun rejectsInventedPastIncompleteAndUnverifiedChoices() = runTest {
+        val p = planner(List(3) { row(it) }, PlanConstraints(2, 10.0))
+        for (raw in listOf("0/1: $reason", "2/2: $reason", "9/2: $reason", "0/2: Cold",
+            "NONE", "0/2: A thunderstorm makes riding a poor choice.")) {
+            assertFailsWith<NoModelSuggestion> { p.generate(p.batches(), true, { now }) { raw } }
+        }
+        assertFailsWith<NoModelSuggestion> {
+            p.generate(p.batches(), true, { start.plusMinutes(1) }) { "0/2: $reason" }
+        }
+    }
+
+    @Test fun allStartsAcrossWeeklyBatchesHaveTheirLastHour() = runTest {
+        val rows = List(168) { row(it, feels = it / 10.0) }
+        val p = planner(rows, PlanConstraints(2), "cycling")
+        val batches = p.batches()
+        assertTrue(batches.size > 1)
+        assertEquals((0..166).toList(), batches.flatten())
+        var seen = 0
+        val result = p.generate(batches, true, { now }) { query ->
+            if (seen < batches.size) {
+                val last = batches[seen++].last()
+                val value = ((last + 1) / 10.0).toString().removeSuffix(".0")
+                assertTrue(query.prompt.contains("12,$value,8,10,Overcast"))
+                assertEquals(last, query.starts.last())
+            }
+            val id = query.starts.first()
+            if (query.final) "$id/2: $reason" else "$id/2"
+        }
+        assertEquals(batches.size, seen)
+        assertTrue(result.endsWith(reason))
+    }
+
+    @Test fun twoRecurringProfilesFitTogetherAndBothReachGemma() = runTest {
+        val rows = List(48) { i -> row(i).copy(weatherCode = ForecastValue(if (i % 3 == 2) 3 else 77, "WMO")) }
+        val p = planner(rows, text = "walking")
+        assertEquals((0..47).toList(), p.batches().single())
+        p.generate(p.batches(), true, { now }) { query ->
+            assertTrue(query.prompt.contains("Snow grains"))
+            assertTrue(query.prompt.contains("Overcast"))
+            "2/1: The gentle breeze makes walking comfortable."
+        }
+    }
+}
