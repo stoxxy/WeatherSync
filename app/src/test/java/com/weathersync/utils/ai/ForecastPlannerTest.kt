@@ -185,8 +185,8 @@ class ForecastPlannerTest {
         p.generate(p.batches(), true, { now }) { query ->
             assertEquals((0..47).toList(), query.labels.values.toList())
             assertTrue(query.labels.keys.all { Regex("[A-Za-z0-9_-]+").matches(it) })
-            assertEquals(0, query.labels["Snow_grains_12C_0000_id0"])
-            assertEquals(2, query.labels["Overcast_12C_0200_id2"])
+            assertEquals(0, query.labels["P10_Snow_grains_12C_0000_id0"])
+            assertEquals(2, query.labels["P10_Overcast_12C_0200_id2"])
             assertTrue(query.prompt.contains("Snow grains"))
             assertTrue(query.prompt.contains("Overcast"))
             "2/1: The gentle breeze makes walking comfortable."

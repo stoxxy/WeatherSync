@@ -95,7 +95,10 @@ check_model_case() {
     local failed=0
     printf '\nModel: %s; case: %s\n' "$model_name" "$method" | tee "$output" || return 2
     "${adb[@]}" logcat -c || return 2
-    timeout --signal=TERM --kill-after=15s 300s "${adb[@]}" shell am instrument -w -e "$flag" true \
+    # Home replays five separate observations. Retain the single-case timeout for the planner.
+    local budget=300s
+    if [[ "$method" == replayHomeWeatherCasesOnCpu ]]; then budget=510s; fi
+    timeout --signal=TERM --kill-after=15s "$budget" "${adb[@]}" shell am instrument -w -e "$flag" true \
         -e class "com.weathersync.LocalAIComparisonTest#$method" \
         com.weathersync.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee -a "$output" || failed=$?
     # Keep model timing and memory counters, excluding other SDK logs and app data.
@@ -153,25 +156,31 @@ replay_model() {
 # Gemma 3 is a public redistribution under the Gemma terms listed in its model card.
 # Gemma 4 uses the official LiteRT community export. SHA-256 pins both test fixtures.
 failed=0
-baseline_status=0
-replay_model gemma-3-1b-it \
-    'https://huggingface.co/cuesetac/gemma-3-1b-it-litertlm/resolve/main/Gemma3-1B-IT_multi-prefill-seq_q4_ekv4096.litertlm' \
-    1325ae366d31950f137c9c357b9fa89448b176d76998180c08ceaca78bba98be 584417280 || baseline_status=$?
-printf 'Observational baseline exit status: %s (0 passed, 1 generation failed, 2 infrastructure failed)\n' \
-    "$baseline_status" | tee -a "$replay_dir/gemma-3-1b-it-model.txt"
-if (( baseline_status == 1 )); then
-    echo '::notice title=Gemma 3 observational baseline::Generation checks failed. The negative result and model replies are preserved in native-model-reports.'
-elif (( baseline_status != 0 )); then
-    echo '::error title=Gemma 3 baseline infrastructure::The baseline could not be provisioned or verified. This is a CI failure.'
-    failed=1
+suite=${1:-all}
+[[ "$suite" == baseline || "$suite" == device || "$suite" == all ]] || exit 2
+if [[ "$suite" != device ]]; then
+    baseline_status=0
+    replay_model gemma-3-1b-it \
+        'https://huggingface.co/cuesetac/gemma-3-1b-it-litertlm/resolve/main/Gemma3-1B-IT_multi-prefill-seq_q4_ekv4096.litertlm' \
+        1325ae366d31950f137c9c357b9fa89448b176d76998180c08ceaca78bba98be 584417280 || baseline_status=$?
+    printf 'Observational baseline exit status: %s (0 passed, 1 generation failed, 2 infrastructure failed)\n' \
+        "$baseline_status" | tee -a "$replay_dir/gemma-3-1b-it-model.txt"
+    if (( baseline_status == 1 )); then
+        echo '::notice title=Gemma 3 observational baseline::Generation checks failed. The negative result and model replies are preserved in the baseline report.'
+    elif (( baseline_status != 0 )); then
+        echo '::error title=Gemma 3 baseline infrastructure::The baseline could not be provisioned or verified. This is a CI failure.'
+        failed=1
+    fi
 fi
-recommended_status=0
-replay_model gemma-4-e2b-it \
-    'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm' \
-    181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c 2588147712 || recommended_status=$?
-printf 'E2B gating exit status: %s (0 passed, 1 generation failed, 2 infrastructure failed)\n' \
-    "$recommended_status" | tee -a "$replay_dir/gemma-4-e2b-it-model.txt"
-if (( recommended_status != 0 )); then
-    failed=1
+if [[ "$suite" != baseline ]]; then
+    recommended_status=0
+    replay_model gemma-4-e2b-it \
+        'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm' \
+        181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c 2588147712 || recommended_status=$?
+    printf 'E2B gating exit status: %s (0 passed, 1 generation failed, 2 infrastructure failed)\n' \
+        "$recommended_status" | tee -a "$replay_dir/gemma-4-e2b-it-model.txt"
+    if (( recommended_status != 0 )); then
+        failed=1
+    fi
 fi
 exit "$failed"
