@@ -66,9 +66,9 @@ internal class LocalWeatherAI(
                 currentCoroutineContext().ensureActive()
                 val raw = if (query.final) {
                     val json = engine.answer(query.instructions, query.prompt, query.outputTokens,
-                        ResponseFormat.json(planSchema(query.starts)), allowEmpty = true)
+                        ResponseFormat.json(planSchema(query.labels, query.fixedDuration)), allowEmpty = true)
                     replayOutput?.invoke("Planner raw JSON:\n$json")
-                    planLines(json)
+                    planLines(json, query.labels)
                 } else {
                     engine.answer(query.instructions, query.prompt, query.outputTokens,
                         ResponseFormat.regex(query.pattern), allowEmpty = true)
