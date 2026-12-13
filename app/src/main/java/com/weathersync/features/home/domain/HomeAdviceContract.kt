@@ -50,7 +50,7 @@ internal class InvalidHomeAdvice(
     val accepted: Suggestions = Suggestions()
 ) : IllegalArgumentException("${problem.name} ($detail)")
 
-internal const val HOME_ADVICE_VERSION = "home-advice-10"
+internal const val HOME_ADVICE_VERSION = "home-advice-11"
 
 internal class HomeAdviceContract(
     language: String,
@@ -73,7 +73,8 @@ internal class HomeAdviceContract(
     val instructions = "Give original, practical tips in $languageName directly to the reader. " +
         "For each JSON key write action (short imperative, no punctuation) and reason " +
         "(one short sentence ending with a period explaining why this action fits the reported weather). " +
-        "Use different ideas. Only current conditions. Never invent future weather or hazards. No numbers."
+        "Use different actions. You may reuse a reported fact. Link each action to one observation and its direct effect on comfort. " +
+        "Unreported conditions are unknown. Do not infer other conditions from the sky, invent hazards or predict changes. No numbers."
 
     fun instructionsFor(tips: List<HomeTip>): String = buildString {
         append(instructions)
