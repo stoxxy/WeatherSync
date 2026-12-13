@@ -10,6 +10,7 @@ import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.data.ForecastValue
 import com.weathersync.features.activityPlanning.data.SingleForecast
 import com.weathersync.features.activityPlanning.data.toForecast
+import com.weathersync.features.activityPlanning.domain.PlanConstraints
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.domain.HomeAIRepository
@@ -88,6 +89,42 @@ class LocalAIComparisonTest {
         for (item in selected) {
             assertTrue("The time and measurements must come from the supplied forecast", item.substringBefore('\n') in allowed)
             assertTrue("Expected a complete explanation", isCompletePlannerExplanation(item.substringAfter('\n', ""), "walking"))
+        }
+    }
+
+    /** A single-batch replay cannot exercise the native numeric selector. */
+    @Test fun replaySplitForecastOnCpu() {
+        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("splitReplay") == "true")
+        val now = LocalDateTime.of(2026, 12, 14, 6, 30)
+        val start = now.plusMinutes(30)
+        val rows = List(14) { i ->
+            SingleForecast(
+                ForecastValue(start.plusHours(i.toLong()).toString(), "iso8601"),
+                ForecastValue(18.0, "°C"), ForecastValue(65.0, "%"), ForecastValue(17.0, "°C"),
+                ForecastValue(8.0, "km/h"), ForecastValue(5.0, "%"), ForecastValue(1, "WMO"),
+                ForecastValue(10000.0, "m"), ForecastValue(1010.0, "hPa")
+            )
+        }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ai = LocalWeatherAI(LocalPlannerStore(instrumentation.targetContext), { now }, multipass = true)
+        val replies = mutableListOf<String>()
+        val plan = runBlocking {
+            ai.plan("Cycling for two hours", Forecast(rows, 2, "Wrocław, Poland"), true, PlanConstraints(2, 10.0)) {
+                replies += it
+                instrumentation.sendStatus(2, Bundle().apply {
+                    putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$it\n")
+                })
+            }
+        }
+        assertEquals(3, replies.size)
+        assertTrue(replies[0].startsWith("Planner starts=12 final=false"))
+        assertTrue(replies[1].startsWith("Planner starts=1 final=false"))
+        assertTrue(replies.last().startsWith("Planner starts=2 final=true"))
+        assertTrue(plan.firstStart in start..start.plusHours(12))
+        val reasons = replies.last().substringAfter("reply:\n").lines().map { it.substringAfter(": ", "").trim() }
+        for (window in plan.text.split("\n\n")) {
+            assertTrue(window.substringAfter('\n') in reasons)
+            assertTrue(window.substringBefore('\n').endsWith(" · 18.0 °C · 8.0 km/h · 5.0%"))
         }
     }
 

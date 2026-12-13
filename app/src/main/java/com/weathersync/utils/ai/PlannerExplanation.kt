@@ -29,7 +29,7 @@ internal fun isCompletePlannerExplanation(reason: String, activity: String): Boo
     val normalized = normalizedExplanation(sentence)
     if (normalized == normalizedExplanation(activity) || normalized in forecastLabels ||
         normalized in explanationInstructions) return false
-    return explanationWords.findAll(sentence).count() >= 4 || (sentence.count(Char::isLetter) >= 12 && sentence.count(Char::isWhitespace) <= 2)
+    return explanationWords.findAll(sentence).count() >= 4 || sentence.count { Character.getType(it) == Character.OTHER_LETTER.toInt() } >= 8
 }
 
 internal fun SingleForecast.adviceWeather(): AdviceWeather? {
@@ -100,34 +100,6 @@ internal class PlannerConditions(window: List<SingleForecast>) {
     private val lightWind = known && weather.all { it.windKmh < 20.0 }
     private val cold = known && weather.all { it.celsius < 10 }
     private val warm = known && weather.all { it.celsius >= 25 }
-
-    // Give equal windows different questions, not prewritten responses. All the
-    // measurements remain in the prompt so the model can weigh the whole window.
-    private val topics = buildList {
-        if (foggy || window.any { (it.visibilityMetres() ?: Double.MAX_VALUE) < 1000 }) add("visibility")
-        if (weather.any { it.wet }) add("the forecast precipitation")
-        add(when {
-            cold -> "the cold air"
-            warm -> "the warm air"
-            else -> "air temperature"
-        })
-        add(if (lightWind) "the light wind" else "wind speed")
-        add("the forecast sky conditions")
-    }
-
-    fun instructions(index: Int, repairing: Boolean): String {
-        val offset = if (repairing) 1 else 0
-        val topic = topics[(index + offset) % topics.size]
-        return buildString {
-            if (repairing) append("Use a different reason. ")
-            append("In the language of the activity, write one short sentence explaining how ")
-            append(topic)
-            append(" affects this specific activity. Use only the forecast facts. ")
-            if (clearVisibility) append("Visibility is good. ")
-            if (lightWind) append("Wind is weak. ")
-            append("No comparisons, extra hazards, measurements, numbers, dates or times.")
-        }
-    }
 
     fun supports(reason: String): Boolean {
         val text = normalizedExplanation(reason)

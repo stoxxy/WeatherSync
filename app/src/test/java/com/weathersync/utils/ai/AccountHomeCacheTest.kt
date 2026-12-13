@@ -25,6 +25,31 @@ class AccountHomeCacheTest {
         assertFalse(HomeContext.adviceGeneratorChanged(owner, "unknown", previous))
     }
 
+    @Test fun conversionPreservesGeneratorChangeAndCannotReplaceANewerObservation() = runTest {
+        val dao = object : HomeSnapshotDao {
+            var row: HomeSnapshot? = null
+            override suspend fun get(owner: String) = row?.takeIf { it.owner == owner }
+            override suspend fun put(snapshot: HomeSnapshot) { row = snapshot }
+        }
+        var token = HomeContext.key("A", "v", "en", 0, "old")
+        val previous = AccountHomeCache(dao, "A") { token }
+        val original = CurrentWeather(locality = "Wrocław", tempUnit = "°F", windSpeedUnit = "km/h",
+            temp = 68.0, windSpeed = 24.14, weatherCode = 3, time = "2026-12-13T10:00")
+        val converted = original.copy(tempUnit = "°C", temp = 20.0, windSpeedUnit = "mi/h", windSpeed = 15.0)
+        val oldAdvice = Suggestions(whatToBring = listOf("Old advice"))
+        previous.saveSnapshot(original, oldAdvice)
+        token = HomeContext.key("A", "v", "en", 1, "new")
+        val cache = AccountHomeCache(dao, "A") { token }
+        assertFalse(previous.replaceObservationUnits(original, converted))
+        assertTrue(cache.replaceObservationUnits(original, converted))
+        assertEquals(CachedHome(converted, null, adviceGeneratorChanged = true), cache.readSnapshot())
+        val newer = original.copy(windSpeed = 24.13) // Same rounded mph, different source observation.
+        cache.saveObservation(newer)
+        assertFalse(cache.replaceObservationUnits(original, converted))
+        cache.saveSnapshot(converted, oldAdvice)
+        assertEquals(CachedHome(newer, null), cache.readSnapshot())
+    }
+
     @Test fun accountModelAndLocaleChangesInvalidateSuggestions() = runTest {
         val records = mutableMapOf<String, HomeSnapshot>()
         val dao = object : HomeSnapshotDao {

@@ -8,6 +8,7 @@ import com.weathersync.common.auth.userId
 import com.weathersync.common.utils.mockLimitManagerFirestore
 import com.weathersync.common.utils.mockSubscriptionManager
 import com.weathersync.common.weather.fetchedWeatherUnits
+import com.weathersync.common.weather.mockEngine
 import com.weathersync.features.home.HomeBaseRule
 import com.weathersync.features.home.data.Suggestions
 import com.weathersync.features.home.data.db.AccountHomeCache
@@ -27,6 +28,7 @@ import com.weathersync.utils.ai.AIClient
 import com.weathersync.utils.ai.AIClientProvider
 import com.weathersync.utils.weather.limits.GenerationType
 import com.weathersync.utils.weather.limits.LimitManager
+import io.ktor.http.HttpStatusCode
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -50,6 +52,9 @@ class HomeModelReplacementTests {
 
     @Test fun replacementWithinCooldownUsesFreshObservationOnce() = checkReplacement(fresh = true)
 
+    @Test fun replacingModelAndChangingUnitsWithinCooldownStillGeneratesOnlyOnce() =
+        checkReplacement(fresh = true, changeUnits = true)
+
     @Test fun replacementWithExpiredObservationFetchesWeatherBeforeInference() = checkReplacement(fresh = false)
 
     @Test fun previousAdviceContractRegeneratesOnceWithSameInstalledModel() = checkReplacement(
@@ -58,12 +63,15 @@ class HomeModelReplacementTests {
 
     private fun checkReplacement(
         fresh: Boolean,
+        changeUnits: Boolean = false,
         previousVersion: String = HOME_ADVICE_VERSION,
         currentModel: String = "2588147712-200"
     ) = runTest {
         val now = LocalDateTime.now(home.testClock)
         val saved = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
             .copy(time = now.minusMinutes(if (fresh) 15L else 121L).toString())
+        val original = if (changeUnits) saved.copy(tempUnit = "°F", temp = 68.0,
+            windSpeedUnit = "km/h", windSpeed = 24.14) else saved
         val latest = saved.copy(time = now.toString(), temp = 5.0)
         val dao = object : HomeSnapshotDao {
             var row: HomeSnapshot? = null
@@ -71,8 +79,8 @@ class HomeModelReplacementTests {
             override suspend fun put(snapshot: HomeSnapshot) { row = snapshot }
         }
         var key = HomeContext.key(userId, previousVersion, "en", 0, "584417280-100")
-        AccountHomeCache(dao, userId) { key }.saveSnapshot(saved, Suggestions(whatToBring = listOf("Old tip")))
-        key = HomeContext.key(userId, HOME_ADVICE_VERSION, "en", 0, currentModel)
+        AccountHomeCache(dao, userId) { key }.saveSnapshot(original, Suggestions(whatToBring = listOf("Old tip")))
+        key = HomeContext.key(userId, HOME_ADVICE_VERSION, "en", if (changeUnits) 1L else 0L, currentModel)
         val cache = AccountHomeCache(dao, userId) { key }
         assertNull(cache.getSuggestions())
         assertTrue(requireNotNull(cache.readSnapshot()).adviceGeneratorChanged)
@@ -83,7 +91,11 @@ class HomeModelReplacementTests {
         val firestore = mockLimitManagerFirestore(listOf(Timestamp(serverNow)), null)
         val limits = LimitManager(mockAuth(), firestore, cache, home.weatherUpdater, time)
         val weather = mockk<CurrentWeatherRepository>()
-        coEvery { weather.getCurrentWeather(true) } returns saved
+        val cachedWeather = CurrentWeatherRepository(
+            mockEngine(HttpStatusCode.OK, getMockedWeather(fetchedWeatherUnits)),
+            mockk(), cache, home.weatherUnitsManager
+        )
+        coEvery { weather.getCurrentWeather(true) } coAnswers { cachedWeather.getCurrentWeather(true) }
         coEvery { weather.getCurrentWeather(false) } coAnswers {
             cache.saveObservation(latest)
             latest
@@ -105,7 +117,9 @@ class HomeModelReplacementTests {
         assertEquals(expected, first.currentWeather)
         assertEquals(home.testSuggestions, first.suggestions)
         assertFalse(requireNotNull(cache.readSnapshot()).adviceGeneratorChanged)
-        assertEquals(home.testSuggestions, openHome().uiState.value.suggestions)
+        val reopened = openHome().uiState.value
+        assertEquals(expected, reopened.currentWeather)
+        assertEquals(home.testSuggestions, reopened.suggestions)
         coVerify(exactly = 1) { weather.getCurrentWeather(fresh) }
         coVerify(exactly = 0) { weather.getCurrentWeather(!fresh) }
         coVerify(exactly = 1) { model.generate(any()) }

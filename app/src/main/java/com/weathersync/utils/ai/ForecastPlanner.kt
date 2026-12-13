@@ -1,16 +1,16 @@
 package com.weathersync.utils.ai
 
-import com.weathersync.features.activityPlanning.domain.PlanAnswer
 import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.data.ForecastValue
 import com.weathersync.features.activityPlanning.data.SingleForecast
+import com.weathersync.features.activityPlanning.domain.PlanAnswer
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
+import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.weathersync.utils.weather.weatherCodeToDescription
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 internal class InvalidPlannerActivity : IllegalArgumentException()
 internal class ConfirmPlanDuration : IllegalArgumentException()
@@ -49,7 +49,7 @@ internal class ForecastPlanner(
         } == true && row.visibilityMetres() != null
     }
     private val starts: List<Int>
-    private val profiles: List<String>
+    private val profiles: List<List<String>>
 
     init {
         require(request.isNotBlank())
@@ -63,12 +63,12 @@ internal class ForecastPlanner(
         starts = requestedHours(request, now, times).filter { covered(it, hours) }
         if (starts.isEmpty()) throw NoForecastWindow()
         profiles = rows.mapIndexed { i, row ->
-            if (!valid[i]) "" else with(row) {
+            if (!valid[i]) emptyList() else with(row) {
                 val condition = startSkyCode?.let { weatherCodeToDescription(it) + " @start / " }.orEmpty() +
                     weatherCodeToDescription((weatherCode.value as Number).toInt()) +
                     if (conditionAtEnd) " @end" else ""
                 listOf(temp.number(), apparentTemp.number(), windSpeed.number(), precipProb.number(),
-                    condition, humidity.number(), visibility.number(), pressure.number()).joinToString(",")
+                    condition, humidity.number(), visibility.number(), pressure.number())
             }
         }
     }
@@ -99,9 +99,21 @@ internal class ForecastPlanner(
                     previous = id
                 }
             }
-            append("\nIDs: temp & feels ${unit.temp.unit},wind ${unit.windSpeed.unit},precip %,condition,humidity %,visibility ${unit.visibility.unit},pressure ${unit.pressure.unit}\n")
+            val columns = listOf("temp ${unit.temp.unit}", "feels ${unit.temp.unit}",
+                "wind ${unit.windSpeed.unit}", "precip %", "condition", "humidity %",
+                "visibility ${unit.visibility.unit}", "pressure ${unit.pressure.unit}")
+            // Across many distinct profiles avoid paying for constant values in every
+            // hourly row. No rounding, averaging, or selection by activity takes place.
+            val first = byProfile.keys.first()
+            val (fixed, variable) = columns.indices.partition { column ->
+                byProfile.size >= 4 && byProfile.keys.all { it[column] == first[column] }
+            }
+            if (fixed.isNotEmpty()) {
+                append("\nAll hours: ").append(fixed.joinToString(", ") { "${columns[it]}=${first[it]}" })
+            }
+            append("\nIDs: ").append(variable.joinToString(",") { columns[it] }).append('\n')
             for ((profile, occurrences) in byProfile) {
-                append(ranges(occurrences)).append(": ").append(profile).append('\n')
+                append(ranges(occurrences)).append(": ").append(variable.joinToString(",") { profile[it] }).append('\n')
             }
             append("Allowed starts: ").append(ranges(ids))
         }
@@ -151,7 +163,7 @@ internal class ForecastPlanner(
                 }
             }
         }
-        return cost + q.outputTokens + 112 <= 1024
+        return cost + q.outputTokens + 112 <= LocalPlannerStore.MODEL_CONTEXT_TOKENS
     }
 
     // Find a fitting prefix. More than one call is needed only for a long input or
@@ -198,7 +210,7 @@ internal class ForecastPlanner(
             if (final) {
                 if (!isCompletePlannerExplanation(reason, request) ||
                     !PlannerConditions(rows.subList(id, id + count)).supports(reason) ||
-                    !used.add(reason.lowercase(Locale.ROOT))) return@mapNotNull null
+                    !used.add(normalizedExplanation(reason))) return@mapNotNull null
             }
             Choice(id, count, reason)
         }.distinctBy { it.id }

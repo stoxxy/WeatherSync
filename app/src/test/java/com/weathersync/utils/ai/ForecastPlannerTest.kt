@@ -110,6 +110,17 @@ class ForecastPlannerTest {
         }
     }
 
+    @Test fun twoDaysVaryingOnlyInOneColumnFitWithoutASecondCall() = runTest {
+        val p = planner(List(48) { row(it, feels = it / 10.0) }, PlanConstraints(2), "cycling")
+        assertEquals((0..46).toList(), p.batches().single())
+        p.generate(p.batches(), true, { now }) {
+            assertTrue(it.final)
+            assertTrue(it.prompt.contains("47: 4.7"))
+            assertTrue(it.prompt.contains("wind km/h=8"))
+            "0/2: $reason"
+        }
+    }
+
     @Test fun allStartsAcrossWeeklyBatchesHaveTheirLastHour() = runTest {
         val rows = List(168) { row(it, feels = it / 10.0) }
         val p = planner(rows, PlanConstraints(2), "cycling")
@@ -121,7 +132,12 @@ class ForecastPlannerTest {
             if (seen < batches.size) {
                 val last = batches[seen++].last()
                 val value = ((last + 1) / 10.0).toString().removeSuffix(".0")
-                assertTrue(query.prompt.contains("12,$value,8,10,Overcast"))
+                val expected = if (query.starts.size + 1 >= 4) {
+                    assertTrue(query.prompt.contains("wind km/h=8"))
+                    assertTrue(query.prompt.contains("condition=Overcast"))
+                    value
+                } else "12,$value,8,10,Overcast,60,10000,1010"
+                assertTrue(query.prompt.lines().contains("${last + 1}: $expected"))
                 assertEquals(last, query.starts.last())
             }
             val id = query.starts.first()

@@ -153,6 +153,9 @@ class ActivityPlanningViewModelTests {
                         forecast = any()) }
                     coVerify(inverse = isLimitReached) { recordTimestamp(any()) }
                 }
+                coVerify(exactly = if (isLimitReached) 0 else 1) {
+                    adPreferences.setShowInterstitialAd(!isSubscribed)
+                }
                 // verify that PLAN_ACTIVITIES was logged if the limit was not reached
                 testHelper.verifyAnalyticsEvent(FirebaseEvent.PLAN_ACTIVITIES, isLimitReached)
                 // verify that ACTIVITY_PLANNING_LIMIT was logged if the limit was reached (when isLimitReached is true, it would result

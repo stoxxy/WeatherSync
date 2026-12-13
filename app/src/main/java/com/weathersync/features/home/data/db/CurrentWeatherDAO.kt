@@ -21,6 +21,13 @@ interface CurrentWeatherDAO : HomeCache {
     override suspend fun getSuggestions(): Suggestions?
 
     @androidx.room.Transaction
+    override suspend fun replaceObservationUnits(expected: CurrentWeather, converted: CurrentWeather): Boolean {
+        if (getWeather() != expected) return false
+        insertWeather(converted)
+        return true
+    }
+
+    @androidx.room.Transaction
     override suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions) {
         insertWeather(weather)
         insertSuggestions(suggestions)

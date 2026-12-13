@@ -10,7 +10,7 @@ import kotlin.test.assertFailsWith
 class PlannerExplanationTest {
     @Test fun rejectsActivityWeatherAndInstructionLabels() {
         for (reason in listOf(
-            "Walking", "Walking.", "Snow grains", "Snow grains.",
+            "Walking", "Walking.", "Uncharacteristically.", "Snow grains", "Snow grains.",
             "Thunderstorm with slight hail.",
             "Short qualitative reason in the request language.",
             "Dry weather makes walking more comfortable"
@@ -160,8 +160,9 @@ class PlannerExplanationTest {
 
     @Test fun generatedReasonsUseDifferentTopicsAndOneRepairForDuplicates() = runTest {
         val window = PlannerConditions(listOf(forecast()))
-        assertEquals(3, (0..2).map { window.instructions(it, false) }.distinct().size)
-        assertNotEquals(window.instructions(0, false), window.instructions(0, true))
+        val legacy = LegacyExplanationPrompt(listOf(forecast()))
+        assertEquals(3, (0..2).map { legacy.instructions(it, false) }.distinct().size)
+        assertNotEquals(legacy.instructions(0, false), legacy.instructions(0, true))
         val calls = mutableListOf<Pair<Int, Boolean>>()
         val first = "Cool air can make stops chilly."
         val second = "Light winds make cycling easier."

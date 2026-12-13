@@ -55,6 +55,7 @@ data class CachedHome(
 
 interface HomeCache {
     suspend fun saveObservation(weather: CurrentWeather) {}
+    suspend fun replaceObservationUnits(expected: CurrentWeather, converted: CurrentWeather): Boolean
     suspend fun getWeather(): CurrentWeather?
     suspend fun getSuggestions(): Suggestions?
     suspend fun readSnapshot(): CachedHome?
@@ -80,6 +81,16 @@ interface HomeSnapshotDao {
     suspend fun updateObservation(observation: HomeSnapshot) {
         val previous = get(observation.owner)
         if (previous?.weather != observation.weather || previous.contextKey != observation.contextKey) put(observation)
+    }
+
+    // Preserve the generator key and advice until the new model actually succeeds.
+    // Compare the original values before rounding, since two observations may round alike.
+    @androidx.room.Transaction
+    suspend fun replaceObservationUnits(owner: String, expected: String, converted: String): Boolean {
+        val existing = get(owner) ?: return false
+        if (existing.weather != expected) return false
+        put(existing.copy(weather = converted))
+        return true
     }
 
     // Inference can outlive a different Home instance's weather fetch. Test and replace in
@@ -121,6 +132,11 @@ internal class AccountHomeCache(
     override suspend fun saveObservation(weather: CurrentWeather) {
         if (owner == null || originalKey == null || originalKey != contextKey()) return
         dao.updateObservation(HomeSnapshot(owner, originalKey, Json.encodeToString(weather), ""))
+    }
+
+    override suspend fun replaceObservationUnits(expected: CurrentWeather, converted: CurrentWeather): Boolean {
+        if (owner == null || originalKey == null || originalKey != contextKey()) return false
+        return dao.replaceObservationUnits(owner, Json.encodeToString(expected), Json.encodeToString(converted))
     }
 
     override suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions) {

@@ -70,3 +70,43 @@ internal suspend fun explainSelectedForecastHours(
     require(accepted.isNotEmpty()) { "No complete, supported planner explanation after repair" }
     return accepted
 }
+
+internal class LegacyExplanationPrompt(window: List<SingleForecast>) {
+    private val weather = window.mapNotNull { it.adviceWeather() }
+    private val known = weather.size == window.size
+    private val foggy = weather.any { it.fog } ||
+        window.any { it.startSkyCode == 45 || it.startSkyCode == 48 }
+    private val clearVisibility = !foggy && window.all { (it.visibilityMetres() ?: 0.0) >= 10_000 }
+    private val lowChance = window.all { (it.precipProb.value as Number).toDouble() < 50.0 }
+    private val lightWind = known && weather.all { it.windKmh < 20.0 }
+    private val cold = known && weather.all { it.celsius < 10 }
+    private val warm = known && weather.all { it.celsius >= 25 }
+
+    // Give equal windows different questions, not prewritten responses. All the
+    // measurements remain in the prompt so the model can weigh the whole window.
+    private val topics = buildList {
+        if (foggy || window.any { (it.visibilityMetres() ?: Double.MAX_VALUE) < 1000 }) add("visibility")
+        if (weather.any { it.wet }) add("the forecast precipitation")
+        add(when {
+            cold -> "the cold air"
+            warm -> "the warm air"
+            else -> "air temperature"
+        })
+        add(if (lightWind) "the light wind" else "wind speed")
+        add("the forecast sky conditions")
+    }
+
+    fun instructions(index: Int, repairing: Boolean): String {
+        val offset = if (repairing) 1 else 0
+        val topic = topics[(index + offset) % topics.size]
+        return buildString {
+            if (repairing) append("Use a different reason. ")
+            append("In the language of the activity, write one short sentence explaining how ")
+            append(topic)
+            append(" affects this specific activity. Use only the forecast facts. ")
+            if (clearVisibility) append("Visibility is good. ")
+            if (lightWind) append("Wind is weak. ")
+            append("No comparisons, extra hazards, measurements, numbers, dates or times.")
+        }
+    }
+}

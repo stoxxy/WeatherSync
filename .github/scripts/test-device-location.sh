@@ -122,6 +122,7 @@ replay_model() {
     local model="$RUNNER_TEMP/weather-replay-model.litertlm"
     local home_status=0
     local planner_status=0
+    local split_status=0
 
     # These are published model exports. Model weights stay on the disposable runner.
     curl --fail --location --silent --show-error --retry 2 --retry-delay 2 \
@@ -143,8 +144,10 @@ replay_model() {
     "${adb[@]}" shell am force-stop com.weathersync || return 2
     check_model_case "$model_name" replayWalkingExplanationsOnCpu plannerAdviceReplay || planner_status=$?
     "${adb[@]}" shell am force-stop com.weathersync || return 2
-    (( home_status < 2 && planner_status < 2 )) || return 2
-    (( home_status == 0 && planner_status == 0 )) || return 1
+    check_model_case "$model_name" replaySplitForecastOnCpu splitReplay || split_status=$?
+    "${adb[@]}" shell am force-stop com.weathersync || return 2
+    (( home_status < 2 && planner_status < 2 && split_status < 2 )) || return 2
+    (( home_status == 0 && planner_status == 0 && split_status == 0 )) || return 1
 }
 
 # Gemma 3 is a public redistribution under the Gemma terms listed in its model card.
