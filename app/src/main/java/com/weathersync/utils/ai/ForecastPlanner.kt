@@ -249,18 +249,19 @@ internal class ForecastPlanner(
         }
     }
 
-    private fun input(ids: List<Int>, length: Int, events: String): String = buildString {
+    private fun input(ids: List<Int>, length: Int, events: String, compact: Boolean): String = buildString {
         append("Now $now. Place: $place. ")
+        if (compact) append("Activity: $request\n")
         if (fixedHours != null || length > 1) append("Duration: $length h. ")
         else append("Infer whole hours from the activity, default 1. ")
         limits.windBelowKmh?.let { append("Wind strictly below $it km/h throughout. ") }
         limits.feelsAboveC?.let { append("Feels strictly above $it °C throughout. ") }
-        append('\n').append(table(ids, length, describeProfiles = events.isEmpty()))
+        append('\n').append(table(ids, length, describeProfiles = !compact && events.isEmpty()))
         if (events.isNotEmpty()) {
             append(events)
             append("\nStart times: ").append(ids.joinToString(", ") { times[it].toLocalTime().toString() })
         }
-        append("\nRequest: ").append(request)
+        if (!compact) append("\nRequest: ").append(request)
     }
 
     private fun query(
@@ -281,6 +282,10 @@ internal class ForecastPlanner(
             context.associateWith { profiles[it][4].replace(labelSeparator, "_").trim('_') }
         val labels = linkedMapOf<String, Int>()
         if (!final) labels.putAll(candidates)
+        // Beyond the short forecast horizon use a compact table with the goal
+        // before the long date index. Only the presentation changes, never the rows.
+        val compact = events.isEmpty() && ids.size > 2 * 24
+        val mixedTimes = ids.any { times[it].hour in 7..20 } && ids.any { times[it].hour !in 7..20 }
         val references = mutableMapOf<String, EventReference>()
         if (final) for (id in ids) {
             val clock = times[id].toLocalTime().format(keyTime)
@@ -311,7 +316,14 @@ internal class ForecastPlanner(
                 // contains only times at which that condition actually occurs.
                 val temp = profile[0].replace('.', 'p') + rows[id].temp.unit.last()
                 val chance = profile[3].replace('.', 'p')
-                labels["${sky}_P${chance}_${temp}_${clock}_id$id"] = id
+                // Let the model select a broad clock range before decoding a
+                // four-digit time. The bands are civil hours, not sunrise estimates.
+                val band = when {
+                    !mixedTimes -> ""
+                    times[id].hour in 7..20 -> "daytime_"
+                    else -> "outside_"
+                }
+                labels["${sky}_P${chance}_${temp}_$band${clock}_id$id"] = id
             }
         }
         val goal = "Compare complete windows. Respect the request, place and time. " +
@@ -324,6 +336,9 @@ internal class ForecastPlanner(
                 "event_before_HHmm to finish before it starts, event_after_HHmm to start after it ends. " +
                 "Hours is duration. Write one sentence in $outputLanguage explaining how this fits the request. " +
                 "Omit intensity, times and numbers. Empty choices if unsuitable."
+            compact -> goal + "Start with the matching sky condition, P (precipitation %), temperature, HHmm, id. " +
+                "Hours is duration. Explain how the selected weather helps in one sentence in $outputLanguage. " +
+                "Preserve uncertainty. Omit amounts, times and numbers. Empty choices if unsuitable."
             else -> "Match the requested weather. Otherwise choose a daytime start (07:00 to 20:00) with minimum precipitation chance. " +
                 "Compare all hours of the activity. Hours is duration. In one sentence in $outputLanguage name a specific " +
                 "forecast factor and its practical benefit. Omit numbers and times. Empty choices if unsuitable."
@@ -335,7 +350,7 @@ internal class ForecastPlanner(
             events.isEmpty() -> 112
             else -> 136
         }
-        return PlanQuery(ids, instructions, input(ids, length, events), pattern, budget, final,
+        return PlanQuery(ids, instructions, input(ids, length, events, compact), pattern, budget, final,
             labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions, references)
     }
 
