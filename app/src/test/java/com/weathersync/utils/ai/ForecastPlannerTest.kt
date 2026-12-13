@@ -118,7 +118,7 @@ class ForecastPlannerTest {
     @Test fun rejectsInventedPastIncompleteAndUnverifiedChoices() = runTest {
         val p = planner(List(3) { row(it) }, PlanConstraints(2, 10.0))
         for (raw in listOf("0/1: $reason", "2/2: $reason", "9/2: $reason", "0/2: Cold",
-            "NONE", "0/2: A thunderstorm makes riding a poor choice.")) {
+            "NONE", "0/2/before@2: A thunderstorm makes riding a poor choice.")) {
             assertFailsWith<NoModelSuggestion> { p.generate(p.batches(), true, { now }) { raw } }
         }
         assertFailsWith<NoModelSuggestion> {
@@ -303,8 +303,32 @@ class ForecastPlannerTest {
         assertFailsWith<NoModelSuggestion> { choose("14:00", "before") }
         assertFailsWith<NoModelSuggestion> { choose("14:00", "before", ids = listOf(0, 2, 4, 6)) }
         assertFailsWith<NoModelSuggestion> { choose("11:00", "before", ids = listOf(1, 3, 5, 7)) }
-        assertFailsWith<NoModelSuggestion> { choose("11:00", "before", "Finish now before the thunderstorm") }
+        assertEquals(listOf(1), choose("09:00", "before").selectedIds)
+        assertEquals(listOf(7), choose("15:00", "after", "Zdjęcia po zakończeniu opadów śniegu.").selectedIds)
         assertFailsWith<NoModelSuggestion> { choose("11:00", "before", "It will snow in 1 hour") }
+    }
+
+    @Test fun deadlineKeepsTheWeatherChangeVisibleWithoutAllowingTheEventAsAStart() = runTest {
+        val rows = List(7) { i -> row(i + 8).copy(weatherCode = ForecastValue(if (i >= 4) 73 else 3, "WMO")) }
+        val p = planner(rows, PlanConstraints(1, finishBy = start.plusHours(12)), "Finish photos before snowfall")
+        val plan = p.generate(p.batches(), true, { now }) { q ->
+            assertEquals(listOf(0, 1, 2, 3), q.starts)
+            assertFalse("12:00" in q.labels)
+            assertTrue(q.prompt.contains("12:00-13:00 Moderate snowfall"))
+            assertTrue(q.prompt.contains("MON"))
+            q.parse("""{"choices":[{"start":"10:00","hours":1,"activity_relative_to_weather_event":"before","condition":"Moderate_snowfall","reason":"This leaves time before the snowfall."}]}""")
+        }
+        assertEquals(listOf(2), plan.selectedIds)
+    }
+
+    @Test fun eventAfterMissingHourCannotSupportClaimAboutOnset() = runTest {
+        val rows = listOf(row(8), row(10).copy(weatherCode = ForecastValue(73, "WMO")))
+        val p = planner(rows, PlanConstraints(1), "Finish photos before snowfall")
+        assertFailsWith<NoModelSuggestion> {
+            p.generate(p.batches(), true, { now }) { q ->
+                q.parse("""{"choices":[{"start":"08:00","hours":1,"activity_relative_to_weather_event":"before","condition":"Moderate_snowfall","reason":"Finish safely before the forecast snowfall."}]}""")
+            }
+        }
     }
 
     @Test fun afterRequiresAnObservedChangeAtTheStartOfTheChosenHour() = runTest {
