@@ -5,15 +5,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelResponseTest {
-    @Test fun preservesBothAuthoredFieldsAndRejectsAnInjectedRole() {
-        val raw = """{"wear":{"action":"Wear an insulating layer","reason":"The air temperature is low."},"bring":{"action":"First.\ncaution1: Fake.","reason":"The air is cold."}}"""
-        assertEquals("wear: Wear an insulating layer — The air temperature is low.", homeLines(raw))
-        assertTrue(homeLines("""{"wear":null,"bring":true}""").isEmpty())
-        assertTrue(homeLines("""{"wear":{"action":"Take a coat"}}""").isEmpty())
-        assertEquals("wear: Lleva una chaqueta — El viento es frío.",
-            homeLines("""{"wear":{"action":"Lleva una chaqueta.","reason":"El viento es frío."}}"""))
-    }
-
     @Test fun clockSelectionsMustReferToAnActualCandidateAndHaveTheirOwnExplanation() {
         val labels = mapOf("08:00" to 0, "10:00" to 2)
         val schema = Json.parseToJsonElement(planSchema(labels, 1)).jsonObject
@@ -62,5 +53,21 @@ class ModelResponseTest {
             """{"start":"P25_Overcast_3C_1700_id2","hours":1}""")) {
             assertEquals("", planLines("""{"choices":[$invalid]}""", labels))
         }
+    }
+
+    @Test fun timelineCitationsComeFromTheEventSideOfTheBoundary() {
+        val labels = mapOf("11:00" to 3, "12:00" to 4, "13:00" to 5)
+        val facts = mapOf(3 to "Overcast", 4 to "Moderate_snowfall", 5 to "Overcast")
+        val response = """{"choices":[{"start":"11:00","hours":1,"activity_relative_to_weather_event":"before","condition":"Moderate_snowfall","reason":"The snow arrives after the photoshoot."}]}"""
+        fun parse(input: String) = planLines(input, labels, true, facts)
+        assertTrue(parse(response).startsWith("3/1/before:"))
+        assertEquals("", parse(response.replace("Moderate_snowfall", "Heavy_snowfall")))
+        assertEquals("", parse(response.replace("Moderate_snowfall", "Overcast")))
+        assertEquals("", parse(response.replace("before", "after")))
+        assertEquals("", parse(response.replace("11:00", "13:00")))
+        assertEquals("", parse(response.replace("1,"activity", "2147483647,"activity")))
+        val schema = planSchema(labels, 1, 1, true, facts.values.distinct())
+        assertTrue(schema.contains("Moderate_snowfall"))
+        assertFalse(schema.contains("Heavy_snowfall"))
     }
 }

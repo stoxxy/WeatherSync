@@ -59,12 +59,15 @@ done
 "${adb[@]}" shell wm dismiss-keyguard
 "${adb[@]}" install -r -t app/build/outputs/apk/debug/app-debug.apk
 "${adb[@]}" install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-"${adb[@]}" shell pm grant com.weathersync android.permission.ACCESS_COARSE_LOCATION
+"${adb[@]}" shell pm grant com.weathersync.planner android.permission.ACCESS_COARSE_LOCATION
 
-# Simulate an existing install that previously used the screenshot preset. The normal
-# app must now report the location supplied by Android even with the obsolete file present.
-"${adb[@]}" shell run-as com.weathersync mkdir -p no_backup
-"${adb[@]}" shell run-as com.weathersync touch no_backup/screenshot-location-wroclaw
+# Inspect the actual launcher without a preinstalled model, account or stored weather.
+"${adb[@]}" shell am start -W -n com.weathersync.planner/com.weathersync.MainActivity
+sleep 3
+"${adb[@]}" shell pidof com.weathersync.planner
+"${adb[@]}" exec-out screencap -p > "$replay_dir/planner-launch.png"
+"${adb[@]}" shell am force-stop com.weathersync.planner
+"${adb[@]}" shell run-as com.weathersync.planner mkdir -p no_backup
 
 check_location() {
     local method=$1
@@ -72,7 +75,7 @@ check_location() {
     local output="$RUNNER_TEMP/$method.txt"
     "${adb[@]}" shell am instrument -w -e emulatorWeatherLocation true \
         -e class "com.weathersync.DeviceWeatherLocationTest#$method" "$@" \
-        com.weathersync.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$output"
+        com.weathersync.planner.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$output"
     grep -Fxq 'OK (1 test)' "$output"
 }
 
@@ -95,12 +98,10 @@ check_model_case() {
     local failed=0
     printf '\nModel: %s; case: %s\n' "$model_name" "$method" | tee "$output" || return 2
     "${adb[@]}" logcat -c || return 2
-    # Home replays five separate observations. Retain the single-case timeout for the planner.
     local budget=300s
-    if [[ "$method" == replayHomeWeatherCasesOnCpu ]]; then budget=510s; fi
     timeout --signal=TERM --kill-after=15s "$budget" "${adb[@]}" shell am instrument -w -e "$flag" true \
         -e class "com.weathersync.LocalAIComparisonTest#$method" \
-        com.weathersync.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee -a "$output" || failed=$?
+        com.weathersync.planner.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee -a "$output" || failed=$?
     # Keep model timing and memory counters, excluding other SDK logs and app data.
     "${adb[@]}" logcat -d -s WeatherSyncAI:I '*:S' | \
         grep -E 'CPU initMs=|preflightMs=|firstTokenSec=|requestMs=' | tee -a "$output" || true
@@ -123,7 +124,8 @@ replay_model() {
     local expected_sha=$3
     local expected_bytes=$4
     local model="$RUNNER_TEMP/weather-replay-model.litertlm"
-    local home_status=0
+    local intent_status=0
+    local week_status=0
     local planner_status=0
     local split_status=0
 
@@ -135,33 +137,37 @@ replay_model() {
     printf '\nVerified model: %s; bytes: %s; SHA-256: %s; AVD RAM: %s MB\n' \
         "$model_name" "$expected_bytes" "$expected_sha" "$emulator_memory_mb" | tee "$replay_dir/$model_name-model.txt" || return 2
 
-    "${adb[@]}" shell am force-stop com.weathersync || return 2
+    "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
     # Stream into the CI app's private fixture. Avoid a second 2.6 GB copy on the AVD.
-    "${adb[@]}" exec-in run-as com.weathersync sh -c 'cat > no_backup/planner.litertlm' < "$model" || return 2
+    "${adb[@]}" exec-in run-as com.weathersync.planner sh -c 'cat > no_backup/planner.litertlm' < "$model" || return 2
     local device_sha
-    device_sha=$("${adb[@]}" shell run-as com.weathersync sha256sum no_backup/planner.litertlm | awk '{print $1}')
+    device_sha=$("${adb[@]}" shell run-as com.weathersync.planner sha256sum no_backup/planner.litertlm | awk '{print $1}')
     [[ "$device_sha" == "$expected_sha" ]] || return 2
     rm "$model" || return 2
 
-    check_model_case "$model_name" replayHomeWeatherCasesOnCpu homeAdviceReplay || home_status=$?
-    "${adb[@]}" shell am force-stop com.weathersync || return 2
     check_model_case "$model_name" replayWalkingExplanationsOnCpu plannerAdviceReplay || planner_status=$?
-    "${adb[@]}" shell am force-stop com.weathersync || return 2
+    "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
     check_model_case "$model_name" replaySplitForecastOnCpu splitReplay || split_status=$?
-    "${adb[@]}" shell am force-stop com.weathersync || return 2
+    "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
+    if [[ "$model_name" == gemma-4-e2b-it ]]; then
+        check_model_case "$model_name" replayOppositeGoalsOnCpu intentReplay || intent_status=$?
+        "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
+        check_model_case "$model_name" replayWeekOnCpu weekReplay || week_status=$?
+        "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
+    fi
     # Opt-in thesis smoke test on synthetic data. Keep negative model results
     # in the report. An interrupted or unreadable experiment fails the job.
     if [[ "$model_name" == gemma-4-e2b-it && "$(git log -1 --format=%s)" == *"[pilot-pl]"* ]]; then
         local pilot_output="$replay_dir/pilot-instrumentation.txt"
         timeout 390s "${adb[@]}" shell am instrument -w -e thesisPilot "$GITHUB_SHA" -e smokePL true \
             -e class 'com.weathersync.ThesisPilotTest#pairedCpuReplay' \
-            com.weathersync.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$pilot_output" || return 2
+            com.weathersync.planner.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$pilot_output" || return 2
         grep -Fxq 'OK (1 test)' "$pilot_output" || return 2
         local report
         while read -r report; do
             [[ "$report" =~ ^pilot-[0-9]+(-blind)?\.jsonl$ ]] || continue
-            "${adb[@]}" exec-out run-as com.weathersync cat "no_backup/$report" > "$replay_dir/$report" || return 2
-        done < <("${adb[@]}" shell run-as com.weathersync ls no_backup | tr -d '\r')
+            "${adb[@]}" exec-out run-as com.weathersync.planner cat "no_backup/$report" > "$replay_dir/$report" || return 2
+        done < <("${adb[@]}" shell run-as com.weathersync.planner ls no_backup | tr -d '\r')
         python3 - "$replay_dir" <<'PYTHON' || return 2
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
@@ -169,13 +175,13 @@ raw, = [f for f in root.glob("pilot-*.jsonl") if not f.name.endswith("-blind.jso
 blind, = root.glob("pilot-*-blind.jsonl")
 rows = [json.loads(line) for line in raw.read_text().splitlines()[1:]]
 finished = [r for r in rows if r["status"] != "started"]
-assert len(rows) == 20 and len(finished) == len(blind.read_text().splitlines()) == 10
+assert len(rows) == 16 and len(finished) == len(blind.read_text().splitlines()) == 8
 for row in finished:
     print("PL pilot", row["scenario"], row["variant"], row["status"], row["end_ms"], row.get("selected_ids", "-"), row.get("all_starts_match_goal", "-"))
 PYTHON
     fi
-    (( home_status < 2 && planner_status < 2 && split_status < 2 )) || return 2
-    (( home_status == 0 && planner_status == 0 && split_status == 0 )) || return 1
+    (( intent_status < 2 && week_status < 2 && planner_status < 2 && split_status < 2 )) || return 2
+    (( intent_status == 0 && week_status == 0 && planner_status == 0 && split_status == 0 )) || return 1
 }
 
 # Gemma 3 is a public redistribution under the Gemma terms listed in its model card.

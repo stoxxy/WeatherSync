@@ -43,9 +43,9 @@ internal class DeviceLocation(private val context: Context) {
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it == LocationManager.FUSED_PROVIDER)
     }
 
-    // A Home cache hit must not start GPS, reverse geocoding or a network request.
+    // Reuse a recent fix only during an explicit refresh.
     @SuppressLint("MissingPermission")
-    fun recentFix(): Location? {
+    private fun recentFix(): Location? {
         checkLocationAccess()
         return providers().mapNotNull { provider ->
             availableLocation { manager.getLastKnownLocation(provider) }

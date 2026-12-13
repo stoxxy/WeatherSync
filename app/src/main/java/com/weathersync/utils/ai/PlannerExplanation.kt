@@ -1,10 +1,9 @@
 package com.weathersync.utils.ai
 
 import com.weathersync.features.activityPlanning.data.SingleForecast
-import com.weathersync.features.home.domain.AdviceWeather
-import com.weathersync.features.home.domain.canonicalWindUnit
-import com.weathersync.features.home.domain.convertTemperature
-import com.weathersync.features.home.domain.convertWindSpeed
+import com.weathersync.utils.weather.canonicalWindUnit
+import com.weathersync.utils.weather.convertTemperature
+import com.weathersync.utils.weather.convertWindSpeed
 import com.weathersync.utils.weather.weatherCodeToDescription
 import java.util.Locale
 
@@ -32,13 +31,21 @@ internal fun isCompletePlannerExplanation(reason: String, activity: String): Boo
     return explanationWords.findAll(sentence).count() >= 4 || sentence.count { Character.getType(it) == Character.OTHER_LETTER.toInt() } >= 8
 }
 
+internal data class AdviceWeather(val celsius: Double, val windKmh: Double, val code: Int) {
+    val storm = code in setOf(95, 96, 99)
+    val snow = code in 71..77 || code == 85 || code == 86
+    val rain = code in 51..55 || code in 61..65 || code in 80..82
+    val icy = code in setOf(56, 57, 66, 67)
+    val fog = code == 45 || code == 48
+}
+
 internal fun SingleForecast.adviceWeather(): AdviceWeather? {
     if (temp.unit !in setOf("°C", "°F") ||
         canonicalWindUnit(windSpeed.unit) !in setOf("km/h", "m/s", "mi/h")) return null
     return AdviceWeather(
         convertTemperature((temp.value as Number).toDouble(), temp.unit, "°C"),
         convertWindSpeed((windSpeed.value as Number).toDouble(), windSpeed.unit, "km/h"),
-        (weatherCode.value as Number).toInt(), hour = null
+        (weatherCode.value as Number).toInt()
     )
 }
 

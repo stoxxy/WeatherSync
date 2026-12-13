@@ -17,51 +17,26 @@ import com.google.ai.edge.litertlm.ThinkingConfig
 import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
-import com.weathersync.utils.ai.data.GenerationOptions
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.time.LocalDateTime
-
-internal fun localErrorResource(error: Exception, fallback: Int): Int = when (error) {
-    is InvalidPlannerActivity -> com.weathersync.R.string.local_invalid_request
-    is ConfirmPlanDuration -> com.weathersync.R.string.planner_confirm_duration
-    is NoForecastWindow -> com.weathersync.R.string.planner_no_window
-    is NoModelSuggestion -> com.weathersync.R.string.planner_no_suggestion
-    is ForecastTooDetailed -> com.weathersync.R.string.planner_too_large
-    is com.weathersync.utils.weather.WeatherLocationException -> error.problem.messageId
-    is com.weathersync.features.activityPlanning.local.MissingLocalModel -> com.weathersync.R.string.local_model_setup
-    is com.weathersync.features.activityPlanning.local.InsufficientMemoryException -> com.weathersync.R.string.local_memory_error
-    else -> fallback
-}
 
 @OptIn(ExperimentalApi::class)
 internal class LocalWeatherAI(
     private val store: LocalPlannerStore,
     private val nowAtRequest: () -> LocalDateTime = LocalDateTime::now,
     private val multipass: Boolean = com.weathersync.BuildConfig.MULTIPASS_PLANNER
-) : AIClient {
-    private val priority = InferencePriority()
-
-    override suspend fun generate(generationOptions: GenerationOptions): String = priority.home {
-        store.withTextEngine { engine ->
-            generateLocalHomeAdvice(generationOptions) { instructions, prompt, limit, schema ->
-                val raw = engine.answer(instructions, prompt, limit, ResponseFormat.json(schema), allowEmpty = true)
-                generationOptions.replayOutput?.invoke("Home raw JSON:\n$raw")
-                homeLines(raw)
-            }
-        }
-    }
-
+) {
     suspend fun plan(
         activity: String,
         forecast: Forecast,
         use24h: Boolean,
         constraints: PlanConstraints = PlanConstraints(),
         replayOutput: ((String) -> Unit)? = null
-    ): PlanAnswer = priority.plan {
+    ): PlanAnswer {
         val planner = ForecastPlanner(activity, forecast, nowAtRequest(), constraints)
         val batches = planner.batches(multipass)
-        store.withTextEngine { engine ->
+        return store.withTextEngine { engine ->
             planner.generate(batches, use24h, nowAtRequest) { query ->
                 currentCoroutineContext().ensureActive()
                 val raw = if (query.final) {

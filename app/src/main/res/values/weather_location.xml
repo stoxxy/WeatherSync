@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="weather_location_permission">Allow approximate location while using WeatherSync, then refresh.</string>
+    <string name="weather_location_disabled">Location is turned off. Turn on Location in Android settings, then refresh.</string>
+    <string name="weather_location_no_fix">Android could not determine your current location. Try again when a location signal is available.</string>
+    <string name="weather_location_current">Current location</string>
+</resources>

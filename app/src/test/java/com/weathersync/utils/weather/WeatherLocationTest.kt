@@ -6,7 +6,6 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
-import com.weathersync.features.home.data.Coordinates
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -36,6 +35,24 @@ class WeatherLocationTest {
         shadowOf(manager).setLastKnownLocation(LocationManager.NETWORK_PROVIDER, point("network", now - 2_000_000, 20.0))
         shadowOf(manager).setLastKnownLocation(LocationManager.GPS_PROVIDER, point("gps", now, 19.94))
         assertEquals(19.94, DeviceLocation(app).currentFix().longitude, 0.00001)
+    }
+
+    @Test fun noLocationPermissionStopsBeforeLocationLookup() = runTest {
+        shadowOf(app).denyPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        shadowOf(manager).setLocationEnabled(true)
+        val failure = runCatching { DeviceLocation(app).currentFix() }.exceptionOrNull()
+        assertEquals(LocationProblem.PERMISSION, (failure as WeatherLocationException).problem)
+    }
+
+    @Test fun blankOrUnavailableGeocoderUsesLocalizedLabel() = runTest {
+        for (failing in listOf(false, true)) {
+            val client = LocationClient(
+                currentFix = { point("gps", 1, 19.94) },
+                lookupLocality = { if (failing) error("Geocoder unavailable") else "   " },
+                currentLocationLabel = { "Bieżąca lokalizacja" }
+            )
+            assertEquals(Coordinates("Bieżąca lokalizacja", 50.06, 19.94), client.getCoordinates())
+        }
     }
 
     @Test fun disabledSystemLocationIsReportedBeforeUsingACachedFix() = runTest {

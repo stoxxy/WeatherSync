@@ -8,11 +8,7 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.logging.Logging
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
-import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -32,7 +28,6 @@ interface WeatherRepository {
             install(ContentNegotiation) {
                 json(Json {
                     ignoreUnknownKeys = true
-                    prettyPrint = true
                 })
             }
             defaultRequest {
@@ -40,14 +35,6 @@ interface WeatherRepository {
             }
         }
 
-    // converts to time format currently set on the phone (12 or 24-hour format).
-    // e.g a user could set a US locale, but use 24 hour format
-    fun convertToCorrectDateFormat(time: String): String {
-        val formatterInput = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
-        val formatterOutput = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(Locale.getDefault())
-        val dateTime = LocalDateTime.parse(time, formatterInput)
-        return dateTime.format(formatterOutput)
-    }
     fun Double.round(decimals: Int): Double {
         val factor = 10.0.pow(decimals)
         return (this * factor).roundToInt() / factor

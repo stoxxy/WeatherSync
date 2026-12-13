@@ -1,12 +1,14 @@
 package com.weathersync.features.activityPlanning.data
 
-import com.weathersync.common.weather.mockEngine
 import com.weathersync.features.activityPlanning.ForecastRepository
-import com.weathersync.features.home.data.Coordinates
+import com.weathersync.utils.weather.Coordinates
 import com.weathersync.features.settings.data.SelectedWeatherUnits
 import com.weathersync.features.settings.data.WeatherUnit
 import com.weathersync.utils.weather.WeatherLocation
-import io.ktor.http.HttpStatusCode
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -116,12 +118,18 @@ class ForecastIntervalsTest {
         wind: WeatherUnit.WindSpeed = WeatherUnit.WindSpeed.KMH,
         visibility: WeatherUnit.Visibility = WeatherUnit.Visibility.Kilometers
     ): OpenMeteoForecast {
-        val engine = mockEngine(HttpStatusCode.OK, raw)
+        val engine = MockEngine { request ->
+            assertEquals("api.open-meteo.com", request.url.host)
+            assertEquals("GMT", request.url.parameters["timezone"])
+            assertEquals("51.1", request.url.parameters["latitude"])
+            assertEquals("17.0", request.url.parameters["longitude"])
+            respond(Json.encodeToString(raw), headers = headersOf(HttpHeaders.ContentType, "application/json"))
+        }
         return try {
             val repository = ForecastRepository(engine, WeatherLocation { Coordinates("Wrocław", 51.1, 17.0) }) {
                 SelectedWeatherUnits(WeatherUnit.Temperature.Celsius, wind, visibility)
             }
-            repository.getForecast(ForecastDates(start.toString(), start.plusDays(2).toString(), 2))
+            repository.getHourlyForecast(ForecastDates(start.toString(), start.plusDays(2).toString(), 2))
         } finally {
             engine.close()
         }
@@ -144,6 +152,12 @@ class ForecastIntervalsTest {
         assertFailsWith<IllegalArgumentException> { fetch(samples(2, start.plusHours(48))) }
         assertFailsWith<IllegalArgumentException> { fetch(samples(2, start.plusMinutes(30))) }
         assertFailsWith<IllegalArgumentException> { fetch(samples(2).copy(utcOffsetSeconds = 3600)) }
+    }
+
+    @Test fun malformedColumnsAreRejectedBeforeTheSnapshotCanBeStored() = runTest {
+        val raw = samples(3)
+        assertFailsWith<IllegalArgumentException> { fetch(raw.copy(hourly = raw.hourly.copy(pressure = listOf(1010.0)))) }
+        assertFailsWith<IllegalArgumentException> { fetch(raw.copy(hourly = raw.hourly.copy(weatherCode = emptyList()))) }
     }
 
     @Test fun shortVisibilityReadingsSurviveConversion() = runTest {

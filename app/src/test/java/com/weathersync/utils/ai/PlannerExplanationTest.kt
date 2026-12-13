@@ -2,10 +2,7 @@ package com.weathersync.utils.ai
 
 import com.weathersync.features.activityPlanning.data.ForecastValue
 import com.weathersync.features.activityPlanning.data.SingleForecast
-import kotlinx.coroutines.test.runTest
-import org.junit.Assert.*
 import org.junit.Test
-import kotlin.test.assertFailsWith
 
 class PlannerExplanationTest {
     @Test fun rejectsActivityWeatherAndInstructionLabels() {
@@ -42,66 +39,6 @@ class PlannerExplanationTest {
             assertFalse(reason, isCompletePlannerExplanation(reason, "walking"))
         }
         assertTrue(isCompletePlannerExplanation("Cool air calls for warm clothing while walking.", "walking"))
-    }
-
-    @Test fun aCompleteReplyUsesNoRepair() = runTest {
-        var calls = 0
-        val result = explainSelectedForecastHours(listOf(3), "walking") { id, repairing ->
-            assertEquals(3, id)
-            assertFalse(repairing)
-            calls++
-            "Dry weather supports comfortable walking."
-        }
-        assertEquals(listOf(ExplainedHour(3, "Dry weather supports comfortable walking.")), result)
-        assertEquals(1, calls)
-    }
-
-    @Test fun explainsEachWindowSeparatelyAndRepairsOnlyTheIncompleteReason() = runTest {
-        val calls = mutableListOf<Pair<Int, Boolean>>()
-        val reasons = mapOf(
-            3 to "Dry weather supports comfortable walking.",
-            5 to "Calmer winds make walking more pleasant.",
-            7 to "Light snow calls for a shorter walk."
-        )
-        val result = explainSelectedForecastHours(listOf(3, 5, 7), "walking") { id, repairing ->
-            calls += id to repairing
-            if (id == 5 && !repairing) "Walking" else reasons.getValue(id)
-        }
-        assertEquals(listOf(3 to false, 5 to false, 5 to true, 7 to false), calls)
-        assertEquals(listOf(3, 5, 7), result.map { it.id })
-        assertEquals(reasons.values.toList(), result.map { it.reason })
-    }
-
-    @Test fun anIncompleteRepairFailsAfterOneAttempt() = runTest {
-        var repairs = 0
-        assertFailsWith<IllegalArgumentException> {
-            explainSelectedForecastHours(listOf(3), "walking") { _, repairing ->
-                if (repairing) repairs++
-                "Snow grains."
-            }
-        }
-        assertEquals(1, repairs)
-    }
-
-    @Test fun aNumericalExplanationUsesTheSameSingleRepair() = runTest {
-        val calls = mutableListOf<Boolean>()
-        val result = explainSelectedForecastHours(listOf(3), "walking") { _, repairing ->
-            calls += repairing
-            if (repairing) "Light snow can make walking less comfortable."
-            else "The forecast window of 1 day makes walking challenging."
-        }
-        assertEquals(listOf(false, true), calls)
-        assertEquals("Light snow can make walking less comfortable.", result.single().reason)
-    }
-
-    @Test fun onlyOneExplanationRepairIsAllowedAcrossTheWholeRequest() = runTest {
-        val calls = mutableListOf<Pair<Int, Boolean>>()
-        val result = explainSelectedForecastHours(listOf(3, 7), "walking") { id, repairing ->
-            calls += id to repairing
-            if (repairing) "Dry weather supports comfortable walking." else "Walking"
-        }
-        assertEquals(listOf(3 to false, 3 to true, 7 to false), calls)
-        assertEquals(listOf(3), result.map { it.id })
     }
 
     private fun forecast(code: Int = 0, visibility: Double = 10.0, wind: Double = 2.0) =
@@ -156,43 +93,5 @@ class PlannerExplanationTest {
         val warmRain = PlannerConditions(listOf(forecast(code = 65).copy(temp = ForecastValue(28.0, "°C"))))
         assertTrue(warmRain.supports("Heavy rain will make walking difficult."))
         assertFalse(warmRain.supports("Cold air makes walking less pleasant."))
-    }
-
-    @Test fun generatedReasonsUseDifferentTopicsAndOneRepairForDuplicates() = runTest {
-        val window = PlannerConditions(listOf(forecast()))
-        val legacy = LegacyExplanationPrompt(listOf(forecast()))
-        assertEquals(3, (0..2).map { legacy.instructions(it, false) }.distinct().size)
-        assertNotEquals(legacy.instructions(0, false), legacy.instructions(0, true))
-        val calls = mutableListOf<Pair<Int, Boolean>>()
-        val first = "Cool air can make stops chilly."
-        val second = "Light winds make cycling easier."
-        val results = explainSelectedForecastHours(listOf(2, 2, 4, 5), "cycling",
-            supported = { _, reason -> window.supports(reason) }
-        ) { id, repairing ->
-            calls += id to repairing
-            when {
-                id == 2 -> first
-                repairing -> second
-                id == 4 -> "COOL air can make stops chilly!"
-                else -> second
-            }
-        }
-        assertEquals(listOf(2 to false, 4 to false, 4 to true, 5 to false), calls)
-        assertEquals(listOf(ExplainedHour(2, first), ExplainedHour(4, second)), results)
-    }
-
-    @Test fun skipsAnUnsupportedRepairAndKeepsTheNextGeneratedReason() = runTest {
-        val clear = PlannerConditions(listOf(forecast()))
-        val generated = "Cool air suits a brisk walk."
-        val results = explainSelectedForecastHours(listOf(0, 1), "walking",
-            supported = { _, reason -> clear.supports(reason) }
-        ) { id, repairing ->
-            when {
-                id == 1 -> generated
-                repairing -> "Heavy fog makes walking challenging."
-                else -> "Reduced visibility makes walking challenging."
-            }
-        }
-        assertEquals(listOf(ExplainedHour(1, generated)), results)
     }
 }

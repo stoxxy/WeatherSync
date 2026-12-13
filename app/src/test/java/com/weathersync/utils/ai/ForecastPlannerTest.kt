@@ -237,7 +237,7 @@ class ForecastPlannerTest {
         val p = planner(rows, text = "walking")
         assertEquals((0..47).toList(), p.batches().single())
         p.generate(p.batches(), true, { now }) { query ->
-            assertEquals(3, query.maxChoices)
+            assertEquals(1, query.maxChoices)
             assertEquals((0..47).toList(), query.labels.values.toList())
             assertTrue(query.labels.keys.all { Regex("[A-Za-z0-9_-]+").matches(it) })
             assertEquals(0, query.labels["P10_Snow_grains_12C_0000_id0"])
@@ -292,7 +292,7 @@ class ForecastPlannerTest {
                            ids: List<Int> = rows.indices.toList()) =
             p.generate(listOf(ids), true, { now }) { q ->
                 assertTrue(q.hasTimeline)
-                q.parse("""{"choices":[{"start":"$clock","hours":1,"reason":"$reason","activity_relative_to_weather_event":"$relation"}]}""")
+                q.parse("""{"choices":[{"start":"$clock","hours":1,"reason":"$reason","activity_relative_to_weather_event":"$relation","condition":"Moderate_snowfall"}]}""")
             }
         val suggested = choose("11:00", "before")
         assertEquals(listOf(3), suggested.selectedIds)
@@ -311,7 +311,7 @@ class ForecastPlannerTest {
         val rows = List(4) { i -> row(i).copy(weatherCode = ForecastValue(if (i == 1) 45 else 3, "WMO")) }
         val p = planner(rows, PlanConstraints(1), "Take pictures after fog has lifted")
         val answer = p.generate(p.batches(), true, { now }) { q ->
-            q.parse("""{"choices":[{"start":"02:00","hours":1,"reason":"The fog has cleared for photography","activity_relative_to_weather_event":"after"}]}""")
+            q.parse("""{"choices":[{"start":"02:00","hours":1,"reason":"The fog has cleared for photography","activity_relative_to_weather_event":"after","condition":"Fog"}]}""")
         }
         assertEquals(listOf(2), answer.selectedIds)
     }

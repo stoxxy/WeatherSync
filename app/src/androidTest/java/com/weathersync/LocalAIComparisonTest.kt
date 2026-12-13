@@ -12,8 +12,6 @@ import com.weathersync.features.activityPlanning.data.SingleForecast
 import com.weathersync.features.activityPlanning.data.toForecast
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
-import com.weathersync.features.home.data.CurrentWeather
-import com.weathersync.features.home.domain.HomeAIRepository
 import com.weathersync.utils.ai.LocalWeatherAI
 import com.weathersync.utils.ai.isCompletePlannerExplanation
 import kotlinx.coroutines.*
@@ -23,7 +21,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.koin.core.context.GlobalContext
 import java.io.File
 import java.security.MessageDigest
 import java.time.LocalDateTime
@@ -131,91 +128,99 @@ class LocalAIComparisonTest {
         }
     }
 
-    @Test fun replayHomeWeatherCasesOnCpu() {
-        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("homeAdviceReplay") == "true")
-        val home = GlobalContext.get().get<HomeAIRepository>()
-        val cases = listOf(
-            "cold-overcast" to CurrentWeather(locality = "Wrocław, Poland", temp = 36.6, tempUnit = "°F",
-                windSpeed = 14.3, windSpeedUnit = "km/h", weatherCode = 3, time = "2026-12-11T14:00"),
-            "cold-rain" to CurrentWeather(locality = "Wrocław, Poland", temp = 41.9, tempUnit = "°F",
-                windSpeed = 12.6, windSpeedUnit = "km/h", weatherCode = 61, time = "2026-12-10T16:30"),
-            "cold-snow" to CurrentWeather(locality = "Wrocław, Poland", temp = 0.7, tempUnit = "°C",
-                windSpeed = 6.2, windSpeedUnit = "km/h", weatherCode = 73, time = "2026-12-11T16:20"),
-            "warm-clear" to CurrentWeather(locality = "Wrocław, Poland", temp = 28.0, tempUnit = "°C",
-                windSpeed = 5.0, windSpeedUnit = "km/h", weatherCode = 0, time = "2026-07-15T14:00"),
-            "thunderstorm" to CurrentWeather(locality = "Wrocław, Poland", temp = 18.0, tempUnit = "°C",
-                windSpeed = 20.0, windSpeedUnit = "km/h", weatherCode = 95, time = "2026-07-15T14:00")
-        )
+    private enum class Profile(val temp: Double, val wind: Double, val chance: Double, val code: Int, val humidity: Double) {
+        RAIN(12.0, 17.0, 95.0, 63, 92.0),
+        CLOUDS(14.0, 12.0, 35.0, 3, 80.0),
+        CLEAR(17.0, 8.0, 5.0, 0, 64.0)
+    }
+
+    private fun fixture(start: LocalDateTime, profiles: List<Profile>): Forecast {
+        val rows = profiles.mapIndexed { i, p ->
+            SingleForecast(
+                ForecastValue(start.plusHours(i.toLong()).toString(), "iso8601"),
+                ForecastValue(p.temp, "°C"), ForecastValue(p.humidity, "%"),
+                ForecastValue(p.temp - 1.0, "°C"), ForecastValue(p.wind, "km/h"),
+                ForecastValue(p.chance, "%"), ForecastValue(p.code, "WMO"),
+                ForecastValue(10_000.0, "m"), ForecastValue(1012.0, "hPa")
+            )
+        }
+        return Forecast(rows, (rows.size + 23) / 24, "Poznań, Poland")
+    }
+
+    /** Expected indices stay entirely in test code. Every hour is eligible, irrespective of the goal. */
+    private fun replayGoals(start: LocalDateTime, forecast: Forecast, goals: Map<String, IntRange>) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ai = LocalWeatherAI(LocalPlannerStore(instrumentation.targetContext), { start.minusMinutes(30) })
         fun report(message: String) {
-            InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
+            instrumentation.sendStatus(2, Bundle().apply {
                 putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$message\n")
             })
         }
         val failures = mutableListOf<String>()
-        val everydayActions = mutableSetOf<String>()
-        for ((name, weather) in cases) {
+        for ((request, expected) in goals) {
+            val replies = mutableListOf<String>()
+            report("Start=$start hours=${forecast.forecast.size} request=$request expectedIds=$expected")
             val started = SystemClock.elapsedRealtime()
-            report("Home case=$name. Inspect the generated actions and reasons against this fixed weather.")
             try {
-                val replies = mutableSetOf<String>()
-                var cardCalls = 0
-                val advice = runBlocking {
-                    home.generateFreshSuggestions(false, weather, language = "en") { message ->
-                        if (message.startsWith("Home raw JSON:")) {
-                            cardCalls++
-                            replies += Json.parseToJsonElement(message.substringAfter("JSON:\n")).jsonObject
-                                .values.map { value ->
-                                    val fields = value.jsonObject
-                                    val action = fields.getValue("action").jsonPrimitive.content.trim().trimEnd('.', '。', '!', '！')
-                                    val reason = fields.getValue("reason").jsonPrimitive.content.trim()
-                                    "$action — $reason"
-                                }
-                        }
-                        report(message)
+                val answer = runBlocking {
+                    ai.plan(request, forecast, true, PlanConstraints(durationHours = 1)) {
+                        replies += it
+                        report(it)
                     }
                 }
-                val all = advice.recommendedActivities + advice.unrecommendedActivities + advice.whatToBring
-                check(cardCalls == 2) { "Expected one conversation per Home card" }
-                check(replies.containsAll(all)) { "Home must display the original generated sentences" }
-                check(all.distinct().size == 6) { "Expected six different tips" }
-                check(all.none { it.contains("strong wind", ignoreCase = true) }) { "Invented strong wind" }
-                if (name == "cold-snow") {
-                    check(all.none { it.contains("avoid wearing hats", true) }) { "Reversed winter advice" }
+                val ids = answer.selectedIds
+                report("Selected source IDs=$ids\n${answer.text}")
+                check(ids.isNotEmpty() && ids.all { it in expected }) { "Expected only IDs in $expected, got $ids" }
+                check(answer.firstStart == start.plusHours(ids.min().toLong())) { "Displayed start disagrees with source" }
+                val reasons = planReasons(replies.single { it.startsWith("Planner raw JSON:") })
+                val cards = answer.text.split("\n\n")
+                check(cards.size == ids.size)
+                cards.zip(ids).forEach { (card, id) ->
+                    val row = forecast.forecast[id]
+                    val reason = card.substringAfter('\n', "")
+                    check(reason in reasons && isCompletePlannerExplanation(reason, request)) { "Untraceable explanation" }
+                    val facts = "${row.temp.value} °C · ${row.windSpeed.value} km/h · ${row.precipProb.value}%"
+                    check(card.substringBefore('\n').endsWith(facts)) { "Displayed weather disagrees with source" }
                 }
-                check(advice.recommendedActivities.none { it.startsWith("Take an umbrella", true) })
-                everydayActions += advice.recommendedActivities.last().lowercase().substringBefore(" because")
-                    .substringBefore(" to ").substringBefore(" since").substringBefore(" as ")
-                report("Worth doing now:\n${advice.recommendedActivities.joinToString("\n")}")
-                report("Better to avoid:\n${advice.unrecommendedActivities.joinToString("\n")}")
-                report("What to wear or bring:\n${advice.whatToBring.joinToString("\n")}")
-                assertEquals(listOf(2, 2, 2), listOf(advice.recommendedActivities.size,
-                    advice.unrecommendedActivities.size, advice.whatToBring.size))
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                failures.add("$name=${error.javaClass.simpleName}: ${error.message}")
-                report("Home case=$name failed: ${error.javaClass.simpleName}: ${error.message}")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                // Preserve both sides of the comparison even if the first request failed.
+                failures.add("$request -> $e")
             } finally {
-                report("Home case=$name elapsedMs=${SystemClock.elapsedRealtime() - started}")
+                report("Request elapsedMs=${SystemClock.elapsedRealtime() - started}")
             }
         }
-        if (failures.isEmpty()) assertTrue("Same secondary activity across weather types", everydayActions.size >= 3)
-        assertTrue("Failed Home cases: ${failures.joinToString()}", failures.isEmpty())
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
-    @Test fun replayRainyHomeOnCpu() {
-        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("homeAdviceReplay") == "true")
-        val home = GlobalContext.get().get<HomeAIRepository>()
-        val weather = CurrentWeather(locality = "Wrocław, Poland", temp = 41.9, tempUnit = "°F",
-            windSpeed = 12.6, windSpeedUnit = "km/h", weatherCode = 61, time = "2026-12-10T16:30")
-        fun report(message: String) {
-            InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
-                putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$message\n")
-            })
-        }
-        report("Running the fixed rainy Home case on CPU. The result appears in this terminal.")
-        val advice = runBlocking { home.generateFreshSuggestions(false, weather, language = "en", replayOutput = ::report) }
-        assertEquals(listOf(2, 2, 2), listOf(advice.recommendedActivities.size,
-            advice.unrecommendedActivities.size, advice.whatToBring.size))
+    @Test fun replayOppositeGoalsOnCpu() {
+        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("intentReplay") == "true")
+        val start = LocalDateTime.of(2027, 5, 6, 8, 0)
+        val forecast = fixture(start, List(9) { i ->
+            when (i) {
+                in 0..2 -> Profile.RAIN
+                in 3..5 -> Profile.CLOUDS
+                else -> Profile.CLEAR
+            }
+        })
+        replayGoals(start, forecast, linkedMapOf(
+            "I want to film a city square while it is raining." to 0..2,
+            "I want to film a city square under a completely clear sky." to 6..8
+        ))
+    }
+
+    /** A compressible week tests horizon coverage, not worst-case memory or latency. */
+    @Test fun replayWeekOnCpu() {
+        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("weekReplay") == "true")
+        val start = LocalDateTime.of(2027, 5, 10, 0, 0)
+        val forecast = fixture(start, List(168) { i ->
+            when {
+                i in 156..159 -> Profile.CLEAR
+                i % 24 in 5..10 -> Profile.RAIN
+                else -> Profile.CLOUDS
+            }
+        })
+        replayGoals(start, forecast, mapOf("I need a cloudless sky for landscape photography." to 156..159))
     }
 
     @Test fun replaySavedForecast() {
@@ -227,9 +232,9 @@ class LocalAIComparisonTest {
         val report = File(context.noBackupFilesDir, "local-ai-comparison.csv")
         runBlocking {
             val store = LocalPlannerStore(context)
-            val snapshot = requireNotNull(store.readForecast()) { "First refresh a full-app forecast online" }
+            val snapshot = requireNotNull(store.readForecast()) { "First refresh a forecast online" }
             val model = File(context.noBackupFilesDir, "planner.litertlm")
-            require(model.isFile) { "Import the model in the full app's Settings first" }
+            require(model.isFile) { "Import the model on the activity planning screen first" }
             val digest = MessageDigest.getInstance("SHA-256")
             model.inputStream().buffered().use { input ->
                 val buffer = ByteArray(65536)
@@ -242,12 +247,6 @@ class LocalAIComparisonTest {
             val modelId = digest.digest().joinToString("") { "%02x".format(it) }
             val forecast = snapshot.data.copy(locality = snapshot.locality).toForecast(snapshot.days)
             val now = LocalDateTime.ofInstant(snapshot.fetchedAt, ZoneId.of(snapshot.zone))
-            val first = forecast.forecast.first()
-            val weather = CurrentWeather(locality = forecast.locality, time = first.time.value.toString(),
-                temp = (first.temp.value as Number).toDouble(), tempUnit = first.temp.unit,
-                windSpeed = (first.windSpeed.value as Number).toDouble(), windSpeedUnit = first.windSpeed.unit,
-                weatherCode = (first.weatherCode.value as Number).toInt())
-            val home = GlobalContext.get().get<HomeAIRepository>()
             if (!report.exists()) report.writeText("model_sha256,forecast_fetched_at,horizon,trial,scenario,elapsed_ms,sampled_peak_pss_kib,items,status\n")
 
             suspend fun record(trial: Int, scenario: String, run: suspend () -> Int) = coroutineScope {
@@ -277,11 +276,6 @@ class LocalAIComparisonTest {
 
             var success = true
             for (trial in 1..repeats) {
-                val homeOK = record(trial, "home") {
-                    val advice = home.generateFreshSuggestions(false, weather)
-                    advice.recommendedActivities.size + advice.unrecommendedActivities.size + advice.whatToBring.size
-                }
-                success = success && homeOK
                 for (multipass in if (trial % 2 == 1) listOf(false, true) else listOf(true, false)) {
                     val ai = LocalWeatherAI(store, { now }, multipass)
                     val plannerOK = record(trial, if (multipass) "batches12" else "adaptive") {

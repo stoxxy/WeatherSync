@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="weather_location_permission">Zezwól aplikacji WeatherSync na dostęp do przybliżonej lokalizacji podczas korzystania z aplikacji i odśwież prognozę.</string>
+    <string name="weather_location_disabled">Włącz lokalizację w ustawieniach Androida i odśwież prognozę.</string>
+    <string name="weather_location_no_fix">Nie udało się ustalić lokalizacji. Spróbuj ponownie w miejscu z lepszym sygnałem.</string>
+    <string name="weather_location_current">Bieżąca lokalizacja</string>
+</resources>
