@@ -1,41 +1,40 @@
 package com.weathersync
 
 import android.app.Application
-import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
-import com.google.firebase.appcheck.ktx.appCheck
-import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
-import com.google.firebase.ktx.Firebase
-import com.weathersync.di.activityPlanningModule
-import com.weathersync.di.authModule
-import com.weathersync.di.homeModule
-import com.weathersync.di.navModule
-import com.weathersync.di.settingsModule
-import com.weathersync.di.subscriptionModule
-import com.weathersync.di.utilsModule
+import com.weathersync.features.activityPlanning.ForecastRepository
+import com.weathersync.features.activityPlanning.local.LocalPlannerStore
+import com.weathersync.features.activityPlanning.presentation.ActivityPlanningViewModel
+import com.weathersync.features.settings.data.SelectedWeatherUnits
+import com.weathersync.features.settings.data.WeatherUnit
+import com.weathersync.utils.ai.LocalWeatherAI
+import com.weathersync.utils.weather.LocationClient
+import com.weathersync.utils.weather.WeatherLocation
+import io.ktor.client.engine.android.Android
 import org.koin.android.ext.koin.androidContext
-import org.koin.android.ext.koin.androidLogger
 import org.koin.core.context.startKoin
-import org.koin.core.logger.Level
+import org.koin.core.module.dsl.viewModel
+import org.koin.dsl.module
 
-class WeatherSyncApplication: Application() {
+class WeatherSyncApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        Firebase.appCheck.installAppCheckProviderFactory(
-            if (BuildConfig.DEBUG) DebugAppCheckProviderFactory.getInstance()
-            else PlayIntegrityAppCheckProviderFactory.getInstance()
-        )
         startKoin {
-            androidLogger(Level.DEBUG)
             androidContext(this@WeatherSyncApplication)
-            modules(
-                utilsModule,
-                subscriptionModule,
-                navModule,
-                authModule,
-                homeModule,
-                activityPlanningModule,
-                settingsModule
-            )
+            modules(module {
+                single { LocalPlannerStore(this@WeatherSyncApplication) }
+                single { LocalWeatherAI(get()) }
+                single<WeatherLocation> { LocationClient.create(this@WeatherSyncApplication) }
+                single {
+                    ForecastRepository(Android.create(), get<WeatherLocation>(), networkLogging = false) {
+                        SelectedWeatherUnits(
+                            WeatherUnit.Temperature.Celsius,
+                            WeatherUnit.WindSpeed.KMH,
+                            WeatherUnit.Visibility.Kilometers
+                        )
+                    }
+                }
+                viewModel { ActivityPlanningViewModel(get(), get(), get()) }
+            })
         }
     }
 }

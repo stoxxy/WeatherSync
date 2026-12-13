@@ -9,7 +9,7 @@ import com.weathersync.features.activityPlanning.domain.PlanProgressObserver
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.weathersync.utils.weather.weatherCodeToDescription
-import com.weathersync.features.home.domain.canonicalWindUnit
+import com.weathersync.utils.weather.canonicalWindUnit
 import java.math.BigDecimal
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -33,10 +33,11 @@ internal data class PlanQuery(
     val labels: Map<String, Int>,
     val fixedDuration: Int?,
     val maxChoices: Int,
-    val hasTimeline: Boolean
+    val hasTimeline: Boolean,
+    val conditions: Map<Int, String> = emptyMap()
 ) {
-    fun schema() = planSchema(labels, fixedDuration, maxChoices, hasTimeline)
-    fun parse(json: String) = planLines(json, labels, hasTimeline)
+    fun schema() = planSchema(labels, fixedDuration, maxChoices, hasTimeline, conditions.values.distinct())
+    fun parse(json: String) = planLines(json, labels, hasTimeline, conditions)
 }
 
 private fun ForecastValue.number() = (value as Number).toDouble().toString().removeSuffix(".0")
@@ -222,7 +223,7 @@ internal class ForecastPlanner(
     }
 
     private fun query(
-        ids: List<Int>, length: Int, final: Boolean, single: Boolean = false, events: String = ""
+        ids: List<Int>, length: Int, final: Boolean, events: String = ""
     ): PlanQuery {
         val choices = ids.joinToString("|", "(", ")")
         val duration = if (fixedHours != null || length > 1) length.toString() else "[1-9][0-9]{0,2}"
@@ -244,26 +245,25 @@ internal class ForecastPlanner(
             val chance = profile[3].replace('.', 'p')
             "P${chance}_${sky}_${temp}_${clock}_id$id"
         }
-        val choiceCount = if (single) "Give only the best start." else "Give one best option or up to three equally good starts."
-        val instructions = if (events.isNotEmpty()) {
-            "Select a complete window matching the request. Before an event means finish by its onset. During means the event must be present. " +
-                "Choose a listed start time in HH:mm. Hours is duration. $choiceCount " +
-                "Write the reason in $outputLanguage. Explain how the selected conditions help in one short sentence. " +
-                "No numbers, times or other periods in the reason. Empty choices if unsuitable or unrelated."
-        } else {
-            "Compare complete windows. Respect the request, place and time. " +
-                "For flexible outdoor plans prefer 07:00 to 20:00 with the lowest precipitation risk unless requested otherwise. " +
-                if (final) "JSON choices. Start=P (precipitation %), condition, temperature, HHmm, id. $choiceCount Hours is duration. Explain how the forecast fits the activity in one sentence in $outputLanguage. Include precipitation risk. Omit amounts, times and numbers. Empty list if unsuitable or unrelated."
-                else "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
+        val conditions = if (events.isEmpty()) emptyMap() else
+            includedHours(ids, length).associateWith { profiles[it][4].replace(labelSeparator, "_").trim('_') }
+        val goal = "Choose one complete window for the request. Prefer the requested conditions. " +
+            "For flexible outdoor plans prefer 07:00 to 20:00 with lowest precipitation risk. "
+        val instructions = when {
+            !final -> goal + "Return one ID/hours. INVALID for unrelated input, NONE if unsuitable."
+            events.isNotEmpty() ->
+                "Choose one listed start matching the request. Hours is duration. Before means finish by onset. " +
+                "During means overlap. After means start when it ends. Cite the event condition from the timeline. " +
+                "In one short sentence in $outputLanguage explain the benefit to the activity. " +
+                "Keep the exact intensity. Omit times and numbers. Empty choices if unsuitable."
+            else -> goal + "Start=P (precipitation chance), condition, temperature, HHmm, id. Hours is duration. " +
+                "In one short sentence in $outputLanguage explain how the chosen forecast helps. " +
+                "Chance is uncertain. Omit amounts, times and numbers. Empty choices if unsuitable."
         }
-        val pattern = if (final) "INVALID|NONE|$line(\\n$line){0,2}" else "INVALID|NONE|$entry"
-        val budget = when {
-            !final -> 12
-            single -> 112
-            else -> 192
-        }
+        val pattern = if (final) "INVALID|NONE|$line" else "INVALID|NONE|$entry"
+        val budget = if (!final) 12 else if (events.isEmpty()) 112 else 136
         return PlanQuery(ids, instructions, input(ids, length, events), pattern, budget, final,
-            labels, length.takeIf { fixedHours != null || it > 1 }, if (single || !final) 1 else 3, events.isNotEmpty())
+            labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions)
     }
 
     /** LiteRT 0.16 exposes counts after prefill. Estimate before calling it, reserving
@@ -290,16 +290,13 @@ internal class ForecastPlanner(
         return cost + q.outputTokens + 112 <= LocalPlannerStore.MODEL_CONTEXT_TOKENS
     }
 
-    // Reserve fewer output tokens before splitting the input. This keeps complete
-    // windows together even when three explanations would exceed the context.
+    // One ranked result keeps the explanation and its evidence in one context.
+    // The optional timeline cannot force an extra call or remove a start.
     private fun finalQuery(ids: List<Int>, length: Int): PlanQuery? {
-        // A redundant timeline must never force an extra conversation or cost a start.
-        val compact = query(ids, length, true).takeIf(::fits)
-            ?: query(ids, length, true, single = true).takeIf(::fits) ?: return null
+        val compact = query(ids, length, true).takeIf(::fits) ?: return null
         val events = timeline(includedHours(ids, length))
         if (events.isEmpty()) return compact
-        return query(ids, length, true, single = compact.maxChoices == 1, events = events)
-            .takeIf(::fits) ?: compact
+        return query(ids, length, true, events).takeIf(::fits) ?: compact
     }
 
     // Find a fitting prefix. More than one call is needed only for a long input or

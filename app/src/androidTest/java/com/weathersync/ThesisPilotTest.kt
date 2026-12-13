@@ -14,14 +14,8 @@ import com.weathersync.features.activityPlanning.data.SingleForecast
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
 import com.weathersync.features.activityPlanning.local.InsufficientMemoryException
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
-import com.weathersync.features.home.data.CurrentWeather
-import com.weathersync.features.home.data.tipCount
-import com.weathersync.features.home.domain.*
 import com.weathersync.utils.ai.*
-import com.weathersync.utils.ai.data.GenerationOptions
 import kotlinx.coroutines.*
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assume.assumeTrue
@@ -38,7 +32,9 @@ import java.util.concurrent.atomic.AtomicLong
 @RunWith(AndroidJUnit4::class)
 class ThesisPilotTest {
     private val languages = listOf("pl", "en", "ru", "es")
-    private val scenarios = listOf("H1", "H2", "H3", "H4", "P1", "P2", "P3", "P4")
+    // Keep the original pair IDs so results can be joined to previous runs.
+    private val scenarios = listOf("P1", "P2", "P3", "P4")
+    private val plannerPairs = 17..32
     private val start = LocalDateTime.parse("2026-12-14T08:00")
     private val now = start.minusMinutes(30)
     private val requests = listOf(
@@ -53,8 +49,8 @@ class ThesisPilotTest {
     )
 
     private inner class Trial(val pair: Int, val variant: String) {
-        val scenario = scenarios[(pair - 1) / 4]
-        val locale = languages[(pair - 1) % 4]
+        val scenario = scenarios[(pair - plannerPairs.first) / languages.size]
+        val locale = languages[(pair - plannerPairs.first) % languages.size]
         val calls = JSONArray()
         val data = JSONObject().put("response_id", UUID.randomUUID().toString()).put("pair_id", pair)
             .put("scenario", scenario).put("locale", locale).put("variant", variant).put("calls", calls)
@@ -69,33 +65,6 @@ class ThesisPilotTest {
                 })
             call.put("reply", raw)
             return raw
-        }
-
-        suspend fun home(store: LocalPlannerStore, ai: LocalWeatherAI): String {
-            val observation = CurrentWeather(locality = "Wrocław, Poland", tempUnit = "°C", windSpeedUnit = "km/h",
-                temp = if (scenario in listOf("H1", "H2")) 15.0 else 8.0,
-                windSpeed = if (scenario == "H2") 45.0 else 8.0, time = "2026-12-14T13:00",
-                weatherCode = if (scenario == "H4") 61 else 3)
-            val facts = homeWeatherFacts(observation)
-            data.put("task", facts)
-            val weather = AdviceWeather.from(observation)
-            val contract = HomeAdviceContract(locale, weather)
-            val options = GenerationOptions(contract.instructions, facts, true, 384, language = locale, homeWeather = weather)
-            return store.withTextEngine { engine ->
-                generateLocalHomeAdvice(options) { instructions, prompt, limit, schema ->
-                    if (variant == "two") {
-                        homeLines(ai.ask(engine, instructions, prompt, limit, schema))
-                    } else {
-                        // Split the exact same card into one conversation per required field.
-                        val keys = JSONObject(schema).getJSONArray("required")
-                        (0 until keys.length()).map { i ->
-                            val tip = HomeTip.entries.single { it.key == keys.getString(i) }
-                            homeLines(ai.ask(engine, contract.instructionsFor(listOf(tip)), prompt,
-                                limit / keys.length(), homeSchema(listOf(tip.key))))
-                        }.joinToString("\n")
-                    }
-                }
-            }
         }
 
         suspend fun plan(store: LocalPlannerStore, ai: LocalWeatherAI): String {
@@ -150,13 +119,13 @@ class ThesisPilotTest {
         assumeTrue("Opt in with -e thesisPilot <git SHA>", revision.isNotEmpty())
         require(revision.matches(Regex("[a-f0-9]{7,40}")))
         val selected = args.getString("pair")?.toInt()
-        require(selected == null || selected in 1..32)
+        require(selected == null || selected in plannerPairs)
         val smokePL = args.getString("smokePL") == "true"
         require(!smokePL || selected == null)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val dir = context.noBackupFilesDir
         val model = File(dir, "planner.litertlm")
-        require(model.isFile) { "Import the model in Settings" }
+        require(model.isFile) { "Import the model on the activity planning screen" }
         val digest = MessageDigest.getInstance("SHA-256")
         model.inputStream().use { input ->
             val buffer = ByteArray(65536)
@@ -174,10 +143,10 @@ class ThesisPilotTest {
         val store = LocalPlannerStore(context)
         val ai = LocalWeatherAI(store)
         runBlocking {
-            for (p in 1..32) {
+            for (p in plannerPairs) {
                 if (selected != null && selected != p) continue
-                if (smokePL && p !in setOf(1, 17, 21, 25, 29)) continue
-                val variants = if (p <= 16) listOf("six", "two") else listOf("reduced", "full")
+                if (smokePL && p !in setOf(17, 21, 25, 29)) continue
+                val variants = listOf("reduced", "full")
                 val reverse = ((p - 1) / 4 + (p - 1) % 4) % 2 == 1
                 for ((index, variant) in (if (reverse) variants.reversed() else variants).withIndex()) {
                     val trial = Trial(p, variant)
@@ -193,12 +162,8 @@ class ThesisPilotTest {
                     }
                     val t0 = SystemClock.elapsedRealtime()
                     try {
-                        val response = if (p <= 16) trial.home(store, ai) else trial.plan(store, ai)
+                        val response = trial.plan(store, ai)
                         row.put("status", "accepted").put("response", response)
-                    } catch (e: InvalidHomeAdvice) {
-                        row.put("status", if (e.accepted.tipCount() > 0) "partial" else "rejected")
-                            .put("response", Json.encodeToString(e.accepted)).put("issues", e.message)
-                        if (e.cause != null) throw e
                     } catch (e: NoForecastWindow) {
                         row.put("eligible_ids", JSONArray())
                         row.put("status", if (trial.scenario == "P4") "no_window" else "unexpected_no_window")

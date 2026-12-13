@@ -7,20 +7,13 @@ import android.os.Debug
 import android.os.SystemClock
 import android.system.Os
 import com.google.ai.edge.litertlm.Backend
-import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
-import com.google.ai.edge.litertlm.ResponseFormat
-import com.google.ai.edge.litertlm.SamplerConfig
-import com.google.ai.edge.litertlm.ThinkingConfig
 import com.weathersync.features.activityPlanning.data.OpenMeteoForecast
-import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.data.toForecast
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -44,13 +37,10 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneId
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlin.math.max
-import kotlin.math.roundToLong
 
 private val SAVED_FORECAST_FRESH_FOR: Duration = Duration.ofHours(6)
 private val SAVED_FORECAST_USABLE_FOR: Duration = Duration.ofHours(24)
@@ -62,8 +52,7 @@ internal data class SavedForecast(
     val zone: String,
     @Serializable(with = InstantAsStringSerializer::class)
     val fetchedAt: Instant,
-    val days: Int,
-    val owner: String? = null
+    val days: Int
 ) {
     fun isFresh(now: Instant = Instant.now()): Boolean {
         val age = Duration.between(fetchedAt, now)
@@ -84,25 +73,7 @@ internal object InstantAsStringSerializer : KSerializer<Instant> {
     override fun deserialize(decoder: Decoder): Instant = Instant.parse(decoder.decodeString())
 }
 
-internal data class InferenceMetrics(
-    val totalMs: Long,
-    val initializationMs: Long,
-    val firstTokenMs: Long,
-    val prefillTokenCount: Int,
-    val prefillTokensPerSecond: Double,
-    val decodeTokenCount: Int,
-    val decodeTokensPerSecond: Double,
-    val peakPssMb: Long
-)
-
-internal data class PlannerRecommendation(
-    val hour: PlannerHour?,
-    val metrics: InferenceMetrics? = null
-)
-
-internal enum class InferenceBackend { CPU, GPU }
-
-internal class MissingLocalModel : Exception("Import a local model in Settings")
+internal class MissingLocalModel : Exception("Import a local model")
 
 internal class InsufficientMemoryException(
     val availableMb: Long,
@@ -212,21 +183,6 @@ internal class LocalPlannerStore(private val context: Context) {
         }
     }
 
-    suspend fun savedPlan(days: Int, owner: String?): Pair<String, Forecast>? {
-        val saved = readForecast() ?: return null
-        val zone = ZoneId.systemDefault()
-        if (owner == null || saved.owner != owner || saved.zone != zone.id || saved.days > days) return null
-        val now = LocalDateTime.now(zone)
-        if (!saved.isUsable()) return null
-        val forecast = runCatching {
-            saved.data.copy(locality = saved.locality).toForecast(saved.days)
-        }.getOrNull() ?: return null
-        if (forecast.forecast.none { LocalDateTime.parse(it.time.value.toString()) >= now }) return null
-        val display = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(java.util.Locale.getDefault())
-        val label = "${saved.locality} · ${LocalDateTime.ofInstant(saved.fetchedAt, zone).format(display)}"
-        return label to forecast
-    }
-
     suspend fun saveForecast(snapshot: SavedForecast) = withContext(Dispatchers.IO) {
         require(snapshot.data.displayZone == snapshot.zone &&
             snapshot.data.toForecast(snapshot.days).forecast.isNotEmpty()
@@ -235,81 +191,6 @@ internal class LocalPlannerStore(private val context: Context) {
             val temporary = File(context.noBackupFilesDir, "planner-forecast-${System.currentTimeMillis()}.tmp")
             temporary.writeText(json.encodeToString(snapshot))
             moveAtomically(temporary, forecastFile)
-        }
-    }
-
-    @OptIn(ExperimentalApi::class)
-    suspend fun recommend(
-        activity: String,
-        forecast: SavedForecast,
-        profile: ActivityProfile,
-        droneMaxWindKmh: Double,
-        backend: InferenceBackend
-    ): PlannerRecommendation = withContext(Dispatchers.Default) {
-        lock.withLock {
-            require(forecast.isUsable()) { "The forecast is older than 24 hours" }
-            val now = LocalDateTime.now(ZoneId.of(forecast.zone))
-            val input = PlannerInput.from(forecast.data, now, profile, droneMaxWindKmh)
-            if (input.hours.isEmpty()) return@withLock PlannerRecommendation(null)
-            require(hasModel()) { "Import a .litertlm model first" }
-            requireMemoryHeadroom(modelFile)
-
-            val startedAt = SystemClock.elapsedRealtime()
-            var peakPssKb = Debug.getPss().toLong()
-            val runtimeBackend = when (backend) {
-                InferenceBackend.CPU -> Backend.CPU()
-                InferenceBackend.GPU -> Backend.GPU()
-            }
-            ExperimentalFlags.enableBenchmark = true
-            val engine = Engine(
-                EngineConfig(
-                    modelPath = modelFile.absolutePath,
-                    backend = runtimeBackend,
-                    maxNumTokens = MODEL_CONTEXT_TOKENS,
-                    cacheDir = modelCacheDirectory(modelFile, backend).absolutePath
-                )
-            )
-            try {
-                val initializationStarted = SystemClock.elapsedRealtime()
-                engine.initialize()
-                val initializationMs = SystemClock.elapsedRealtime() - initializationStarted
-                peakPssKb = max(peakPssKb, Debug.getPss().toLong())
-
-                engine.createConversation(
-                    ConversationConfig(
-                        systemInstruction = Contents.of(
-                            "Choose the safest suitable row for A. Reply only with i or NONE."
-                        ),
-                        samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
-                        maxOutputToken = 8,
-                        thinkingConfig = ThinkingConfig(enableThinking = false),
-                        enableResponseFormat = true
-                    )
-                ).use { conversation ->
-                    val allowedOutput = (1..input.hours.size).joinToString("|", prefix = "NONE|")
-                    val reply = conversation.sendMessage(
-                        input.prompt(activity, now),
-                        responseFormat = ResponseFormat.regex(allowedOutput)
-                    ).toString()
-                    peakPssKb = max(peakPssKb, Debug.getPss().toLong())
-                    val benchmark = conversation.getBenchmarkInfo()
-                    PlannerRecommendation(
-                        hour = input.selectedHour(reply),
-                        metrics = InferenceMetrics(
-                            totalMs = SystemClock.elapsedRealtime() - startedAt,
-                            initializationMs = initializationMs,
-                            firstTokenMs = (benchmark.timeToFirstTokenInSecond * 1000).roundToLong(),
-                            prefillTokenCount = benchmark.lastPrefillTokenCount,
-                            prefillTokensPerSecond = benchmark.lastPrefillTokensPerSecond,
-                            decodeTokenCount = benchmark.lastDecodeTokenCount,
-                            decodeTokensPerSecond = benchmark.lastDecodeTokensPerSecond,
-                            peakPssMb = peakPssKb / 1024
-                        )
-                    )
-                }
-            } finally {
-                if (engine.isInitialized()) engine.close()
-            }
         }
     }
 
@@ -334,7 +215,7 @@ internal class LocalPlannerStore(private val context: Context) {
                 modelPath = file.absolutePath,
                 backend = Backend.CPU(),
                 maxNumTokens = MODEL_CONTEXT_TOKENS,
-                cacheDir = modelCacheDirectory(file, InferenceBackend.CPU).absolutePath
+                cacheDir = modelCacheDirectory(file).absolutePath
             ))
             try {
                 engine.initialize()
@@ -376,13 +257,13 @@ internal class LocalPlannerStore(private val context: Context) {
         }
     }
 
-    private fun modelCacheDirectory(file: File, backend: InferenceBackend): File {
+    private fun modelCacheDirectory(file: File): File {
         // The inode survives validation's atomic rename, but changes on model replacement.
         val inode = runCatching { Os.stat(file.absolutePath).st_ino }.getOrDefault(0L)
         val directory = File(
             context.cacheDir,
             "planner-engine-${file.length()}-${file.lastModified()}-$inode-" +
-                "${backend.name.lowercase()}-$MODEL_CONTEXT_TOKENS"
+                "cpu-$MODEL_CONTEXT_TOKENS"
         )
         require(directory.isDirectory || directory.mkdirs()) {
             "The local inference cache cannot be created"

@@ -1,6 +1,5 @@
 package com.weathersync.features.activityPlanning.data
 
-import com.weathersync.features.home.data.ObservationArea
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -12,8 +11,7 @@ import java.time.temporal.ChronoUnit
 data class Forecast(
     val forecast: List<SingleForecast>,
     val forecastDays: Int,
-    val locality: String,
-    val area: ObservationArea? = null
+    val locality: String
 )
 data class SingleForecast(
     val time: ForecastValue,
@@ -44,7 +42,6 @@ data class OpenMeteoForecast(
     val locality: String = "",
     // The provider returns UTC points. Old snapshots without this marker used local times.
     val displayZone: String? = null,
-    val area: ObservationArea? = null,
     @SerialName("utc_offset_seconds")
     val utcOffsetSeconds: Int = 0
 )
@@ -91,7 +88,7 @@ data class Hourly(
 )
 
 fun OpenMeteoForecast.toForecast(forecastDays: Int): Forecast =
-    Forecast(intervalRows(forecastDays), forecastDays, locality, area)
+    Forecast(intervalRows(forecastDays), forecastDays, locality)
 
 private val skyCodes = setOf(0, 1, 2, 3, 45, 48)
 private val precipitationCodes = setOf(

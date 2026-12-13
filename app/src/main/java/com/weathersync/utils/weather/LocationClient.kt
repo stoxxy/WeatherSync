@@ -5,7 +5,7 @@ import android.location.Address
 import android.location.Geocoder
 import android.location.Location
 import android.os.Build
-import com.weathersync.features.home.data.Coordinates
+import com.weathersync.R
 import java.util.Locale
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -15,13 +15,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
+data class Coordinates(val locality: String, val lat: Double, val lon: Double)
+
 fun interface WeatherLocation {
     suspend fun getCoordinates(): Coordinates
 }
 
 class LocationClient internal constructor(
     private val currentFix: suspend () -> Location,
-    private val lookupLocality: suspend (Location) -> String?
+    private val lookupLocality: suspend (Location) -> String?,
+    private val currentLocationLabel: () -> String = { "Current location" }
 ) : WeatherLocation {
     override suspend fun getCoordinates(): Coordinates {
         val fix = currentFix()
@@ -33,15 +36,20 @@ class LocationClient internal constructor(
         } catch (_: Exception) {
             null
         }
-        return Coordinates(locality ?: "Current location", fix.latitude, fix.longitude)
+        return Coordinates(locality?.takeIf { it.isNotBlank() } ?: currentLocationLabel(), fix.latitude, fix.longitude)
     }
 
     companion object {
         fun create(context: Context): LocationClient {
             val app = context.applicationContext
             val device = DeviceLocation(app)
-            val geocoder = Geocoder(app, Locale.getDefault())
-            return LocationClient(device::currentFix) { fix -> geocoder.locality(fix) }
+            return LocationClient(
+                currentFix = device::currentFix,
+                lookupLocality = { fix ->
+                    if (Geocoder.isPresent()) Geocoder(app, Locale.getDefault()).locality(fix) else null
+                },
+                currentLocationLabel = { app.getString(R.string.weather_location_current) }
+            )
         }
     }
 }

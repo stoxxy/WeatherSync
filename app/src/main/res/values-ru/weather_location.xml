@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="weather_location_permission">Разрешите WeatherSync определять примерное местоположение при использовании приложения и обновите прогноз.</string>
+    <string name="weather_location_disabled">Включите геолокацию в настройках Android и обновите прогноз.</string>
+    <string name="weather_location_no_fix">Не удалось определить местоположение. Повторите попытку там, где сигнал лучше.</string>
+    <string name="weather_location_current">Текущее местоположение</string>
+</resources>
