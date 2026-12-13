@@ -160,12 +160,12 @@ internal class ForecastPlanner(
             val sky = profile[4].replace(labelSeparator, "_").trim('_')
             val temp = profile[0].replace('.', 'p') + rows[id].temp.unit.last()
             val clock = times[id].toLocalTime().format(keyTime)
-            "${sky}_${temp}_${clock}_id$id"
+            val chance = profile[3].replace('.', 'p')
+            "P${chance}_${sky}_${temp}_${clock}_id$id"
         }
-        val instructions = "Compare the weather profiles over the whole requested duration. Respect place and time. " +
-            "For flexible outdoor plans prefer daytime (07:00 to 20:00) with no precipitation and the lowest precipitation probability unless requested otherwise. " +
-            "Use only given IDs. " +
-            if (final) "Return JSON choices. Select by condition, temperature, local HHmm and id. Give the best start and only equally suitable alternatives, three at most. Hours is duration, default 1. Reason: one sentence in the request language linking a weather condition to this activity. No numbers. Empty list if unrelated or unsuitable."
+        val instructions = "Compare complete windows. Respect the request, place and time. " +
+            "For flexible outdoor plans prefer dry daytime hours (07:00 to 20:00) with the lowest precipitation probability unless the user prefers otherwise. " +
+            if (final) "Return JSON choices. Starts encode P (precipitation %), condition, temperature, local HHmm and id. Give one best option or up to three equally good starts. Hours is duration. Explain how the weather affects this activity in one sentence in the request language, without numbers. Empty list if unsuitable or unrelated."
             else "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
         val pattern = if (final) "INVALID|NONE|$line(\\n$line){0,2}" else "INVALID|NONE|$entry"
         return PlanQuery(ids, instructions, input(ids, length), pattern, if (final) 192 else 12, final,

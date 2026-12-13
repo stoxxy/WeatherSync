@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [device, unit, release]
+        suite: [device, baseline, unit, release]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -41,18 +41,23 @@ jobs:
           pathlib.Path("app/google-services.json").write_text(json.dumps({"project_info":project,"client":[client],"configuration_version":"1"}))
           PY
       - name: Compile app and instrumentation tests
-        if: matrix.suite == 'device'
+        if: matrix.suite == 'device' || matrix.suite == 'baseline'
         run: bash gradlew --no-daemon assembleDebug :app:assembleDebugAndroidTest
       - name: Verify location and native model advice on Android 35
-        if: matrix.suite == 'device'
+        if: matrix.suite == 'device' || matrix.suite == 'baseline'
         timeout-minutes: 18
-        run: bash .github/scripts/test-device-location.sh
+        run: bash .github/scripts/test-device-location.sh ${{ matrix.suite }}
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.suite == 'device'
+        if: always() && (matrix.suite == 'device' || matrix.suite == 'baseline')
         with:
-          name: native-model-reports
+          name: ${{ matrix.suite == 'baseline' && 'baseline-model-reports' || 'native-model-reports' }}
           path: ${{ runner.temp }}/weather-native-model-replays/
           if-no-files-found: ignore
+      - uses: actions/cache@v4
+        if: matrix.suite == 'unit'
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('gradle/libs.versions.toml', 'app/src/test/resources/robolectric.properties') }}
       - name: Run unit tests
         if: matrix.suite == 'unit'
         run: bash gradlew --no-daemon testDebugUnitTest
