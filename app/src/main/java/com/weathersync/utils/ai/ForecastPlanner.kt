@@ -185,16 +185,35 @@ internal class ForecastPlanner(
 
     private fun daytime(id: Int) = times[id].hour in 7..20
 
-    private fun periodKey(id: Int): String {
-        val period = if (daytime(id)) "Daytime" else "Nighttime"
-        val profile = profiles[id]
-        val chance = profile[3].replace('.', 'p')
-        val sky = profile[4].replace(labelSeparator, "_").trim('_')
-        val temp = profile[0].replace('.', 'p') + rows[id].temp.unit.last()
-        return "${period}_${chance}pct_${sky}_$temp"
+    /** Describe the measured range in each time band. No absolute thresholds,
+     * activity names or preferred conditions enter this transformation. Even
+     * the extrema remain equally selectable, e.g. for precipitation photography. */
+    private fun periodKeys(ids: List<Int>): Map<Int, String> {
+        val keys = mutableMapOf<Int, String>()
+        for ((day, group) in ids.groupBy(::daytime)) {
+            val period = if (day) "Daytime" else "Nighttime"
+            val chances = group.associateWith { profiles[it][3].toDouble() }
+            val min = chances.values.min()
+            val max = chances.values.max()
+            for ((id, value) in chances) {
+                val relative = when {
+                    min == max -> ""
+                    value == min -> "lowest_"
+                    value == max -> "highest_"
+                    else -> "intermediate_"
+                }
+                val profile = profiles[id]
+                val chance = profile[3].replace('.', 'p')
+                val sky = profile[4].replace(labelSeparator, "_").trim('_')
+                val temp = profile[0].replace('.', 'p') + rows[id].temp.unit.last()
+                keys[id] = "${period}_${relative}${chance}pct_${sky}_$temp"
+            }
+        }
+        return keys
     }
 
-    private fun table(ids: List<Int>, length: Int, describeProfiles: Boolean, periodFirst: Boolean): String {
+    private fun table(ids: List<Int>, length: Int, describeProfiles: Boolean, keys: Map<Int, String>): String {
+        val periodFirst = keys.isNotEmpty()
         val included = includedHours(ids, length)
         val byProfile = included.groupBy { profiles[it] }
         val unit = rows.first()
@@ -235,7 +254,7 @@ internal class ForecastPlanner(
                     if (periodFirst) {
                         // Show the exact legal key prefixes beside the measurements.
                         // Both periods are available. No condition is ranked here.
-                        for ((prefix, group) in occurrences.groupBy(::periodKey)) {
+                        for ((prefix, group) in occurrences.groupBy { keys.getValue(it) }) {
                             append("\n  ").append(prefix).append(" IDs ").append(ranges(group))
                         }
                     } else append(". IDs ").append(ranges(occurrences))
@@ -266,14 +285,14 @@ internal class ForecastPlanner(
         }
     }
 
-    private fun input(ids: List<Int>, length: Int, events: String, compact: Boolean, periodFirst: Boolean): String = buildString {
+    private fun input(ids: List<Int>, length: Int, events: String, compact: Boolean, keys: Map<Int, String>): String = buildString {
         append("Now $now. Place: $place. ")
         if (compact) append("Activity: $request\n")
         if (fixedHours != null || length > 1) append("Duration: $length h. ")
         else append("Infer whole hours from the activity, default 1. ")
         limits.windBelowKmh?.let { append("Wind strictly below $it km/h throughout. ") }
         limits.feelsAboveC?.let { append("Feels strictly above $it °C throughout. ") }
-        append('\n').append(table(ids, length, describeProfiles = !compact && events.isEmpty(), periodFirst = periodFirst))
+        append('\n').append(table(ids, length, describeProfiles = !compact && events.isEmpty(), keys = keys))
         if (events.isNotEmpty()) {
             append(events)
             append("\nStart times: ").append(ids.joinToString(", ") { times[it].toLocalTime().toString() })
@@ -310,6 +329,7 @@ internal class ForecastPlanner(
             ids.groupBy { profiles[it] }.let { groups ->
                 groups.size <= 3 && groups.values.any { it.any(::daytime) && !it.all(::daytime) }
             }
+        val keys = if (periodFirst) periodKeys(ids) else emptyMap()
         val references = mutableMapOf<String, EventReference>()
         if (final) for (id in ids) {
             val clock = times[id].toLocalTime().format(keyTime)
@@ -336,7 +356,7 @@ internal class ForecastPlanner(
                     }
                 }
             } else if (periodFirst) {
-                labels["${periodKey(id)}_${clock}_id$id"] = id
+                labels["${keys.getValue(id)}_${clock}_id$id"] = id
             } else {
                 // Emit the observed condition first. Its continuation in the JSON grammar
                 // contains only times at which that condition actually occurs.
@@ -381,7 +401,7 @@ internal class ForecastPlanner(
             events.isEmpty() -> 112
             else -> 136
         }
-        return PlanQuery(ids, instructions, input(ids, length, events, compact, periodFirst), pattern, budget, final,
+        return PlanQuery(ids, instructions, input(ids, length, events, compact, keys), pattern, budget, final,
             labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions, references)
     }
 

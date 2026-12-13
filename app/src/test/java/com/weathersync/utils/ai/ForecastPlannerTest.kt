@@ -255,6 +255,27 @@ class ForecastPlannerTest {
         }
     }
 
+    @Test fun relativeProbabilitiesBelongToTheirOwnPeriodAndNeverExcludeAnExtreme() = runTest {
+        val rows = List(48) { i ->
+            val probability = when {
+                i % 3 == 0 -> 55.0
+                i % 24 in 7..20 -> 80.0
+                else -> 5.0
+            }
+            row(i).copy(precipProb = ForecastValue(probability, "%"))
+        }
+        val p = planner(rows, PlanConstraints(1), "I need the highest chance of precipitation for photos.")
+        p.generate(p.batches(), true, { now }) { q ->
+            assertTrue(q.final)
+            assertEquals(rows.indices.toList(), q.labels.values.toList())
+            assertEquals(0, q.labels["Nighttime_highest_55pct_Overcast_12C_0000_id0"])
+            assertEquals(9, q.labels["Daytime_lowest_55pct_Overcast_12C_0900_id9"])
+            val key = "Daytime_highest_80pct_Overcast_12C_0800_id8"
+            assertTrue(q.prompt.contains("Daytime_highest_80pct_Overcast_12C IDs"))
+            q.parse("""{"choices":[{"start":"$key","hours":1,"reason":"This period offers the greatest chance of precipitation."}]}""")
+        }.also { assertEquals(listOf(8), it.selectedIds) }
+    }
+
     @Test fun aChangingForecastKeepsTheConditionAttachedToEachIntermediateId() = runTest {
         val forecast = List(25) { i -> row(i).copy(weatherCode = ForecastValue(if (i % 3 == 0) 45 else 3, "WMO")) }
         val p = planner(forecast, PlanConstraints(1), "Outdoor photos")
