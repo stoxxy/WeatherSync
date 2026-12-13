@@ -178,11 +178,51 @@ class ForecastPlannerTest {
         assertEquals(1, calls)
     }
 
+    private fun hiking(hours: Int) = planner(List(48) { i ->
+        row(i, speed = i + 1.5, feels = i - 0.5).copy(
+            temp = ForecastValue(i + 0.5, "°C"),
+            precipProb = ForecastValue(30 + i, "%"),
+            humidity = ForecastValue(90 - i, "%"),
+            weatherCode = ForecastValue(if (i % 2 == 0) 61 else 3, "wmo code"),
+            visibility = ForecastValue(12000 - i * 10, "m"),
+            pressure = ForecastValue(1000.5 + i, "hPa")
+        )
+    }, PlanConstraints(hours), "hiking at 10:00")
+
+    @Test fun compareTwoCompleteLongWindowsWithOneExplanationBeforeSplitting() = runTest {
+        val p = hiking(5)
+        val batches = p.batches()
+        assertEquals(listOf(listOf(10, 34)), batches)
+        var calls = 0
+        val result = p.generate(batches, true, { now }) { query ->
+            calls++
+            assertTrue(query.final)
+            assertEquals(1, query.maxChoices)
+            assertEquals(112, query.outputTokens)
+            assertTrue(query.prompt.contains("14: 14.5,13.5"))
+            assertTrue(query.prompt.contains("38: 38.5,37.5"))
+            "10/5: The lighter breeze makes the hike more comfortable."
+        }
+        assertEquals(1, calls)
+        assertEquals(start.plusHours(10), result.firstStart)
+        assertTrue(result.text.contains("15:00"))
+        assertFailsWith<NoModelSuggestion> {
+            p.generate(batches, true, { now }) {
+                "10/5: The lighter breeze makes the hike more comfortable.\n34/5: The heat makes hydration important during the hike."
+            }
+        }
+    }
+
+    @Test fun impossibleComparisonIsDetectedBeforeLoadingTheEngine() {
+        assertFailsWith<ForecastTooDetailed> { hiking(8).batches() }
+    }
+
     @Test fun twoRecurringProfilesFitTogetherAndBothReachGemma() = runTest {
         val rows = List(48) { i -> row(i).copy(weatherCode = ForecastValue(if (i % 3 == 2) 3 else 77, "WMO")) }
         val p = planner(rows, text = "walking")
         assertEquals((0..47).toList(), p.batches().single())
         p.generate(p.batches(), true, { now }) { query ->
+            assertEquals(3, query.maxChoices)
             assertEquals((0..47).toList(), query.labels.values.toList())
             assertTrue(query.labels.keys.all { Regex("[A-Za-z0-9_-]+").matches(it) })
             assertEquals(0, query.labels["P10_Snow_grains_12C_0000_id0"])

@@ -28,7 +28,8 @@ internal data class PlanQuery(
     val outputTokens: Int,
     val final: Boolean,
     val labels: Map<String, Int>,
-    val fixedDuration: Int?
+    val fixedDuration: Int?,
+    val maxChoices: Int
 )
 
 private fun ForecastValue.number() = (value as Number).toDouble().toString().removeSuffix(".0")
@@ -146,7 +147,7 @@ internal class ForecastPlanner(
         append('\n').append(table(ids, length))
     }
 
-    private fun query(ids: List<Int>, length: Int, final: Boolean): PlanQuery {
+    private fun query(ids: List<Int>, length: Int, final: Boolean, single: Boolean = false): PlanQuery {
         val choices = ids.joinToString("|", "(", ")")
         val duration = if (fixedHours != null || length > 1) length.toString() else "[1-9][0-9]{0,2}"
         val entry = "$choices/$duration"
@@ -163,19 +164,24 @@ internal class ForecastPlanner(
             val chance = profile[3].replace('.', 'p')
             "P${chance}_${sky}_${temp}_${clock}_id$id"
         }
+        val choiceCount = if (single) "Give only the best start." else "Give one best option or up to three equally good starts."
         val instructions = "Compare complete windows. Respect the request, place and time. " +
             "For flexible outdoor plans prefer dry daytime hours (07:00 to 20:00) with the lowest precipitation probability unless the user prefers otherwise. " +
-            if (final) "Return JSON choices. Starts encode P (precipitation %), condition, temperature, local HHmm and id. Give one best option or up to three equally good starts. Hours is duration. Explain how the weather affects this activity in one sentence in the request language, without numbers. Empty list if unsuitable or unrelated."
+            if (final) "Return JSON choices. Starts encode P (precipitation %), condition, temperature, local HHmm and id. $choiceCount Hours is duration. Explain how the weather affects this activity in one sentence in the request language, without numbers. Empty list if unsuitable or unrelated."
             else "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
         val pattern = if (final) "INVALID|NONE|$line(\\n$line){0,2}" else "INVALID|NONE|$entry"
-        return PlanQuery(ids, instructions, input(ids, length), pattern, if (final) 192 else 12, final,
-            labels, length.takeIf { fixedHours != null || it > 1 })
+        val budget = when {
+            !final -> 12
+            single -> 112
+            else -> 192
+        }
+        return PlanQuery(ids, instructions, input(ids, length), pattern, budget, final,
+            labels, length.takeIf { fixedHours != null || it > 1 }, if (single || !final) 1 else 3)
     }
 
     /** LiteRT 0.16 exposes counts after prefill. Estimate before calling it, reserving
      * room for the conversation template and answer. The engine is the final bound. */
-    private fun fits(ids: List<Int>, length: Int): Boolean {
-        val q = query(ids, length, true)
+    private fun fits(q: PlanQuery): Boolean {
         val text = q.instructions + q.prompt
         var cost = 0
         var letters = 0
@@ -197,6 +203,12 @@ internal class ForecastPlanner(
         return cost + q.outputTokens + 112 <= LocalPlannerStore.MODEL_CONTEXT_TOKENS
     }
 
+    // Reserve fewer output tokens before splitting the input. This keeps complete
+    // windows together even when three explanations would exceed the context.
+    private fun finalQuery(ids: List<Int>, length: Int): PlanQuery? =
+        query(ids, length, true).takeIf(::fits)
+            ?: query(ids, length, true, single = true).takeIf(::fits)
+
     // Find a fitting prefix. More than one call is needed only for a long input or
     // when the comparison benchmark explicitly forces small batches.
     private fun split(pool: List<Int>, length: Int, cap: Int): List<List<Int>> {
@@ -205,15 +217,18 @@ internal class ForecastPlanner(
         while (from < pool.size) {
             var hi = minOf(pool.size, from + cap)
             var lo = from
-            if (fits(pool.subList(from, hi), length)) lo = hi
+            if (finalQuery(pool.subList(from, hi), length) != null) lo = hi
             while (lo < hi) {
                 val mid = (lo + hi + 1) / 2
-                if (fits(pool.subList(from, mid), length)) lo = mid else hi = mid - 1
+                if (finalQuery(pool.subList(from, mid), length) != null) lo = mid else hi = mid - 1
             }
             if (lo == from) throw ForecastTooDetailed()
             batches += pool.subList(from, lo)
             from = lo
         }
+        // A round of singletons cannot compare any two starts. Ask for a narrower
+        // range before loading the model rather than calling it once per start.
+        if (batches.size > 1 && batches.size == pool.size) throw ForecastTooDetailed()
         return batches
     }
 
@@ -278,11 +293,12 @@ internal class ForecastPlanner(
         currentCoroutineContext().ensureActive()
         progress?.report?.invoke(PlanProgress(1, 1))
         val ids = batches.single()
-        val raw = answer(query(ids, length, true))
+        val comparison = finalQuery(ids, length) ?: throw ForecastTooDetailed()
+        val raw = answer(comparison)
         if (raw.trim() == "INVALID") throw InvalidPlannerActivity()
         val current = clock()
         val accepted = read(raw, ids, length, true).filter { times[it.id] >= current }
-        if (accepted.isEmpty()) throw NoModelSuggestion()
+        if (accepted.isEmpty() || accepted.size > comparison.maxChoices) throw NoModelSuggestion()
         if (accepted.map { it.length }.distinct().size > 1) throw ConfirmPlanDuration()
         val formatter = DateTimeFormatter.ofPattern(if (use24h) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd hh:mm a")
         val text = accepted.joinToString("\n\n") { choice ->
