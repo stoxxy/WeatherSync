@@ -68,9 +68,14 @@ internal class HomeAdviceContract(
     private val languageName = Locale.forLanguageTag(primaryLanguage).getDisplayLanguage(Locale.ENGLISH)
         .ifBlank { primaryLanguage }
 
-    val instructions = "Write original, concise advice in $languageName using only the reported weather. " +
-        "Use one sentence per line in the requested order. Format each line as key: concrete action — why it helps. " +
-        "Relate each reason to a measured condition. Use words only. No bullets, headings or extra text."
+    val instructions = "Give original, practical weather tips directly to the reader in $languageName. " +
+        "Return a JSON object with every requested key. Each value is one complete sentence: " +
+        "a concrete action — a specific reason based on the observed weather. " +
+        "No predictions, invented risks, or measurements. Use a different idea for each key."
+
+    fun hasReasonClause(text: String): Boolean =
+        cautionOpenings.isNotEmpty() && text.isNotEmpty() && text.last() in punctuation &&
+            text.dropLast(1).none { it in punctuation } && hasActionAndReason(text)
 
     fun instructionsFor(tips: List<HomeTip>): String = buildString {
         append(instructions)

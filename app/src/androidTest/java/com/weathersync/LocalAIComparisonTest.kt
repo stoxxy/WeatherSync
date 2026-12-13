@@ -17,6 +17,7 @@ import com.weathersync.features.home.domain.HomeAIRepository
 import com.weathersync.utils.ai.LocalWeatherAI
 import com.weathersync.utils.ai.isCompletePlannerExplanation
 import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -31,6 +32,10 @@ import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(AndroidJUnit4::class)
 class LocalAIComparisonTest {
+    private fun planReasons(message: String): List<String> =
+        Json.parseToJsonElement(message.substringAfter("JSON:\n")).jsonObject.getValue("choices").jsonArray
+            .map { it.jsonObject.getValue("reason").jsonPrimitive.content.trim() }
+
     @Test fun replayWalkingExplanationsOnCpu() {
         assumeTrue("Device replay is opt-in", InstrumentationRegistry.getArguments().getString("plannerAdviceReplay") == "true")
         val now = LocalDateTime.of(2026, 12, 11, 14, 0)
@@ -59,10 +64,8 @@ class LocalAIComparisonTest {
         val started = SystemClock.elapsedRealtime()
         val answer = runBlocking {
             ai.plan("walking", Forecast(rows, 2, "Wrocław, Poland"), true) { message ->
-                calls++
-                if ("final=true" in message) {
-                    generated += message.substringAfter("reply:\n").lines().map { it.substringAfter(": ", "").trim() }
-                }
+                if (message.startsWith("Planner starts=")) calls++
+                if (message.startsWith("Planner raw JSON:")) generated += planReasons(message)
                 report(message)
             }
         }.text
@@ -116,12 +119,12 @@ class LocalAIComparisonTest {
                 })
             }
         }
-        assertEquals(3, replies.size)
+        assertEquals(3, replies.count { it.startsWith("Planner starts=") })
         assertTrue(replies[0].startsWith("Planner starts=12 final=false"))
         assertTrue(replies[1].startsWith("Planner starts=1 final=false"))
         assertTrue(replies.last().startsWith("Planner starts=2 final=true"))
         assertTrue(plan.firstStart in start..start.plusHours(12))
-        val reasons = replies.last().substringAfter("reply:\n").lines().map { it.substringAfter(": ", "").trim() }
+        val reasons = planReasons(replies.single { it.startsWith("Planner raw JSON:") })
         for (window in plan.text.split("\n\n")) {
             assertTrue(window.substringAfter('\n') in reasons)
             assertTrue(window.substringBefore('\n').endsWith(" · 18.0 °C · 8.0 km/h · 5.0%"))
@@ -158,9 +161,10 @@ class LocalAIComparisonTest {
                 var cardCalls = 0
                 val advice = runBlocking {
                     home.generateFreshSuggestions(false, weather, language = "en") { message ->
-                        if (" reply:\n" in message) {
+                        if (message.startsWith("Home raw JSON:")) {
                             cardCalls++
-                            replies += message.substringAfter(" reply:\n").lines().map { it.substringAfter(": ", "").trim() }
+                            replies += Json.parseToJsonElement(message.substringAfter("JSON:\n")).jsonObject
+                                .values.map { it.jsonPrimitive.content.trim() }
                         }
                         report(message)
                     }

@@ -9,6 +9,8 @@ import com.weathersync.features.activityPlanning.ForecastDays
 import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningRepository
 import com.weathersync.features.activityPlanning.domain.PlanAnswer
+import com.weathersync.features.activityPlanning.domain.PlanProgress
+import com.weathersync.features.activityPlanning.domain.PlanProgressObserver
 import com.weathersync.features.home.data.ObservationArea
 import com.weathersync.ui.ActivityPlanningUIEvent
 import com.weathersync.utils.AnalyticsManager
@@ -24,7 +26,9 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -245,7 +249,13 @@ class ActivityPlanningViewModel(
         _uiState.value = request.withoutAnswer().copy(generationResult = CustomResult.InProgress,
             limitsRefreshResult = if (retry == null) CustomResult.InProgress else CustomResult.Success,
             canCancel = retry == null, retrySave = retry != null)
-        generation = viewModelScope.launch(start = CoroutineStart.LAZY) {
+        val progress = PlanProgressObserver { value ->
+            withContext(Dispatchers.Main.immediate) {
+                ensureCurrent()
+                _uiState.update { it.copy(progress = value) }
+            }
+        }
+        generation = viewModelScope.launch(progress, start = CoroutineStart.LAZY) {
             try {
                 ensureCurrent()
                 if (retry != null) {
@@ -342,7 +352,7 @@ class ActivityPlanningViewModel(
         }
         // Keep the same receipt and model output across an ambiguous write failure.
         pendingPlan = plan
-        _uiState.update { it.copy(canCancel = false) }
+        _uiState.update { it.copy(canCancel = false, progress = null) }
         activityPlanningRepository.recordTimestamp(plan.requestId)
         ensureCurrent()
         pendingPlan = null
@@ -359,7 +369,7 @@ class ActivityPlanningViewModel(
 
     private suspend fun fail(message: Int) {
         _uiState.update { state ->
-            state.copy(generationResult = CustomResult.Error, canCancel = false, retrySave = pendingPlan != null,
+            state.copy(generationResult = CustomResult.Error, canCancel = false, progress = null, retrySave = pendingPlan != null,
                 limitsRefreshResult = if (state.limitsRefreshResult == CustomResult.InProgress)
                     CustomResult.Error else state.limitsRefreshResult)
         }
@@ -397,6 +407,7 @@ data class ActivityPlanningUIState(
     val outputSource: String? = null,
     val availableDays: Int? = null,
     val canCancel: Boolean = false,
+    val progress: PlanProgress? = null,
     val retrySave: Boolean = false,
     val limitsRefreshResult: CustomResult = CustomResult.None,
     val generationResult: CustomResult = CustomResult.None
@@ -404,7 +415,7 @@ data class ActivityPlanningUIState(
     val forecastDays: Int? get() = if (useSaved) savedDays else availableDays
 
     internal fun withoutAnswer() = copy(generatedText = null, firstStart = null, outputSource = null,
-        generationResult = CustomResult.None, canCancel = false, retrySave = false,
+        generationResult = CustomResult.None, canCancel = false, retrySave = false, progress = null,
         limitsRefreshResult = if (generationResult == CustomResult.InProgress &&
             limitsRefreshResult == CustomResult.InProgress) CustomResult.None else limitsRefreshResult)
 }

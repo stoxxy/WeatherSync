@@ -44,10 +44,10 @@ internal class LocalWeatherAI(
 
     override suspend fun generate(generationOptions: GenerationOptions): String = priority.home {
         store.withTextEngine { engine ->
-            // Do not pass free-text patterns to the native constraint compiler.
-            // A native abort cannot be recovered by catching a Kotlin exception.
-            generateLocalHomeAdvice(generationOptions) { instructions, prompt, limit, _ ->
-                engine.answer(instructions, prompt, limit, allowEmpty = true)
+            generateLocalHomeAdvice(generationOptions) { instructions, prompt, limit, schema ->
+                val raw = engine.answer(instructions, prompt, limit, ResponseFormat.json(schema), allowEmpty = true)
+                generationOptions.replayOutput?.invoke("Home raw JSON:\n$raw")
+                homeLines(raw)
             }
         }
     }
@@ -64,8 +64,15 @@ internal class LocalWeatherAI(
         store.withTextEngine { engine ->
             planner.generate(batches, use24h, nowAtRequest) { query ->
                 currentCoroutineContext().ensureActive()
-                val raw = engine.answer(query.instructions, query.prompt, query.outputTokens,
-                    if (query.final) null else ResponseFormat.regex(query.pattern), allowEmpty = true)
+                val raw = if (query.final) {
+                    val json = engine.answer(query.instructions, query.prompt, query.outputTokens,
+                        ResponseFormat.json(planSchema(query.starts)), allowEmpty = true)
+                    replayOutput?.invoke("Planner raw JSON:\n$json")
+                    planLines(json)
+                } else {
+                    engine.answer(query.instructions, query.prompt, query.outputTokens,
+                        ResponseFormat.regex(query.pattern), allowEmpty = true)
+                }
                 replayOutput?.invoke("Planner starts=${query.starts.size} final=${query.final} reply:\n$raw")
                 raw
             }

@@ -21,4 +21,6 @@
     <string name="planner_location_changed">Your location changed. Request a new forecast or explicitly select the saved one.</string>
     <string name="planner_saved_basis">Based on the selected %1$d-day hourly forecast.</string>
     <string name="planner_retry_expired">The pending plan has expired. Find new times using a recent forecast.</string>
+    <string name="planner_group_progress">Comparing forecast groups · %1$d of %2$d</string>
+    <string name="planner_final_comparison">Comparing the shortlisted times…</string>
 </resources>

@@ -8,13 +8,13 @@ internal fun AdviceWeather.focus(tip: HomeTip): String {
     val exposure = when {
         severe -> "Stay explicitly indoors at home, away from outdoor hazards."
         hour != null && (hour < 6 || hour >= 22) -> "Respect the late hour."
-        wet -> "Consider how to stay dry."
+        wet -> "Choose a sheltered or indoor activity to stay dry."
         fog -> "Account for reduced visibility."
         else -> "Consider the temperature and wind."
     }
     return when (tip) {
-        HomeTip.OUTING -> "Suggest a specific leisure activity suited to this moment. $exposure"
-        HomeTip.EVERYDAY -> "Choose a practical task made useful by the current weather. $exposure"
+        HomeTip.OUTING -> "A specific recreational activity, no clothing or gear. $exposure"
+        HomeTip.EVERYDAY -> "A useful household chore. Explain why now. Stay indoors in bad weather. $exposure"
         HomeTip.CAUTION_ONE -> "Identify an activity worth postponing and its weather-related drawback."
         HomeTip.CAUTION_TWO -> "Identify a different practical mistake and its consequence in this weather."
         HomeTip.WEAR -> when {
@@ -50,6 +50,12 @@ private val reason = Regex(
 )
 
 private fun action(text: String) = actionBoundary.split(text.lowercase(Locale.ROOT), limit = 2).first().trim().trimEnd('.', '!', '?')
+
+// An explicit explanation clause is an alternative to the model's dash separator.
+internal fun hasActionAndReason(text: String): Boolean {
+    val parts = actionBoundary.split(text.lowercase(Locale.ROOT), limit = 2)
+    return parts.size == 2 && parts.all { part -> part.count(Char::isLetter) >= 4 }
+}
 
 // Targeted checks for common, observable mistakes. Free prose cannot be proved correct by a regex.
 internal fun AdviceWeather.contentIssue(

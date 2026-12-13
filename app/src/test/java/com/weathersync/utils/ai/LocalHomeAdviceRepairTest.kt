@@ -34,15 +34,15 @@ class LocalHomeAdviceRepairTest {
     @Test fun twoCardsPreserveRoleOrderAndReturnOnlyOriginalModelText() = runTest {
         var calls = 0
         val replay = mutableListOf<String>()
-        val raw = generateLocalHomeAdvice(options.copy(replayOutput = replay::add)) { instructions, weather, limit, pattern ->
+        val raw = generateLocalHomeAdvice(options.copy(replayOutput = replay::add)) { instructions, weather, limit, schema ->
             val tips = if (calls == 0) HomeTip.entries.take(4) else HomeTip.entries.takeLast(2)
             assertEquals(contract.instructionsFor(tips), instructions)
             assertEquals(options.prompt, weather)
             assertEquals(64 * tips.size, limit)
-            for (reply in replies) assertFalse(instructions.contains(reply) || pattern.contains(reply))
+            for (reply in replies) assertFalse(instructions.contains(reply) || schema.contains(reply))
             val response = if (calls++ == 0) activities else equipment
-            assertTrue(Regex(pattern).matches(response))
-            assertFalse(Regex(pattern).matches(response.substringBeforeLast("\n")))
+            val fields = Json.parseToJsonElement(schema).jsonObject.getValue("properties").jsonObject
+            assertEquals(tips.map { it.key }.toSet(), fields.keys)
             response
         }
         assertEquals(2, calls)

@@ -4,6 +4,9 @@ import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.data.ForecastValue
 import com.weathersync.features.activityPlanning.data.SingleForecast
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
+import com.weathersync.features.activityPlanning.domain.PlanProgress
+import com.weathersync.features.activityPlanning.domain.PlanProgressObserver
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -145,6 +148,27 @@ class ForecastPlannerTest {
         }
         assertEquals(batches.size, seen)
         assertTrue(result.text.endsWith(reason))
+    }
+
+    @Test fun onlyLongComparisonsPublishProgressAndCancellationStopsTheRound() = runTest {
+        val p = planner(List(14) { row(it) }, PlanConstraints(2), "cycling")
+        val reported = mutableListOf<PlanProgress>()
+        val observer = PlanProgressObserver { reported += it }
+        withContext(observer) {
+            p.generate(p.batches(), true, { now }) { "0/2: $reason" }
+            assertTrue(reported.isEmpty())
+            p.generate(p.batches(true), true, { now }) {
+                if (it.final) "0/2: $reason" else "${it.starts.first()}/2"
+            }
+        }
+        assertEquals(listOf(PlanProgress(1, 2), PlanProgress(2, 2), PlanProgress(1, 1)), reported)
+        var calls = 0
+        assertFailsWith<kotlinx.coroutines.CancellationException> {
+            withContext(PlanProgressObserver { if (it.group == 2) throw kotlinx.coroutines.CancellationException() }) {
+                p.generate(p.batches(true), true, { now }) { calls++; "0/2" }
+            }
+        }
+        assertEquals(1, calls)
     }
 
     @Test fun twoRecurringProfilesFitTogetherAndBothReachGemma() = runTest {

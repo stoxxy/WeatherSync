@@ -379,6 +379,7 @@ fun ActivityPlanningScreenContent(
                 forecastDays = uiState.forecastDays,
                 constraintInput = uiState.constraintInput,
                 canCancel = uiState.canCancel,
+                progress = uiState.progress,
                 retrySave = uiState.retrySave,
                 useSaved = uiState.useSaved,
                 liveSource = uiState.outputSource?.takeUnless { uiState.useSaved },

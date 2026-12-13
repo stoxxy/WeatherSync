@@ -4,6 +4,8 @@ import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.data.ForecastValue
 import com.weathersync.features.activityPlanning.data.SingleForecast
 import com.weathersync.features.activityPlanning.domain.PlanAnswer
+import com.weathersync.features.activityPlanning.domain.PlanProgress
+import com.weathersync.features.activityPlanning.domain.PlanProgressObserver
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.weathersync.utils.weather.weatherCodeToDescription
@@ -116,6 +118,10 @@ internal class ForecastPlanner(
                 append(ranges(occurrences)).append(": ").append(variable.joinToString(",") { profile[it] }).append('\n')
             }
             append("Allowed starts: ").append(ranges(ids))
+            val daylight = ids.filter { times[it].hour in 7..20 }
+            if (daylight.isNotEmpty() && daylight.size != ids.size) {
+                append("\n07:00 to 20:00 start IDs: ").append(ranges(daylight))
+            }
         }
     }
 
@@ -134,11 +140,11 @@ internal class ForecastPlanner(
         val line = """$entry: [^\r\n0-9:!?.。！？؟।]+[.!?。！？؟।]"""
         val instructions = "Choose the best starts for the activity across its full duration. Respect place, time and conditions. " +
             "For flexible outdoor plans prefer daytime and milder dry hours unless requested otherwise. " +
-            "Use only given IDs. INVALID for unrelated input, NONE if unsuitable. " +
-            if (final) "Write up to three distinct choices, best first. Use exactly this format per line, without bullets or headers: ID/hours: one brief sentence in the user's language explaining how the weather affects this activity. No numbers in reasons."
-            else "Return just one ID/hours."
+            "Use only given IDs. " +
+            if (final) "Return JSON choices with one best start, up to three if useful. Each has id (one start ID), hours (duration, default 1), reason (one short sentence in the request language explaining how the weather affects the activity). No numbers in reasons. Use an empty list for unrelated or unsuitable requests."
+            else "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
         val pattern = if (final) "INVALID|NONE|$line(\\n$line){0,2}" else "INVALID|NONE|$entry"
-        return PlanQuery(ids, instructions, input(ids, length), pattern, if (final) 144 else 12, final)
+        return PlanQuery(ids, instructions, input(ids, length), pattern, if (final) 160 else 12, final)
     }
 
     /** LiteRT 0.16 exposes counts after prefill. Estimate before calling it, reserving
@@ -225,12 +231,14 @@ internal class ForecastPlanner(
         clock: () -> LocalDateTime,
         answer: suspend (PlanQuery) -> String
     ): PlanAnswer {
+        val progress = currentCoroutineContext()[PlanProgressObserver]?.takeIf { initial.size > 1 }
         var batches = initial
         var length = hours
         while (batches.size > 1) {
             val finalists = mutableListOf<Choice>()
-            for (batch in batches) {
+            for ((index, batch) in batches.withIndex()) {
                 currentCoroutineContext().ensureActive()
+                progress?.report?.invoke(PlanProgress(index + 1, batches.size))
                 val raw = answer(query(batch, length, false))
                 if (raw.trim() == "INVALID") throw InvalidPlannerActivity()
                 finalists += read(raw, batch, length, false)
@@ -243,6 +251,7 @@ internal class ForecastPlanner(
             length = duration
         }
         currentCoroutineContext().ensureActive()
+        progress?.report?.invoke(PlanProgress(1, 1))
         val ids = batches.single()
         val raw = answer(query(ids, length, true))
         if (raw.trim() == "INVALID") throw InvalidPlannerActivity()
