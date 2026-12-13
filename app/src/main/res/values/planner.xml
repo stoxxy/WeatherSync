@@ -1,4 +1,5 @@
 <resources>
+    <string name="planner_confirm_duration">Set the duration in whole hours to check the entire interval.</string>
     <string name="planner_no_window">No complete interval matches these time and wind limits.</string>
     <string name="planner_no_suggestion">The model could not suggest a time. Try narrowing your request.</string>
     <string name="planner_too_large">Choose a shorter time range. This forecast is too detailed for the local model.</string>

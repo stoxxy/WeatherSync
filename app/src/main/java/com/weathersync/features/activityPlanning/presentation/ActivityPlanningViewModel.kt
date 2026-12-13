@@ -8,6 +8,7 @@ import com.weathersync.common.ui.UIText
 import com.weathersync.features.activityPlanning.ForecastDays
 import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningRepository
+import com.weathersync.features.activityPlanning.domain.PlanAnswer
 import com.weathersync.features.home.data.ObservationArea
 import com.weathersync.ui.ActivityPlanningUIEvent
 import com.weathersync.utils.AnalyticsManager
@@ -18,6 +19,7 @@ import com.weathersync.utils.subscription.data.SubscriptionInfoDatastore
 import com.weathersync.utils.weather.limits.GenerationType
 import com.weathersync.utils.weather.limits.Limit
 import com.weathersync.utils.weather.limits.NextUpdateTimeFormatter
+import java.time.LocalDateTime
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -47,7 +49,8 @@ class ActivityPlanningViewModel(
     private val contextKey: () -> String? = { "" },
     modelRevisions: StateFlow<String>? = null,
     private val recentArea: suspend () -> ObservationArea? = { null },
-    private val elapsedMillis: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+    private val elapsedMillis: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val now: () -> LocalDateTime = LocalDateTime::now
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ActivityPlanningUIState())
     val uiState = _uiState.asStateFlow()
@@ -65,16 +68,17 @@ class ActivityPlanningViewModel(
     private var generation: Job? = null
 
     private data class PendingPlan(
-        val text: String,
+        val answer: PlanAnswer,
         val source: String,
         val subscribed: Boolean,
         val createdMillis: Long,
         val requestId: UUID = UUID.randomUUID()
     ) {
-        fun expired(now: Long): Boolean {
+        fun expired(elapsed: Long, now: LocalDateTime): Boolean {
+            if (answer.firstStart < now) return true
             val type = GenerationType.ActivityRecommendations
             val policy = if (subscribed) type.premiumLimitManagerConfig else type.regularLimitManagerConfig
-            return now - createdMillis !in 0L until TimeUnit.HOURS.toMillis(policy.durationInHours.toLong())
+            return elapsed - createdMillis !in 0L until TimeUnit.HOURS.toMillis(policy.durationInHours.toLong())
         }
     }
     private var pendingPlan: PendingPlan? = null
@@ -88,7 +92,14 @@ class ActivityPlanningViewModel(
 
     /** Recheck local state when returning from Settings, including changes to units or locale. */
     fun onResume() {
-        if (!reconcileSession() || busy()) return
+        if (!reconcileSession()) return
+        val visible = uiState.value
+        if (visible.generationResult != CustomResult.InProgress &&
+            (visible.firstStart?.let { it < now() } == true || pendingPlan?.expired(elapsedMillis(), now()) == true)) {
+            pendingPlan = null
+            _uiState.update { it.withoutAnswer() }
+        }
+        if (busy()) return
         val days = uiState.value.availableDays
         if (days == null) {
             refreshLimits()
@@ -266,7 +277,7 @@ class ActivityPlanningViewModel(
                 val suggestions = activityPlanningRepository.generateRecommendations(
                     activity = input, isSubscribed = subscribed, forecast = forecast, constraints = constraints)
                 ensureCurrent()
-                if (suggestions.isBlank()) {
+                if (suggestions.text.isBlank()) {
                     fail(R.string.local_invalid_request)
                     return@launch
                 }
@@ -280,7 +291,10 @@ class ActivityPlanningViewModel(
                 }
                 ensureCurrent()
                 report(e)
+                val expired = pendingPlan?.expired(elapsedMillis(), now()) == true
+                if (expired) pendingPlan = null
                 val message = when {
+                    expired -> R.string.planner_retry_expired
                     pendingPlan != null -> R.string.planner_save_error
                     uiState.value.limitsRefreshResult == CustomResult.InProgress -> R.string.planner_quota_unavailable
                     else -> localErrorResource(e, R.string.could_not_plan_activities)
@@ -321,7 +335,7 @@ class ActivityPlanningViewModel(
             return
         }
         // Older events may have been removed from the rolling quota collection.
-        if (plan.expired(elapsedMillis())) {
+        if (plan.expired(elapsedMillis(), now())) {
             pendingPlan = null
             fail(R.string.planner_retry_expired)
             return
@@ -332,7 +346,13 @@ class ActivityPlanningViewModel(
         activityPlanningRepository.recordTimestamp(plan.requestId)
         ensureCurrent()
         pendingPlan = null
-        _uiState.update { it.copy(generatedText = plan.text, outputSource = plan.source,
+        // The confirmation may arrive after an offered window has already started.
+        if (plan.expired(elapsedMillis(), now())) {
+            fail(R.string.planner_retry_expired)
+            return
+        }
+        _uiState.update { it.copy(generatedText = plan.answer.text, firstStart = plan.answer.firstStart,
+            outputSource = plan.source,
             generationResult = CustomResult.Success, retrySave = false) }
         analytics { analyticsManager.logEvent(FirebaseEvent.PLAN_ACTIVITIES, !plan.subscribed) }
     }
@@ -373,6 +393,7 @@ data class ActivityPlanningUIState(
     val limit: Limit = Limit(isReached = true),
     val formattedNextGenerationTime: String? = null,
     val generatedText: String? = null,
+    val firstStart: LocalDateTime? = null,
     val outputSource: String? = null,
     val availableDays: Int? = null,
     val canCancel: Boolean = false,
@@ -382,7 +403,7 @@ data class ActivityPlanningUIState(
 ) {
     val forecastDays: Int? get() = if (useSaved) savedDays else availableDays
 
-    internal fun withoutAnswer() = copy(generatedText = null, outputSource = null,
+    internal fun withoutAnswer() = copy(generatedText = null, firstStart = null, outputSource = null,
         generationResult = CustomResult.None, canCancel = false, retrySave = false,
         limitsRefreshResult = if (generationResult == CustomResult.InProgress &&
             limitsRefreshResult == CustomResult.InProgress) CustomResult.None else limitsRefreshResult)

@@ -101,6 +101,11 @@ check_model_case() {
     # Keep model timing and memory counters, excluding other SDK logs and app data.
     "${adb[@]}" logcat -d -s WeatherSyncAI:I '*:S' | \
         grep -E 'CPU initMs=|preflightMs=|firstTokenSec=|requestMs=' | tee -a "$output" || true
+    if grep -Fq 'Process crashed' "$output"; then
+        # The disposable emulator contains only synthetic data. Keep native diagnostics
+        # narrowly scoped to the signal, abort reason and LiteRT frames.
+        "${adb[@]}" logcat -b crash -d -t 200 | grep -E 'signal [0-9]+|Abort message:|liblitert|libLiteRt|Fatal signal' | cut -c1-400 | tee -a "$output" || true
+    fi
     [[ "$("${adb[@]}" get-state)" == device ]] || return 2
     # A timed-out model is an experimental failure. Other command failures indicate
     # a broken test transport or report pipeline and must fail the baseline too.

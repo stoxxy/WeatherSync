@@ -53,7 +53,7 @@ private fun action(text: String) = actionBoundary.split(text.lowercase(Locale.RO
 
 // Targeted checks for common, observable mistakes. Free prose cannot be proved correct by a regex.
 internal fun AdviceWeather.contentIssue(
-    tip: HomeTip, text: String, kept: Map<HomeTip, String>, language: String
+    tip: HomeTip, text: String, kept: Map<HomeTip, String>, language: String, opening: String? = null
 ): String? {
     val lower = text.lowercase(Locale.ROOT)
     claimIssue(lower)?.let { return it }
@@ -61,11 +61,12 @@ internal fun AdviceWeather.contentIssue(
     val main = action(lower)
     val activity = tip == HomeTip.OUTING || tip == HomeTip.EVERYDAY
     val warning = tip == HomeTip.CAUTION_ONE || tip == HomeTip.CAUTION_TWO
+    val actionText = if (warning) action(text.drop(opening?.length ?: 0).trimStart()) else main
     if (activity && gearOnly.containsMatchIn(main)) return "equipment_instead_of_activity"
     if (storm && activity && (!shelter.containsMatchIn(lower) || outside.containsMatchIn(main))) return "storm_exposure"
     if (celsius < 10 && winterProtection.containsMatchIn(main) && !modifiedProtection.containsMatchIn(main)) {
-        if ((warning && !uncovered.containsMatchIn(main)) ||
-            (!warning && uncovered.containsMatchIn(main))) return "cold_protection_reversed"
+        if ((warning && !uncovered.containsMatchIn(actionText)) ||
+            (!warning && uncovered.containsMatchIn(actionText))) return "cold_protection_reversed"
     }
     if (tip == HomeTip.WEAR && celsius >= 25 &&
         Regex("""(?<!\p{L})(?:heavy (?:coat|jacket)|winter coat|down jacket|kurtk\p{L}* zimow|zimow\p{L}* kurtk|зимн\p{L}* куртк|пуховик)""").containsMatchIn(main)) {
@@ -81,7 +82,7 @@ internal fun AdviceWeather.contentIssue(
         val other = action(it)
         if (main == other || repeats.any { key -> key.containsMatchIn(main) && key.containsMatchIn(other) }) return "duplicate"
     }
-    if (warning && !uncovered.containsMatchIn(main)) {
+    if (warning && !uncovered.containsMatchIn(actionText)) {
         val subject = main.replaceFirst(Regex("""^(avoid|skip|unikaj|избегай)\s+"""), "")
         val proposed = listOfNotNull(kept[HomeTip.OUTING], kept[HomeTip.EVERYDAY])
         if (proposed.any { action(it) == subject }) return "conflicting_action"

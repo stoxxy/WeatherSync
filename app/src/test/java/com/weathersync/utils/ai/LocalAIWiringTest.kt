@@ -1,5 +1,6 @@
 package com.weathersync.utils.ai
 
+import com.weathersync.features.activityPlanning.domain.PlanAnswer
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -36,7 +37,7 @@ class LocalAIWiringTest {
         val cache = mockk<HomeCache>()
         coEvery { cache.readSnapshot() } returns null
         coEvery { model.generate(any()) } returns """{"recommendedActivities":["Walk in a sheltered park.","Run errands on foot."],"unrecommendedActivities":["Avoid exposed bridges.","Avoid long stops outdoors."],"whatToBring":["Wear a windbreaker.","Bring a warm layer."]}"""
-        coEvery { model.plan("walking", forecast, any()) } returns "Local plan"
+        coEvery { model.plan("walking", forecast, any()) } returns PlanAnswer("Local plan", java.time.LocalDateTime.MAX)
         val app = koinApplication {
             androidContext(ApplicationProvider.getApplicationContext())
             modules(homeModule, activityPlanningModule, utilsModule, module {
@@ -51,7 +52,7 @@ class LocalAIWiringTest {
                 val advice = home.generateSuggestions(false, subscribed, weather)
                 assertEquals(listOf("Walk in a sheltered park.", "Run errands on foot."), advice.suggestions.recommendedActivities)
                 assertTrue(advice.generated)
-                assertEquals("Local plan", planner.generateRecommendations("walking", subscribed, forecast))
+                assertEquals("Local plan", planner.generateRecommendations("walking", subscribed, forecast).text)
             }
             assertFalse(home.generateSuggestions(true, false, weather).generated)
             coVerify(exactly = 2) { model.generate(any()) }

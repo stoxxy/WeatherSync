@@ -47,7 +47,8 @@ class ForecastPlannerTest {
                 "$k/2: $reason".also { assertTrue(Regex(query.pattern).matches(it)) }
             }
             assertEquals(1, calls)
-            assertTrue(result.endsWith(reason))
+            assertTrue(result.text.endsWith(reason))
+            assertEquals(start.plusHours(k.toLong()), result.firstStart)
             count++
         }
         assertEquals(214, count)
@@ -72,7 +73,7 @@ class ForecastPlannerTest {
                 prompt = it.prompt
                 "0/2: The breeze affects your effort when cycling."
             }
-            assertTrue(result.contains("8.0–20.0 km/h"))
+            assertTrue(result.text.contains("8.0–20.0 km/h"))
             return prompt
         }
         val original = input(listOf(row(0), row(1, 20.0)))
@@ -89,7 +90,13 @@ class ForecastPlannerTest {
             "0/2: El viento suave facilita el paseo en bicicleta."
         }
         assertEquals(1, calls)
-        assertTrue(answer.contains("00:00 – 2026-12-14 02:00"))
+        assertTrue(answer.text.contains("00:00 – 2026-12-14 02:00"))
+    }
+
+    @Test fun incompleteDurationAndInvalidActivityAreDifferentFailures() = runTest {
+        val p = planner(List(3) { row(it) }, text = "Paseo en bicicleta durante 2 horas")
+        assertFailsWith<ConfirmPlanDuration> { p.generate(p.batches(), true, { now }) { "2/2: $reason" } }
+        assertFailsWith<InvalidPlannerActivity> { p.generate(p.batches(), true, { now }) { "INVALID" } }
     }
 
     @Test fun rejectsInventedPastIncompleteAndUnverifiedChoices() = runTest {
@@ -121,7 +128,7 @@ class ForecastPlannerTest {
             if (query.final) "$id/2: $reason" else "$id/2"
         }
         assertEquals(batches.size, seen)
-        assertTrue(result.endsWith(reason))
+        assertTrue(result.text.endsWith(reason))
     }
 
     @Test fun twoRecurringProfilesFitTogetherAndBothReachGemma() = runTest {

@@ -20,6 +20,8 @@ import com.weathersync.common.ui.getString
 import com.weathersync.common.ui.setContentWithSnackbar
 import com.weathersync.common.utils.createDescendingTimestamps
 import com.weathersync.features.activityPlanning.ActivityPlanningBaseRule
+import com.weathersync.features.activityPlanning.domain.PlanAnswer
+import java.time.LocalDateTime
 import com.weathersync.features.activityPlanning.presentation.ui.ActivityPlanningScreen
 import com.weathersync.utils.ads.AdBannerType
 import com.weathersync.utils.weather.limits.GenerationType
@@ -50,7 +52,7 @@ class ActivityPlanningUITests {
             val completion = kotlinx.coroutines.CompletableDeferred<String>()
             io.mockk.coEvery {
                 activityPlanningRepository.generateRecommendations(any(), any(), any())
-            } coAnswers { completion.await() }
+            } coAnswers { PlanAnswer(completion.await(), LocalDateTime.MAX) }
             subscriptionInfoDatastore.setIsSubscribed(false)
             setContentWithSnackbar(composeRule = composeRule, snackbarScope = snackbarScope,
                 uiContent = {
