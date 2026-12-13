@@ -21,14 +21,14 @@ private enum class HomeCard(val tips: List<HomeTip>) {
     ACTIVITIES(listOf(HomeTip.OUTING, HomeTip.EVERYDAY, HomeTip.CAUTION_ONE, HomeTip.CAUTION_TWO)),
     EQUIPMENT(listOf(HomeTip.WEAR, HomeTip.BRING));
 
-    val pattern = tips.joinToString("\\n") { "${it.key}: $TIP" }
+    val schema = homeSchema(tips.map { it.key })
 }
 
 private val tipPattern = Regex(TIP)
 
 internal suspend fun generateLocalHomeAdvice(
     options: GenerationOptions,
-    answer: suspend (instructions: String, prompt: String, limit: Int, pattern: String) -> String
+    answer: suspend (instructions: String, prompt: String, limit: Int, schema: String) -> String
 ): String {
     val contract = HomeAdviceContract(options.language, options.homeWeather)
     val tokensPerTip = minOf(64, options.maxOutputTokens / HomeTip.entries.size)
@@ -39,7 +39,7 @@ internal suspend fun generateLocalHomeAdvice(
     for (card in HomeCard.entries) {
         currentCoroutineContext().ensureActive()
         val raw = try {
-            answer(contract.instructionsFor(card.tips), options.prompt, tokensPerTip * card.tips.size, card.pattern)
+            answer(contract.instructionsFor(card.tips), options.prompt, tokensPerTip * card.tips.size, card.schema)
         } catch (e: Exception) {
             if (e is CancellationException || accepted.isEmpty()) throw e
             throw InvalidHomeAdvice(AdviceProblem.INCOMPLETE, "${card.name}_engine=${e.javaClass.simpleName}",
@@ -52,8 +52,10 @@ internal suspend fun generateLocalHomeAdvice(
         val lines = raw.lines().groupBy { it.substringBefore(": ") }
         for (tip in card.tips) {
             val text = lines[tip.key]?.singleOrNull()?.substringAfter(": ", "")?.trim()
-            if (text == null || !tipPattern.matches(text) ||
-                text.split(" — ").any { part -> part.none(Char::isLetter) }) {
+            val explained = text != null && if (" — " in text) {
+                tipPattern.matches(text) && text.split(" — ").all { part -> part.any(Char::isLetter) }
+            } else contract.hasReasonClause(text)
+            if (text == null || !explained) {
                 issues[tip] = "invalid_line"
                 continue
             }

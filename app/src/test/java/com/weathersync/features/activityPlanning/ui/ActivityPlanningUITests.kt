@@ -37,6 +37,7 @@ import org.junit.runner.RunWith
 import java.util.Locale
 
 @RunWith(AndroidJUnit4::class)
+@org.robolectric.annotation.Config(sdk = [34])
 class ActivityPlanningUITests {
     @get: Rule(order = 1)
     val activityPlanningBaseRule = ActivityPlanningBaseRule()

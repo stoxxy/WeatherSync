@@ -51,6 +51,7 @@ import com.weathersync.features.activityPlanning.presentation.ActivityPlanningIn
 import com.weathersync.features.activityPlanning.presentation.maxActivityInputLength
 import com.weathersync.features.activityPlanning.presentation.PlanConstraintInput
 import com.weathersync.features.activityPlanning.ForecastDays
+import com.weathersync.features.activityPlanning.domain.PlanProgress
 import com.weathersync.features.home.presentation.ui.components.CommonHomeComponent
 import com.weathersync.ui.theme.WeatherSyncTheme
 
@@ -65,6 +66,7 @@ fun PlanYourActivityComposable(
     generationEnabled: Boolean = true,
     constraintInput: PlanConstraintInput? = null,
     canCancel: Boolean = false,
+    progress: PlanProgress? = null,
     retrySave: Boolean = false,
     useSaved: Boolean = false,
     liveSource: String? = null,
@@ -161,6 +163,10 @@ fun PlanYourActivityComposable(
             Spacer(modifier = Modifier.height(12.dp))
             CustomCircularProgressIndicator(modifier = Modifier.testTag("ActivityPlannerProgress"))
             if (canCancel) {
+                progress?.let {
+                    Text(if (it.groups == 1) stringResource(R.string.planner_final_comparison)
+                        else stringResource(R.string.planner_group_progress, it.group, it.groups))
+                }
                 TextButton(onClick = { onIntent(ActivityPlanningIntent.CancelGeneration) }) {
                     Text(stringResource(android.R.string.cancel))
                 }
