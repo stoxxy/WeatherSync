@@ -14,13 +14,15 @@ class ModelResponseTest {
             homeLines("""{"wear":{"action":"Lleva una chaqueta.","reason":"El viento es frío."}}"""))
     }
 
-    @Test fun goalComesFirstAndCannotSupplyAChoiceOrAnExplanation() {
-        val labels = mapOf("slot" to 0)
+    @Test fun clockSelectionsMustReferToAnActualCandidateAndHaveTheirOwnExplanation() {
+        val labels = mapOf("08:00" to 0, "10:00" to 2)
         val schema = Json.parseToJsonElement(planSchema(labels, 1)).jsonObject
-        assertEquals(listOf("goal", "choices"), schema.getValue("properties").jsonObject.keys.toList())
-        assertEquals(listOf("goal", "choices"), schema.getValue("required").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("choices"), schema.getValue("required").jsonArray.map { it.jsonPrimitive.content })
         assertEquals("NONE", planLines("""{"goal":"0/1: This is not a choice.","choices":[]}""", labels))
-        assertEquals("", planLines("""{"goal":"Some words.","choices":[{"start":"slot","hours":1}]}""", labels))
+        assertEquals("", planLines("""{"goal":"Some words.","choices":[{"start":"08:00","hours":1}]}""", labels))
+        assertEquals("", planLines("""{"choices":[{"start":"09:00","hours":1,"reason":"Not offered."}]}""", labels))
+        assertEquals("2/1: A light breeze helps steady the camera.",
+            planLines("""{"choices":[{"start":"10:00","hours":1,"reason":"A light breeze helps steady the camera."}]}""", labels))
     }
 
     @Test fun limitsLabelsAndAcceptsOnlyMatchingStartsWithIntegerDurationsAndReasons() {

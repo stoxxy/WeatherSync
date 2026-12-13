@@ -70,10 +70,12 @@ internal class ForecastPlanner(
     private val limits: PlanConstraints,
     language: String = Locale.getDefault().toLanguageTag()
 ) {
+    // When the app and instructions have the same language, preserve the
+    // request language. For translated output name the locale explicitly.
     private val outputLanguage = Locale.forLanguageTag(language).let { locale ->
-        val name = locale.getDisplayLanguage(Locale.ENGLISH).ifBlank { "the user's language" }
+        val name = locale.getDisplayLanguage(Locale.ENGLISH)
         val native = locale.getDisplayLanguage(locale)
-        if (native.isBlank() || native == name) name else "$name ($native)"
+        if (native.isBlank() || native == name) "the request language" else "$name ($native)"
     }
     private val rows = forecast.forecast
     private val times = rows.map { LocalDateTime.parse(it.time.value.toString()) }
@@ -141,14 +143,15 @@ internal class ForecastPlanner(
                 runs += id..id
             }
         }
-        val sameDay = times[included.first()].toLocalDate() == times[included.last()].plusHours(1).toLocalDate()
-        fun time(t: LocalDateTime) = if (sameDay) t.toLocalTime().toString() else t.toString()
+        // Clock-only keys are unambiguous only inside one calendar day.
+        if (times[included.first()].toLocalDate() != times[included.last()].plusHours(1).toLocalDate()) return ""
+        fun time(t: LocalDateTime) = t.toLocalTime().toString()
         return runs.joinToString(", ", prefix = "\nTimeline: ") {
             "${time(times[it.first])}-${time(times[it.last].plusHours(1))} ${profiles[it.first][4]}"
         }
     }
 
-    private fun table(ids: List<Int>, length: Int, withTimeline: Boolean): String {
+    private fun table(ids: List<Int>, length: Int): String {
         val included = includedHours(ids, length)
         val byProfile = included.groupBy { profiles[it] }
         val unit = rows.first()
@@ -192,7 +195,6 @@ internal class ForecastPlanner(
                 }
             }
             append("Allowed starts: ").append(ranges(ids))
-            if (withTimeline && byProfile.size < included.size) append(timeline(included))
             val daylight = ids.filter { times[it].hour in 7..20 }
             if (daylight.isNotEmpty() && daylight.size != ids.size) {
                 append("\n07:00 to 20:00 start IDs: ").append(ranges(daylight))
@@ -200,18 +202,23 @@ internal class ForecastPlanner(
         }
     }
 
-    private fun input(ids: List<Int>, length: Int, withTimeline: Boolean): String = buildString {
+    private fun input(ids: List<Int>, length: Int, events: String): String = buildString {
         append("Now $now. Place: $place. ")
+        if (events.isEmpty()) append("Activity: $request\n")
         if (fixedHours != null || length > 1) append("Duration: $length h. ")
         else append("Infer whole hours from the activity, default 1. ")
         limits.windBelowKmh?.let { append("Wind strictly below $it km/h throughout. ") }
         limits.feelsAboveC?.let { append("Feels strictly above $it °C throughout. ") }
-        append('\n').append(table(ids, length, withTimeline))
-        append("\nRequest: ").append(request)
+        append('\n').append(table(ids, length))
+        if (events.isNotEmpty()) {
+            append(events)
+            append("\nStart times: ").append(ids.joinToString(", ") { times[it].toLocalTime().toString() })
+            append("\nRequest: ").append(request)
+        }
     }
 
     private fun query(
-        ids: List<Int>, length: Int, final: Boolean, single: Boolean = false, withTimeline: Boolean = false
+        ids: List<Int>, length: Int, final: Boolean, single: Boolean = false, events: String = ""
     ): PlanQuery {
         val choices = ids.joinToString("|", "(", ")")
         val duration = if (fixedHours != null || length > 1) length.toString() else "[1-9][0-9]{0,2}"
@@ -220,6 +227,9 @@ internal class ForecastPlanner(
         // Tokens in a bare row number carry no weather information. Expose a
         // human-readable key for every eligible start without reordering or ranking.
         val labels = if (!final) emptyMap() else ids.associateBy { id ->
+            // Use the time itself when it is on the timeline. This removes the
+            // weather keyword from the front of the constrained label.
+            if (events.isNotEmpty()) return@associateBy times[id].toLocalTime().toString()
             // The on-device grammar can reject a token beginning with a space
             // inside a multi-word enum value. Keep the constrained key ASCII-only.
             val profile = profiles[id]
@@ -229,19 +239,25 @@ internal class ForecastPlanner(
             val chance = profile[3].replace('.', 'p')
             "P${chance}_${sky}_${temp}_${clock}_id$id"
         }
-        val choiceCount = if (single) "Best start only." else "Best start or up to three tied starts."
-        val instructions = "Match the entire window to the request. Before an event means finish by its onset. During means the event must be present. " +
-            "Otherwise prefer daytime (07:00 to 20:00) with lowest precipitation risk for flexible outdoor plans. " +
-            if (final) "JSON in $outputLanguage. First state the goal including timing briefly. $choiceCount " +
-                "Start=P%,sky,temp,HHmm,id. Hours=duration. In $outputLanguage explain only the chosen weather in one short sentence without numbers. Empty choices if unsuitable or unrelated."
-            else "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
+        val choiceCount = if (single) "Give only the best start." else "Give one best option or up to three equally good starts."
+        val instructions = if (events.isNotEmpty()) {
+            "Select a complete window matching the request. Before an event means finish by its onset. During means the event must be present. " +
+                "Choose a listed start time in HH:mm. Hours is duration. $choiceCount " +
+                "Write the reason in $outputLanguage. Explain how the selected conditions help in one short sentence. " +
+                "No numbers, times or other periods in the reason. Empty choices if unsuitable or unrelated."
+        } else {
+            "Compare complete windows. Respect the request, place and time. " +
+                "For flexible outdoor plans prefer dry daytime hours (07:00 to 20:00) with the lowest precipitation probability unless the user prefers otherwise. " +
+                if (final) "Return JSON choices. Starts encode P (precipitation %), condition, temperature, local HHmm and id. $choiceCount Hours is duration. Explain how the weather affects this activity in one sentence in $outputLanguage, without numbers. Empty list if unsuitable or unrelated."
+                else "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
+        }
         val pattern = if (final) "INVALID|NONE|$line(\\n$line){0,2}" else "INVALID|NONE|$entry"
         val budget = when {
             !final -> 12
             single -> 112
             else -> 192
         }
-        return PlanQuery(ids, instructions, input(ids, length, withTimeline), pattern, budget, final,
+        return PlanQuery(ids, instructions, input(ids, length, events), pattern, budget, final,
             labels, length.takeIf { fixedHours != null || it > 1 }, if (single || !final) 1 else 3)
     }
 
@@ -275,8 +291,10 @@ internal class ForecastPlanner(
         // A redundant timeline must never force an extra conversation or cost a start.
         val compact = query(ids, length, true).takeIf(::fits)
             ?: query(ids, length, true, single = true).takeIf(::fits) ?: return null
-        val expanded = input(ids, length, withTimeline = true)
-        return compact.copy(prompt = expanded).takeIf(::fits) ?: compact
+        val events = timeline(includedHours(ids, length))
+        if (events.isEmpty()) return compact
+        return query(ids, length, true, single = compact.maxChoices == 1, events = events)
+            .takeIf(::fits) ?: compact
     }
 
     // Find a fitting prefix. More than one call is needed only for a long input or
