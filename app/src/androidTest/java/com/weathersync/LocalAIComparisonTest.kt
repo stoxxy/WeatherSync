@@ -47,7 +47,12 @@ class LocalAIComparisonTest {
         walk("walking at night", daytime = false)
     }
 
-    private fun walk(request: String, daytime: Boolean) {
+    @Test fun replaySnowGrainsOnCpu() {
+        assumeTrue("Device replay is opt-in", InstrumentationRegistry.getArguments().getString("grainsReplay") == "true")
+        walk("I want to photograph falling snow grains in the daytime.", daytime = true, snow = true)
+    }
+
+    private fun walk(request: String, daytime: Boolean, snow: Boolean = false) {
         val now = LocalDateTime.of(2026, 12, 11, 14, 0)
         val rows = (1..48).map { offset ->
             SingleForecast(
@@ -87,7 +92,7 @@ class LocalAIComparisonTest {
         // The prompt changes. The weather, possible starts, and decoding settings stay identical.
         val allowed = rows.filter { row ->
             (LocalDateTime.parse(row.time.value.toString()).hour in 7..20) == daytime &&
-                row.temp.value == 3.0 && row.precipProb.value == 25.0
+                row.temp.value == (if (snow) 1.0 else 3.0) && row.precipProb.value == (if (snow) 43.0 else 25.0)
         }.map { row ->
             "${LocalDateTime.parse(row.time.value.toString()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))}" +
                 " · ${row.temp.value} ${row.temp.unit} · ${row.windSpeed.value} ${row.windSpeed.unit} · ${row.precipProb.value}${row.precipProb.unit}"
@@ -100,7 +105,7 @@ class LocalAIComparisonTest {
         assertEquals(reasons.size, reasons.distinct().size)
         assertTrue("Every explanation must be written by the model", generated.containsAll(reasons))
         for (item in selected) {
-            assertTrue("Expected the milder profile with 25% precipitation chance, daytime=$daytime for $request", item.substringBefore('\n') in allowed)
+            assertTrue("Expected snow grains=$snow, daytime=$daytime for $request", item.substringBefore('\n') in allowed)
             assertTrue("Expected a complete explanation", isCompletePlannerExplanation(item.substringAfter('\n', ""), request))
         }
     }

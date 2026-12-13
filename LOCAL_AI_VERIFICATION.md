@@ -17,6 +17,8 @@ Testy przeciwnych celów i tygodnia dotyczą E2B. Wariant 1B jest punktem odnies
 
 Eksperyment `replayNightWalkOnCpu` powtarza próbę spaceru, zmieniając wyłącznie zapytanie z „walking” na „walking at night”. Oczekiwany jest ten sam łagodniejszy profil, tym razem poza godzinami 07–20. Skrypt zgłasza ostrzeżenie w przypadku nietrafnego wyboru w dodatkowej próbie nocnej.
 
+Próba kontrolna `replaySnowGrainsOnCpu` korzysta z tych samych 48 godzin. Polecenie dotyczy fotografowania śniegu ziarnistego w dzień. Powinien zostać wybrany drugi profil z wyższym prawdopodobieństwem opadów. Błędny wybór generuje ostrzeżenie. Dla powtarzających się profili etykiety `lowest`, `intermediate` i `highest` opisują wyłącznie położenie względem minimum i maksimum prawdopodobieństwa opadów w danej porze. Jeżeli wartości są równe, etykiety te są pomijane.
+
 Dodatkowy eksperyment `replayChangingForecastOnCpu` sprawdza wybór pory na zdjęcia we mgle. Każdy z 48 wierszy różni się od pozostałych. Mgła występuje tylko przez trzy godziny drugiego dnia. W raporcie E2B widać wybory pośrednie oraz odpowiedź końcową. Błędna rekomendacja w tym eksperymencie generuje ostrzeżenie i pozostaje w raporcie. Cztery testy z tabeli muszą przejść dla E2B.
 
 ## Pomiar na telefonie
