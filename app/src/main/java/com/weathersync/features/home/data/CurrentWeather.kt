@@ -1,5 +1,6 @@
 package com.weathersync.features.home.data
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import kotlinx.serialization.SerialName
@@ -19,7 +20,24 @@ data class CurrentWeather(
     val windSpeed: Double,
     val time: String? = null,
     val weatherCode: Int,
+    @Embedded(prefix = "area_") val area: ObservationArea? = null
 )
+
+// A local, coarse comparison key. Exact coordinates never enter the Home cache or model.
+@Serializable
+data class ObservationArea(val latTenths: Int, val lonTenths: Int) {
+    companion object {
+        fun from(latitude: Double, longitude: Double) = ObservationArea(
+            kotlin.math.round(latitude * 10).toInt(), kotlin.math.round(longitude * 10).toInt()
+        )
+    }
+
+    // Allow one adjacent cell to absorb approximate-location jitter at a boundary.
+    fun differsFrom(other: ObservationArea): Boolean {
+        val longitude = kotlin.math.abs(lonTenths - other.lonTenths)
+        return kotlin.math.abs(latTenths - other.latTenths) > 1 || minOf(longitude, 3600 - longitude) > 1
+    }
+}
 
 @Serializable
 data class CurrentOpenMeteoWeather(

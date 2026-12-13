@@ -24,7 +24,7 @@ class Converters {
     }
 }
 
-@Database(entities = [CurrentWeather::class, Suggestions::class], version = 3, exportSchema = true)
+@Database(entities = [CurrentWeather::class, Suggestions::class], version = 4, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class CurrentWeatherLocalDB: RoomDatabase() {
     abstract fun currentWeatherDao(): CurrentWeatherDAO

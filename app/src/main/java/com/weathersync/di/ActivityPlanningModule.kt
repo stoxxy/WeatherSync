@@ -3,6 +3,7 @@ package com.weathersync.di
 import android.text.format.DateFormat
 import com.google.firebase.auth.FirebaseAuth
 import com.weathersync.features.activityPlanning.local.SavedForecast
+import com.weathersync.features.home.data.db.HomeContext
 import java.time.Instant
 import java.time.ZoneId
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningAIRepository
@@ -21,7 +22,13 @@ val activityPlanningModule = module {
     factory {
         val auth = FirebaseAuth.getInstance()
         val owner = auth.currentUser?.uid
+        val context = get<HomeContext>()
+        val app = androidContext()
         ActivityPlanningViewModel(
+            contextKey = {
+                context.token()?.let { "$it|${ZoneId.systemDefault().id}|${DateFormat.is24HourFormat(app)}" }
+            },
+            modelRevisions = context.modelRevisions,
             isCurrent = { owner != null && owner == auth.currentUser?.uid },
             activityPlanningRepository = get(),
             analyticsManager = get(),
@@ -42,8 +49,8 @@ val activityPlanningModule = module {
     factory {
         val ai = get<com.weathersync.utils.ai.LocalWeatherAI>()
         val context = androidContext()
-        ActivityPlanningAIRepository { activity, _, forecast ->
-            ai.plan(activity, forecast, DateFormat.is24HourFormat(context))
+        ActivityPlanningAIRepository { activity, _, forecast, constraints ->
+            ai.plan(activity, forecast, DateFormat.is24HourFormat(context), constraints)
         }
     }
     factory {

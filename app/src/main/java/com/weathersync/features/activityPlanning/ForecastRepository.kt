@@ -33,8 +33,6 @@ class ForecastRepository(
 
     internal var saveSnapshot: suspend (OpenMeteoForecast, Int) -> Unit = { _, _ -> }
 
-    // make this request to see what a forecast looks like in plain json:
-    // https://api.open-meteo.com/v1/forecast?latitude=51.1&longitude=17.03333&temperature_unit=fahrenheit&start_hour=2024-09-30T23:00&end_hour=2024-10-01T23:00&timezone=Europe/Warsaw&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,precipitation_probability,weather_code,visibility,pressure_msl
     suspend fun getForecast(forecastDates: ForecastDates): OpenMeteoForecast {
         val forecast = getHourlyForecast(forecastDates)
         saveSnapshot(forecast, forecastDates.days)
@@ -49,20 +47,23 @@ class ForecastRepository(
             "forecast?start_hour=${forecastDates.startDate}&end_hour=${forecastDates.endDate}" +
                     "&latitude=${coordinates.lat}&longitude=${coordinates.lon}" +
                     "&temperature_unit=${fetchedUnits.temp.weatherApiUnitName}&wind_speed_unit=${fetchedUnits.windSpeed.weatherApiUnitName}" +
-                    "&timezone=$timezone&hourly=temperature_2m,relative_humidity_2m,apparent_temperature," +
+                    "&timezone=GMT&hourly=temperature_2m,relative_humidity_2m,apparent_temperature," +
                     "wind_speed_10m,precipitation_probability,weather_code,visibility,pressure_msl"
         val forecast = httpClient.get(requestUrl).body<OpenMeteoForecast>()
         return forecast.copy(
             forecastUnits = forecast.forecastUnits.copy(
                 temp = fetchedUnits.temp.unitName,
+                apparentTemp = fetchedUnits.temp.unitName,
                 windSpeed = fetchedUnits.windSpeed.unitName,
                 visibility = fetchedUnits.visibility.unitName
             ),
             hourly = forecast.hourly.copy(
-                // manual conversion is required since open weather api doesn't provide it
-                visibility = forecast.hourly.visibility.map { convertVisibility(it, fetchedUnits.visibility) }
+                visibility = forecast.hourly.visibility.map { metres ->
+                    metres?.let { convertVisibility(it, fetchedUnits.visibility) }
+                }
             ),
-            locality = coordinates.locality
+            locality = coordinates.locality,
+            displayZone = timezone.id
         )
     }
     private fun convertVisibility(visibilityInMeters: Double, unit: WeatherUnit.Visibility): Double {

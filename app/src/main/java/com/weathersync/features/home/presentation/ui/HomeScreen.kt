@@ -61,12 +61,17 @@ fun HomeScreen(
             }
         }
     }
-    LocationRequester { viewModel.handleIntent(HomeIntent.GetCurrentWeather) }
+    val refresh = LocationRequester(
+        hasWeather = uiState.currentWeather != null,
+        onPermissionMissing = { viewModel.handleIntent(HomeIntent.ReadSavedWeather) },
+        onPermissionGranted = { viewModel.handleIntent(HomeIntent.GetCurrentWeather) },
+        onRefresh = { viewModel.handleIntent(HomeIntent.RefreshCurrentWeather) }
+    )
     HomeScreenContent(
         uiState = uiState,
         showBannerAds = showBannerAds,
-        onIntent = viewModel::handleIntent
-        )
+        onIntent = { if (it == HomeIntent.RefreshCurrentWeather) refresh() else viewModel.handleIntent(it) }
+    )
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

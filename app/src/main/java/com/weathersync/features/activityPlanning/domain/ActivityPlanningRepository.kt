@@ -12,9 +12,6 @@ import com.weathersync.utils.weather.limits.LimitManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
 
 class ActivityPlanningRepository(
     private val limitManager: LimitManager,
@@ -34,7 +31,7 @@ class ActivityPlanningRepository(
         cached(if (isSubscribed) ForecastDays.PREMIUM.days else ForecastDays.REGULAR.days)
     }
 
-    suspend fun recordTimestamp() = limitManager.recordTimestamp(GenerationType.ActivityRecommendations)
+    suspend fun recordTimestamp(requestId: java.util.UUID) = limitManager.recordPlan(requestId)
 
     suspend fun getForecast(isSubscribed: IsSubscribed): Forecast = withContext(dispatcher) {
         val forecastDays = calculateForecastDays(isSubscribed = isSubscribed)
@@ -45,25 +42,18 @@ class ActivityPlanningRepository(
     suspend fun generateRecommendations(
         activity: String,
         isSubscribed: IsSubscribed,
-        forecast: Forecast) = withContext(dispatcher) {
+        forecast: Forecast,
+        constraints: PlanConstraints = PlanConstraints()
+    ) = withContext(dispatcher) {
         activityPlanningGeminiRepository.generateRecommendations(
             activity = activity,
             isSubscribed = isSubscribed,
-            forecast = forecast)
+            forecast = forecast,
+            constraints = constraints)
     }
 
     private fun calculateForecastDays(isSubscribed: IsSubscribed): ForecastDates {
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.getDefault())
-        val currDate = dateFormat.parse(dateFormat.format(System.currentTimeMillis()))
-        val calendar = Calendar.getInstance()
-        calendar.time = currDate!!
-
         val days = (if (isSubscribed) ForecastDays.PREMIUM else ForecastDays.REGULAR).days
-        calendar.add(Calendar.DAY_OF_MONTH, days)
-        val newDate = calendar.time
-        return ForecastDates(
-            startDate = dateFormat.format(currDate.time),
-            endDate = dateFormat.format(newDate.time),
-            days = days)
+        return ForecastDates.upcoming(days)
     }
 }

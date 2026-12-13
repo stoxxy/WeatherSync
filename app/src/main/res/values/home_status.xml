@@ -1,0 +1,3 @@
+<resources>
+    <string name="home_location_changed">Your location has changed. Refresh to see weather and tips for this area.</string>
+</resources>

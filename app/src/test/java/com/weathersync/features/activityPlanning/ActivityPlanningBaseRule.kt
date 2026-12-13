@@ -123,7 +123,9 @@ class ActivityPlanningBaseRule: TestWatcher() {
             responseValue = generatedContent ?: ""
         )
         val reference = com.weathersync.features.activityPlanning.domain.CloudPlanningReference(aiClientProvider, true)
-        return ActivityPlanningAIRepository(reference::generateRecommendations)
+        return ActivityPlanningAIRepository { activity, subscribed, forecast, _ ->
+            reference.generateRecommendations(activity, subscribed, forecast)
+        }
     }
     fun setupForecastRepository(
         units: List<WeatherUnit> = fetchedWeatherUnits,
@@ -186,7 +188,9 @@ class ActivityPlanningBaseRule: TestWatcher() {
                 pressure = "hPa"
             ),
             hourly = Hourly(
-                time = listOf(extractedTimes.first, extractedTimes.second),
+                // Include the sample closing the first interval, never pair the first
+                // hour of the request with the endpoint several days later.
+                time = listOf(extractedTimes.first, LocalDateTime.parse(extractedTimes.first).plusHours(1).toString()),
                 temp = listOf(20.0, 22.0),
                 humidity = listOf(50.0, 55.0),
                 apparentTemp = listOf(22.0, 24.0),
@@ -223,7 +227,7 @@ class ActivityPlanningBaseRule: TestWatcher() {
     val activityPlanningSuggestions = "The best time to do that is October 3, 12:45, 2024"
 
     fun assertUrlAndDatesAreCorrect(isSubscribed: IsSubscribed = false) {
-        assertTrue(capturedUrl.isNotEmpty())
+        assertTrue(capturedUrl.contains("timezone=GMT"))
         val extractedTimes = extractTimes(capturedUrl)
         assertDateDifference(isSubscribed, extractedTimes.first, extractedTimes.second)
     }

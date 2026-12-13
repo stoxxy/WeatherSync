@@ -2,82 +2,51 @@ package com.weathersync.features.home.domain
 
 import java.util.Locale
 
-// These are tasks for the model. The action and the explanation are always generated together.
+// Only constrain exposure and the role of each line. Gemma invents the actions,
+// including how the same everyday task could change with the reported conditions.
 internal fun AdviceWeather.focus(tip: HomeTip): String {
-    val cold = celsius < 10
-    val warm = celsius >= 25
+    val exposure = when {
+        severe -> "Stay explicitly indoors at home, away from outdoor hazards."
+        hour != null && (hour < 6 || hour >= 22) -> "Respect the late hour."
+        wet -> "Consider how to stay dry."
+        fog -> "Account for reduced visibility."
+        else -> "Consider the temperature and wind."
+    }
     return when (tip) {
-        HomeTip.OUTING -> when {
-            severe -> "Suggest a physical activity entirely indoors at home, away from outdoor hazards."
-            fog -> "Suggest an indoor exercise suited to limited visibility outside."
-            wet -> "Suggest a specific exercise indoors that keeps you dry."
-            warm -> "Suggest a gentle recreational activity in the shade that limits heat exposure."
-            cold -> "Suggest a short active outing that helps you stay warm."
-            else -> "Suggest an outdoor leisure activity suited to this temperature and wind."
-        }
-        HomeTip.EVERYDAY -> when {
-            storm -> "Suggest a practical storm preparation task inside the home, away from windows."
-            severe -> "Suggest a practical household task indoors that reduces exposure to the weather."
-            snow || icy -> "Suggest a useful chore at home for dealing with snow tracked inside."
-            rain -> "Suggest a practical household task for drying wet belongings."
-            fog -> "Suggest a practical visibility precaution before leaving home."
-            windKmh >= 29 -> "Suggest a useful preparation at home to prevent wind damage."
-            warm -> "Suggest a practical way to keep the home cooler in warm weather."
-            cold -> "Suggest a practical food preparation task at home for a cold day."
-            else -> "Suggest an everyday errand suited to the weather."
-        }
-        HomeTip.CAUTION_ONE -> when {
-            storm -> "Name an outdoor activity to postpone because of lightning exposure."
-            severe -> "Name an exposed outdoor activity to postpone in these conditions."
-            snow || icy -> "Name a travel mistake to avoid during snowfall or freezing precipitation."
-            rain -> "Name an outdoor activity made less practical by rain."
-            warm -> "Name a strenuous activity to avoid in the heat."
-            cold -> "Name a sedentary outdoor activity to avoid in the cold."
-            else -> "Name a specific outdoor activity that would be uncomfortable in these conditions."
-        }
-        HomeTip.CAUTION_TWO -> when {
-            storm -> "Name a specific unsafe place to take shelter during a thunderstorm."
-            wet -> "Name a footwear mistake that leaves feet wet in this weather."
-            cold -> "Name a clothing mistake that allows too much heat loss."
-            warm -> "Name a clothing mistake that traps too much heat."
-            else -> "Name a clothing mistake affecting comfort at this temperature."
-        }
+        HomeTip.OUTING -> "Suggest a specific leisure activity suited to this moment. $exposure"
+        HomeTip.EVERYDAY -> "Choose a practical task made useful by the current weather. $exposure"
+        HomeTip.CAUTION_ONE -> "Identify an activity worth postponing and its weather-related drawback."
+        HomeTip.CAUTION_TWO -> "Identify a different practical mistake and its consequence in this weather."
         HomeTip.WEAR -> when {
             storm -> "Recommend clothing for comfort while staying indoors at this temperature."
-            cold && wet -> "Recommend a warm water-resistant outer garment."
+            celsius < 10 && wet -> "Recommend a warm water-resistant outer garment."
             wet -> "Recommend a garment for protection from precipitation."
-            cold -> "Recommend an insulating outer layer."
-            warm -> "Recommend breathable clothing for this temperature."
-            else -> "Recommend a garment suited to the wind and temperature."
+            celsius < 10 -> "Recommend an insulating outer layer."
+            celsius >= 25 -> "Recommend breathable clothing for this temperature."
+            else -> tip.question
         }
-        HomeTip.BRING -> when {
-            storm -> "Suggest a practical emergency item to keep inside the home during the storm."
-            snow || icy -> "Suggest a spare accessory to keep hands warm and dry."
-            rain -> "Suggest a useful accessory for keeping belongings dry in rain."
-            cold -> "Suggest a small accessory to protect exposed skin from the cold."
-            warm -> "Suggest a portable item that helps with hydration."
-            else -> "Suggest a useful portable accessory for these conditions."
-        }
+        HomeTip.BRING -> if (severe) "Suggest a useful item to keep indoors at hand."
+            else "Suggest a practical accessory to carry, distinct from the garment."
     }
 }
 
 private val actionBoundary = Regex("""(?:\s+[—–-]\s+|\s+(?:because|since|as |so |to (?:stay|keep|prevent|avoid|protect)|ponieważ|bo |aby |żeby |потому|так как|чтобы|из-за))""")
 private val gearOnly = Regex("""^(?:wear|bring|carry|pack|take (?:an? |your )?(?:umbrella|coat|jacket|hat|scarf|bottle)|załóż|weź (?:ze sobą )?(?:parasol|kurtk|czapk)|надень|возьми (?:с собой )?(?:зонт|куртк|шапк))""")
-private val shelter = Regex("""\b(?:indoor|inside|at home|in a building|w domu|w pomieszczeni|wewnątrz|w budynku|дома|в помещени|в здании)""")
-private val outside = Regex("""\b(?:outdoors?|outside|in the park|na zewnątrz|na dworze|w parku|на улице|на улицу|в парке)\b""")
-private val uncovered = Regex("""\b(?:without|forget|skip|remov|bare|bez|zdejm|zapomin|без|снима|снять|забы)""")
-private val winterProtection = Regex("""\b(?:hat|scarf|scarves|glove|mitten|beanie|warm (?:cloth|layer|coat|jacket)|insulated (?:coat|jacket)|czapk|szali|rękawic|ciepł|шап|шарф|перчат|вареж|т[её]пл)""")
-private val modifiedProtection = Regex("""\b(?:overly|too |excess|bulky|wet |damp |soaked |zbyt|mok[rł]|za grube|мокр|влажн|слишком|чрезмерно)""")
+private val shelter = Regex("""(?<!\p{L})(?:indoor|inside|at home|in a building|w domu|w pomieszczeni|wewnątrz|w budynku|дома|в помещени|в здании)""")
+private val outside = Regex("""(?<!\p{L})(?:outdoors?|outside|in the park|na zewnątrz|na dworze|w parku|на улице|на улицу|в парке)(?!\p{L})""")
+private val uncovered = Regex("""(?<!\p{L})(?:without|forget|skip|remov|bare|bez|zdejm|zapomin|без|снима|снять|забы)""")
+private val winterProtection = Regex("""(?<!\p{L})(?:hat|scarf|scarves|glove|mitten|beanie|warm (?:cloth|layer|coat|jacket)|insulated (?:coat|jacket)|czapk|szali|rękawic|ciepł|шап|шарф|перчат|вареж|т[её]пл)""")
+private val modifiedProtection = Regex("""(?<!\p{L})(?:overly|too |excess|bulky|wet |damp |soaked |zbyt|mok[rł]|za grube|мокр|влажн|слишком|чрезмерно)""")
 private val repeats = listOf(
-    Regex("""\b(?:read(?:ing)?\b|books?\b|czyta|książ|чита|книг)"""),
-    Regex("""\b(?:movies?|watch(?:ing)? (?:a |some )?(?:film|tv)|film|telewiz|кино|фильм|телевиз)"""),
-    Regex("""\b(?:walk(?:ing)?|stroll|spacer|прогул|прогуля)"""),
-    Regex("""\b(?:umbrella|parasol|зонт)""")
+    Regex("""(?<!\p{L})(?:read(?:ing)?(?!\p{L})|books?(?!\p{L})|czyta|książ|чита|книг)"""),
+    Regex("""(?<!\p{L})(?:movies?|watch(?:ing)? (?:a |some )?(?:film|tv)|film|telewiz|кино|фильм|телевиз)"""),
+    Regex("""(?<!\p{L})(?:walk(?:ing)?|stroll|spacer|прогул|прогуля)"""),
+    Regex("""(?<!\p{L})(?:umbrella|parasol|зонт)""")
 )
 private val reason = Regex(
-    """\b(?:because|so|since|as|for|to|during|against|from|when|while|helps?|keeps?|protects?|prevents?|in the|in this|""" +
+    """(?<!\p{L})(?:because|so|since|as|for|to|during|against|from|when|while|helps?|keeps?|protects?|prevents?|in the|in this|""" +
         """bo|ponieważ|aby|żeby|gdy|przy|przed|dzięki|podczas|ze względu|chroni|dlatego|by|""" +
-        """чтобы|потому|из-за|так как|при|от|когда|во время|для|защит|сохран|помож|в такую)\b|[—–]"""
+        """чтобы|потому|из-за|так как|при|от|когда|во время|для|защит|сохран|помож|в такую)(?!\p{L})|[—–]"""
 )
 
 private fun action(text: String) = actionBoundary.split(text.lowercase(Locale.ROOT), limit = 2).first().trim().trimEnd('.', '!', '?')
@@ -99,7 +68,7 @@ internal fun AdviceWeather.contentIssue(
             (!warning && uncovered.containsMatchIn(main))) return "cold_protection_reversed"
     }
     if (tip == HomeTip.WEAR && celsius >= 25 &&
-        Regex("""\b(?:heavy (?:coat|jacket)|winter coat|down jacket|kurtk\w* zimow|zimow\w* kurtk|зимн\w* куртк|пуховик)""").containsMatchIn(main)) {
+        Regex("""(?<!\p{L})(?:heavy (?:coat|jacket)|winter coat|down jacket|kurtk\p{L}* zimow|zimow\p{L}* kurtk|зимн\p{L}* куртк|пуховик)""").containsMatchIn(main)) {
         return "heat_protection_reversed"
     }
     val paired = when (tip) {

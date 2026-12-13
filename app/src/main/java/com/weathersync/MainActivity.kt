@@ -9,7 +9,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,9 +36,8 @@ import com.weathersync.utils.AnalyticsManager
 import com.weathersync.utils.ads.AdsDatastoreManager
 import com.weathersync.utils.appReview.AppReviewManager
 import com.weathersync.utils.subscription.SubscriptionManager
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.koin.android.ext.android.inject
 
 class MainActivity : ComponentActivity() {
@@ -48,18 +46,16 @@ class MainActivity : ComponentActivity() {
     private val analyticsManager: AnalyticsManager by inject()
     private val appReviewManager: AppReviewManager by inject()
 
-    private val didCallBillingInitMethod = mutableStateOf(false)
-
     private val adsDatastoreManager: AdsDatastoreManager by inject()
     private var mInterstitialAd = mutableStateOf<InterstitialAd?>(null)
 
     private fun initBillingClient() = lifecycleScope.launch {
         try {
             subscriptionManager.initBillingClient()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             analyticsManager.recordException(e)
-        } finally {
-            didCallBillingInitMethod.value = true
         }
     }
 
@@ -81,14 +77,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // A saved Home screen must remain accessible while Play Billing reconnects.
+        installSplashScreen()
         super.onCreate(savedInstanceState)
 
         //loadInterstitialAd()
         requestReviewFlow()
 
-        installSplashScreen().setKeepOnScreenCondition {
-            !didCallBillingInitMethod.value
-        }
         // keep in mind that because of enableEdgeToEdge interstitial ads might not take full screen height
         enableEdgeToEdge()
 
@@ -105,8 +100,8 @@ class MainActivity : ComponentActivity() {
                     coroutineScope = lifecycleScope))
             }
             val isSystemInDarkTheme = isSystemInDarkTheme()
-            val initTheme = runBlocking { themeManager.themeFlow(isDarkByDefault = isSystemInDarkTheme).first() }
-            val isThemeDark by themeManager.themeFlow(isDarkByDefault = isSystemInDarkTheme).collectAsState(initial = initTheme)
+            val theme = remember(isSystemInDarkTheme) { themeManager.themeFlow(isDarkByDefault = isSystemInDarkTheme) }
+            val isThemeDark by theme.collectAsStateWithLifecycle(initialValue = isSystemInDarkTheme)
             WeatherSyncTheme(isThemeDark) {
                 CompositionLocalProvider(LocalSnackbarController provides snackbarController) {
                     NavManager(

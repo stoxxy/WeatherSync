@@ -4,20 +4,28 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.weathersync.R
 import com.weathersync.common.ui.TextFieldState
-import com.weathersync.ui.UIEvent
 import com.weathersync.common.ui.UIText
 import com.weathersync.features.activityPlanning.ForecastDays
+import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningRepository
 import com.weathersync.ui.ActivityPlanningUIEvent
 import com.weathersync.utils.AnalyticsManager
 import com.weathersync.utils.CustomResult
 import com.weathersync.utils.FirebaseEvent
+import com.weathersync.utils.ai.localErrorResource
 import com.weathersync.utils.subscription.data.SubscriptionInfoDatastore
 import com.weathersync.utils.weather.limits.Limit
 import com.weathersync.utils.weather.limits.NextUpdateTimeFormatter
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
@@ -26,16 +34,18 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 const val maxActivityInputLength = 400
+
 class ActivityPlanningViewModel(
     private val activityPlanningRepository: ActivityPlanningRepository,
     private val analyticsManager: AnalyticsManager,
     private val nextUpdateTimeFormatter: NextUpdateTimeFormatter,
     subscriptionInfoDatastore: SubscriptionInfoDatastore,
-    private val isCurrent: () -> Boolean = { true }
-): ViewModel() {
+    private val isCurrent: () -> Boolean = { true },
+    private val contextKey: () -> String? = { "" },
+    modelRevisions: StateFlow<String>? = null
+) : ViewModel() {
     private val _uiState = MutableStateFlow(ActivityPlanningUIState())
     val uiState = _uiState.asStateFlow()
-
     val showBannerAds = subscriptionInfoDatastore.isSubscribedFlow()
         .map { it?.not() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
@@ -43,125 +53,294 @@ class ActivityPlanningViewModel(
     private val _uiEvent = MutableSharedFlow<ActivityPlanningUIEvent>()
     val uiEvent = _uiEvent.asSharedFlow()
 
+    // Accessed on Main. The label alone is not unique, e.g. two updates within one second.
+    private var snapshot: Pair<String, Forecast>? = null
+    private var session = contextKey()
+    private var refresh: Job? = null
+    private var generation: Job? = null
+
+    private data class PendingPlan(
+        val text: String,
+        val source: String,
+        val subscribed: Boolean,
+        val requestId: UUID = UUID.randomUUID()
+    )
+    private var pendingPlan: PendingPlan? = null
+
     init {
+        if (modelRevisions != null) viewModelScope.launch {
+            modelRevisions.collect { reconcileSession() }
+        }
         refreshLimits()
     }
 
+    /** Recheck local state when returning from Settings, including changes to units or locale. */
+    fun onResume() {
+        if (!reconcileSession() || busy()) return
+        val days = uiState.value.availableDays
+        if (days == null) {
+            refreshLimits()
+        } else if (snapshot != null) {
+            refresh = viewModelScope.launch {
+                try {
+                    val current = activityPlanningRepository.cachedForecast(days == ForecastDays.PREMIUM.days)
+                    ensureCurrent()
+                    updateSnapshot(current)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    ensureCurrent()
+                    updateSnapshot(null)
+                    report(e)
+                }
+            }
+        }
+    }
+
     fun handleIntent(intent: ActivityPlanningIntent) {
+        if (!reconcileSession()) return
+        val state = uiState.value
         when (intent) {
-            is ActivityPlanningIntent.RefreshLimits -> refreshLimits()
-            is ActivityPlanningIntent.GenerateRecommendations -> generateRecommendations()
-            is ActivityPlanningIntent.UseSaved -> _uiState.update { it.copy(useSaved = intent.selected) }
-            is ActivityPlanningIntent.Input -> performInput(intent.text)
-            is ActivityPlanningIntent.NavigateToPremium -> viewModelScope.launch {
+            ActivityPlanningIntent.RefreshLimits -> refreshLimits()
+            ActivityPlanningIntent.GenerateRecommendations -> generateRecommendations()
+            ActivityPlanningIntent.CancelGeneration -> if (state.canCancel) edit(state)
+            is ActivityPlanningIntent.UseSaved -> {
+                if (intent.selected != state.useSaved && (!intent.selected || snapshot != null)) {
+                    edit(state.copy(useSaved = intent.selected))
+                }
+            }
+            is ActivityPlanningIntent.Input -> {
+                val text = intent.text.take(maxActivityInputLength)
+                val error = if (text.isBlank()) UIText.StringResource(R.string.input_cannot_be_empty) else UIText.Empty
+                val field = TextFieldState(text, error)
+                if (state.activityTextFieldState != field) edit(state.copy(activityTextFieldState = field))
+            }
+            is ActivityPlanningIntent.SetConstraints ->
+                if (state.constraintInput != intent.input) edit(state.copy(constraintInput = intent.input))
+            ActivityPlanningIntent.NavigateToPremium -> viewModelScope.launch {
                 _uiEvent.emit(ActivityPlanningUIEvent.NavigateToPremium)
             }
         }
     }
 
+    private fun edit(state: ActivityPlanningUIState) {
+        // A quota write already sent to Firestore cannot be cancelled by changing the form.
+        if (state.generationResult == CustomResult.InProgress && !state.canCancel) return
+        generation?.cancel()
+        pendingPlan = null
+        _uiState.value = state.withoutAnswer()
+    }
+
+    private fun reconcileSession(): Boolean {
+        val current = if (isCurrent()) contextKey() else null
+        if (current == null || current != session) {
+            refresh?.cancel()
+            generation?.cancel()
+            session = current
+            snapshot = null
+            pendingPlan = null
+            val previous = uiState.value
+            _uiState.value = if (current == null) ActivityPlanningUIState()
+                else ActivityPlanningUIState(activityTextFieldState = previous.activityTextFieldState,
+                    constraintInput = previous.constraintInput)
+        }
+        return current != null
+    }
+
+    private suspend fun ensureCurrent() {
+        currentCoroutineContext().ensureActive()
+        if (!reconcileSession()) throw CancellationException("Planner session ended")
+        currentCoroutineContext().ensureActive()
+    }
+
+    private fun busy() = refresh?.isActive == true || generation?.isActive == true
+
+    private fun updateSnapshot(current: Pair<String, Forecast>?) {
+        val changed = current != snapshot
+        snapshot = current
+        if (changed) pendingPlan = null
+        _uiState.update { previous ->
+            val state = if (changed && (previous.generatedText != null || previous.retrySave)) previous.withoutAnswer() else previous
+            state.copy(savedLabel = current?.first, savedDays = current?.second?.forecastDays,
+                useSaved = state.useSaved && current != null && !changed)
+        }
+    }
+
     private fun refreshLimits() {
-        viewModelScope.launch {
+        if (busy() || !reconcileSession()) return
+        _uiState.update { it.copy(limitsRefreshResult = CustomResult.InProgress) }
+        refresh = viewModelScope.launch {
             try {
-                updateLimitsRefreshResult(CustomResult.InProgress)
-                val isSubscribed = activityPlanningRepository.isSubscribed()
-                val saved = activityPlanningRepository.cachedForecast(isSubscribed)
-                _uiState.update { it.copy(savedLabel = saved?.first,
-                    useSaved = it.useSaved && saved != null && it.savedLabel == saved.first) }
-                val limit = activityPlanningRepository.calculateLimit(isSubscribed = isSubscribed)
-                if (limit.isReached) analyticsManager.logEvent(FirebaseEvent.ACTIVITY_PLANNING_LIMIT,
-                    showInterstitialAd = null,
-                    "next_generation_time" to (limit.nextUpdateDateTime?.toString() ?: ""))
-                val formattedNextGenerationTime = limit.nextUpdateDateTime?.let { nextUpdateTimeFormatter.format(it) }
-                _uiState.update { it.copy(limit = limit,
-                    forecastDays = (if (isSubscribed) ForecastDays.PREMIUM else ForecastDays.REGULAR).days,
-                    formattedNextGenerationTime = formattedNextGenerationTime) }
-                updateLimitsRefreshResult(CustomResult.Success)
+                val subscribed = activityPlanningRepository.isSubscribed()
+                ensureCurrent()
+                val saved = activityPlanningRepository.cachedForecast(subscribed)
+                ensureCurrent()
+                updateSnapshot(saved)
+                checkLimit(subscribed)
             } catch (e: Exception) {
-                _uiEvent.emit(ActivityPlanningUIEvent.ShowSnackbar(UIText.StringResource(R.string.could_not_refresh_limits)))
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName))
-                updateLimitsRefreshResult(CustomResult.Error)
+                if (e is CancellationException) throw e
+                ensureCurrent()
+                _uiState.update { it.copy(limitsRefreshResult = CustomResult.Error) }
+                report(e)
+                snackbar(R.string.could_not_refresh_limits)
             }
         }
+    }
+
+    private suspend fun checkLimit(subscribed: Boolean): Boolean {
+        val limit = activityPlanningRepository.calculateLimit(isSubscribed = subscribed)
+        ensureCurrent()
+        val days = if (subscribed) ForecastDays.PREMIUM.days else ForecastDays.REGULAR.days
+        _uiState.update {
+            it.copy(limit = limit, availableDays = days, limitsRefreshResult = CustomResult.Success,
+                formattedNextGenerationTime = limit.nextUpdateDateTime?.let(nextUpdateTimeFormatter::format))
+        }
+        if (limit.isReached) {
+            analytics {
+                analyticsManager.logEvent(FirebaseEvent.ACTIVITY_PLANNING_LIMIT, null,
+                    "next_generation_time" to (limit.nextUpdateDateTime?.toString() ?: ""))
+            }
+        }
+        return !limit.isReached
     }
 
     private fun generateRecommendations() {
-        if (_uiState.value.generationResult == CustomResult.InProgress) return
-        updateGenerationResult(CustomResult.InProgress)
-        viewModelScope.launch {
-            val input = _uiState.value.activityTextFieldState.value
+        if (generation?.isActive == true) return
+        val request = uiState.value
+        val input = request.activityTextFieldState.value
+        if (input.isBlank()) return
+        val constraints = request.constraintInput.parse(request.forecastDays ?: ForecastDays.PREMIUM.days) ?: return
+        val selected = if (request.useSaved) snapshot ?: return else null
+        // Every generation verifies quota itself. A slower pull-to-refresh cannot overwrite it.
+        refresh?.cancel()
+        val retry = pendingPlan
+        _uiState.value = request.withoutAnswer().copy(generationResult = CustomResult.InProgress,
+            limitsRefreshResult = if (retry == null) CustomResult.InProgress else CustomResult.Success,
+            canCancel = retry == null, retrySave = retry != null)
+        generation = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val isSubscribed = activityPlanningRepository.isSubscribed()
-                val limit = activityPlanningRepository.calculateLimit(isSubscribed = isSubscribed)
-                if (limit.isReached) analyticsManager.logEvent(FirebaseEvent.ACTIVITY_PLANNING_LIMIT,
-                    showInterstitialAd = null,
-                    "next_generation_time" to (limit.nextUpdateDateTime?.toString() ?: ""))
-                val formattedNextGenerationTime = limit.nextUpdateDateTime?.let { nextUpdateTimeFormatter.format(it) }
-                _uiState.update { it.copy(limit = limit,
-                    formattedNextGenerationTime = formattedNextGenerationTime) }
-
-                if (!limit.isReached) {
-                    val state = _uiState.value
-                    val forecast = if (state.useSaved) {
-                        val snapshot = activityPlanningRepository.cachedForecast(isSubscribed)
-                        require(snapshot != null && snapshot.first == state.savedLabel) { "Saved forecast changed" }
-                        snapshot.second
-                    } else {
-                        activityPlanningRepository.getForecast(isSubscribed = isSubscribed).also {
-                            val saved = activityPlanningRepository.cachedForecast(isSubscribed)
-                            _uiState.update { current -> current.copy(savedLabel = saved?.first) }
-                        }
-                    }
-                    val suggestions = activityPlanningRepository.generateRecommendations(
-                        activity = input,
-                        isSubscribed = isSubscribed,
-                        forecast = forecast)
-                    if (!isCurrent()) return@launch
-                    if (suggestions.isBlank()) {
-                        _uiState.update { it.copy(generatedText = null) }
-                        _uiEvent.emit(ActivityPlanningUIEvent.ShowSnackbar(UIText.StringResource(R.string.local_invalid_request)))
-                        updateGenerationResult(CustomResult.Error)
-                        return@launch
-                    }
-                    activityPlanningRepository.recordTimestamp()
-                    if (!isCurrent()) return@launch
-                    analyticsManager.logEvent(
-                        event = FirebaseEvent.PLAN_ACTIVITIES,
-                        showInterstitialAd = !isSubscribed)
-                    _uiState.update { it.copy(
-                        generatedText = suggestions,
-                        forecastDays = forecast.forecastDays) }
+                ensureCurrent()
+                if (retry != null) {
+                    confirmPlan(retry)
+                    return@launch
                 }
-                updateGenerationResult(CustomResult.Success)
+                val subscribed = activityPlanningRepository.isSubscribed()
+                ensureCurrent()
+                if (!checkLimit(subscribed)) {
+                    _uiState.update { it.copy(generationResult = CustomResult.Error, canCancel = false) }
+                    return@launch
+                }
+                ensureCurrent()
+                val forecast = if (selected == null) {
+                    activityPlanningRepository.getForecast(isSubscribed = subscribed)
+                } else selected.second
+                ensureCurrent()
+                val current = activityPlanningRepository.cachedForecast(subscribed)
+                ensureCurrent()
+                updateSnapshot(current)
+                if ((selected != null && current != selected) || (current != null && current.second != forecast)) {
+                    fail(R.string.planner_snapshot_changed)
+                    return@launch
+                }
+                if (request.constraintInput.parse(forecast.forecastDays) == null) {
+                    fail(R.string.planner_no_window)
+                    return@launch
+                }
+                val suggestions = activityPlanningRepository.generateRecommendations(
+                    activity = input, isSubscribed = subscribed, forecast = forecast, constraints = constraints)
+                ensureCurrent()
+                if (suggestions.isBlank()) {
+                    fail(R.string.local_invalid_request)
+                    return@launch
+                }
+                confirmPlan(PendingPlan(suggestions, current?.first ?: forecast.locality, subscribed))
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                _uiEvent.emit(ActivityPlanningUIEvent.ShowSnackbar(UIText.StringResource(com.weathersync.utils.ai.localErrorResource(e, R.string.could_not_plan_activities))))
-                analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName))
-                updateGenerationResult(CustomResult.Error)
+                if (e is CancellationException) {
+                    if (currentCoroutineContext()[Job] == generation && uiState.value.generationResult == CustomResult.InProgress) {
+                        _uiState.update { it.withoutAnswer().copy(retrySave = pendingPlan != null) }
+                    }
+                    throw e
+                }
+                ensureCurrent()
+                report(e)
+                val message = when {
+                    pendingPlan != null -> R.string.planner_save_error
+                    uiState.value.limitsRefreshResult == CustomResult.InProgress -> R.string.planner_quota_unavailable
+                    else -> localErrorResource(e, R.string.could_not_plan_activities)
+                }
+                fail(message)
             }
         }
+        generation?.start()
     }
-    private fun performInput(text: String) =
-        _uiState.update { it.copy(activityTextFieldState = it.activityTextFieldState.copy(
-            value = text.take(maxActivityInputLength),
-            error = if (text.isBlank())
-                UIText.StringResource(R.string.input_cannot_be_empty)
-            else UIText.Empty
-        )) }
 
-    private fun updateLimitsRefreshResult(result: CustomResult) =
-        _uiState.update { it.copy(limitsRefreshResult = result) }
-    private fun updateGenerationResult(result: CustomResult) =
-        _uiState.update { it.copy(generationResult = result) }
+    private suspend fun confirmPlan(plan: PendingPlan) {
+        if (snapshot != null) {
+            val latest = activityPlanningRepository.cachedForecast(plan.subscribed)
+            ensureCurrent()
+            if (latest != snapshot) {
+                updateSnapshot(latest)
+                fail(R.string.planner_snapshot_changed)
+                return
+            }
+        }
+        // Keep the same receipt and model output across an ambiguous write failure.
+        pendingPlan = plan
+        _uiState.update { it.copy(canCancel = false) }
+        activityPlanningRepository.recordTimestamp(plan.requestId)
+        ensureCurrent()
+        pendingPlan = null
+        _uiState.update { it.copy(generatedText = plan.text, outputSource = plan.source,
+            generationResult = CustomResult.Success, retrySave = false) }
+        analytics { analyticsManager.logEvent(FirebaseEvent.PLAN_ACTIVITIES, !plan.subscribed) }
+    }
+
+    private suspend fun fail(message: Int) {
+        _uiState.update { state ->
+            state.copy(generationResult = CustomResult.Error, canCancel = false, retrySave = pendingPlan != null,
+                limitsRefreshResult = if (state.limitsRefreshResult == CustomResult.InProgress)
+                    CustomResult.Error else state.limitsRefreshResult)
+        }
+        snackbar(message)
+    }
+
+    private suspend fun snackbar(message: Int) {
+        _uiEvent.emit(ActivityPlanningUIEvent.ShowSnackbar(UIText.StringResource(message)))
+    }
+
+    private suspend fun analytics(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            report(e)
+        }
+    }
+
+    private fun report(e: Exception) {
+        runCatching { analyticsManager.recordException(IllegalStateException(e.javaClass.simpleName)) }
+    }
 }
+
 data class ActivityPlanningUIState(
     val savedLabel: String? = null,
+    val savedDays: Int? = null,
     val useSaved: Boolean = false,
     val activityTextFieldState: TextFieldState = TextFieldState(),
+    val constraintInput: PlanConstraintInput = PlanConstraintInput(),
     val limit: Limit = Limit(isReached = true),
     val formattedNextGenerationTime: String? = null,
     val generatedText: String? = null,
-    val forecastDays: Int? = null,
+    val outputSource: String? = null,
+    val availableDays: Int? = null,
+    val canCancel: Boolean = false,
+    val retrySave: Boolean = false,
     val limitsRefreshResult: CustomResult = CustomResult.None,
     val generationResult: CustomResult = CustomResult.None
-)
+) {
+    val forecastDays: Int? get() = if (useSaved) savedDays else availableDays
+
+    internal fun withoutAnswer() = copy(generatedText = null, outputSource = null,
+        generationResult = CustomResult.None, canCancel = false, retrySave = false,
+        limitsRefreshResult = if (generationResult == CustomResult.InProgress &&
+            limitsRefreshResult == CustomResult.InProgress) CustomResult.None else limitsRefreshResult)
+}

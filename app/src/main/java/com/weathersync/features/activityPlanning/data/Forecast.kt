@@ -3,11 +3,9 @@ package com.weathersync.features.activityPlanning.data
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
-import java.sql.Timestamp
-import java.text.SimpleDateFormat
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 data class Forecast(
     val forecast: List<SingleForecast>,
@@ -23,7 +21,11 @@ data class SingleForecast(
     val precipProb: ForecastValue,
     val weatherCode: ForecastValue,
     val visibility: ForecastValue,
-    val pressure: ForecastValue
+    val pressure: ForecastValue,
+    // If rain obscured the initial sky condition, the first dry observation is at the end.
+    val conditionAtEnd: Boolean = false,
+    // Preserve simultaneous sky/fog information when weatherCode describes precipitation.
+    val startSkyCode: Int? = null
 )
 data class ForecastValue(
     val value: Any,
@@ -36,7 +38,9 @@ data class OpenMeteoForecast(
     val forecastUnits: ForecastUnits,
     val hourly: Hourly,
     @Transient
-    val locality: String = ""
+    val locality: String = "",
+    // The provider returns UTC points. Old snapshots without this marker used local times.
+    val displayZone: String? = null
 )
 
 @Serializable
@@ -63,41 +67,83 @@ data class ForecastUnits(
 data class Hourly(
     val time: List<String>,
     @SerialName("temperature_2m")
-    val temp: List<Double>,
+    val temp: List<Double?>,
     @SerialName("relative_humidity_2m")
-    val humidity: List<Double>,
+    val humidity: List<Double?>,
     @SerialName("apparent_temperature")
-    val apparentTemp: List<Double>,
+    val apparentTemp: List<Double?>,
     @SerialName("wind_speed_10m")
-    val windSpeed: List<Double>,
+    val windSpeed: List<Double?>,
     @SerialName("precipitation_probability")
-    val precipProb: List<Double>,
+    val precipProb: List<Double?>,
     @SerialName("weather_code")
-    val weatherCode: List<Int>,
+    val weatherCode: List<Int?>,
     @SerialName("visibility")
-    val visibility: List<Double>,
+    val visibility: List<Double?>,
     @SerialName("pressure_msl")
-    val pressure: List<Double>
+    val pressure: List<Double?>
 )
 
-fun OpenMeteoForecast.toForecast(forecastDays: Int): Forecast {
-    return Forecast(
-        forecast = this.hourly.time.mapIndexed { index, time ->
-            SingleForecast(
-                time = ForecastValue(time, this.forecastUnits.time),
-                temp = ForecastValue(this.hourly.temp[index], this.forecastUnits.temp),
-                humidity = ForecastValue(this.hourly.humidity[index], this.forecastUnits.humidity),
-                apparentTemp = ForecastValue(this.hourly.apparentTemp[index], this.forecastUnits.apparentTemp),
-                windSpeed = ForecastValue(this.hourly.windSpeed[index], this.forecastUnits.windSpeed),
-                precipProb = ForecastValue(this.hourly.precipProb[index], this.forecastUnits.precipProb),
-                weatherCode = ForecastValue(this.hourly.weatherCode[index], this.forecastUnits.weatherCode),
-                visibility = ForecastValue(this.hourly.visibility[index], this.forecastUnits.visibility),
-                pressure = ForecastValue(this.hourly.pressure[index], this.forecastUnits.pressure)
-            )
-        },
-        forecastDays = forecastDays,
-        locality = this.locality
-    )
+fun OpenMeteoForecast.toForecast(forecastDays: Int): Forecast =
+    Forecast(intervalRows().take(forecastDays * 24), forecastDays, locality)
+
+private val skyCodes = setOf(0, 1, 2, 3, 45, 48)
+private val precipitationCodes = setOf(
+    51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99
+)
+
+/**
+ * Open-Meteo's hourly precipitation probability and wet WMO codes describe the
+ * preceding hour. Temperature, wind, cloud and fog describe the stated instant.
+ * https://open-meteo.com/en/docs#hourly_parameter_definition
+ *
+ * Retain UTC samples in the cache. Build only complete intervals, never pairing
+ * samples across a gap. The UI displays local wall times without a UTC offset,
+ * so repeated or discontinuous local hours cannot be offered unambiguously.
+ */
+internal fun OpenMeteoForecast.intervalRows(): List<SingleForecast> {
+    require(hourly.hasAlignedColumns()) { "Forecast columns have different lengths" }
+    val zone = displayZone?.let { ZoneId.of(it) } ?: ZoneOffset.UTC
+    val times = hourly.time.map { timestamp ->
+        runCatching { LocalDateTime.parse(timestamp).toInstant(ZoneOffset.UTC) }.getOrNull()
+    }
+    require(times.filterNotNull().zipWithNext().all { (a, b) -> a < b }) {
+        "Forecast times must increase"
+    }
+    val units = forecastUnits
+    return (0 until times.lastIndex).mapNotNull { i ->
+        val start = times[i] ?: return@mapNotNull null
+        val end = times[i + 1] ?: return@mapNotNull null
+        if (end != start.plusSeconds(3600)) return@mapNotNull null
+        val from = LocalDateTime.ofInstant(start, zone)
+        val to = LocalDateTime.ofInstant(end, zone)
+        if (to != from.plusHours(1) ||
+            zone.rules.getValidOffsets(from).size != 1 || zone.rules.getValidOffsets(to).size != 1
+        ) return@mapNotNull null
+
+        val firstCode = hourly.weatherCode[i] ?: return@mapNotNull null
+        val lastCode = hourly.weatherCode[i + 1] ?: return@mapNotNull null
+        val code = when {
+            lastCode in precipitationCodes -> lastCode
+            lastCode !in skyCodes -> null
+            firstCode in skyCodes -> firstCode
+            firstCode in precipitationCodes -> lastCode
+            else -> null
+        } ?: return@mapNotNull null
+        SingleForecast(
+            time = ForecastValue(from.toString(), units.time),
+            temp = ForecastValue(hourly.temp[i] ?: return@mapNotNull null, units.temp),
+            humidity = ForecastValue(hourly.humidity[i] ?: return@mapNotNull null, units.humidity),
+            apparentTemp = ForecastValue(hourly.apparentTemp[i] ?: return@mapNotNull null, units.apparentTemp),
+            windSpeed = ForecastValue(hourly.windSpeed[i] ?: return@mapNotNull null, units.windSpeed),
+            precipProb = ForecastValue(hourly.precipProb[i + 1] ?: return@mapNotNull null, units.precipProb),
+            weatherCode = ForecastValue(code, units.weatherCode),
+            visibility = ForecastValue(hourly.visibility[i] ?: return@mapNotNull null, units.visibility),
+            pressure = ForecastValue(hourly.pressure[i] ?: return@mapNotNull null, units.pressure),
+            conditionAtEnd = firstCode in precipitationCodes && lastCode in skyCodes,
+            startSkyCode = firstCode.takeIf { it in skyCodes && lastCode in precipitationCodes }
+        )
+    }
 }
 
 internal fun Hourly.hasAlignedColumns() = time.isNotEmpty() &&

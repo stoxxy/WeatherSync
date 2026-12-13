@@ -1,0 +1,20 @@
+<resources>
+    <string name="planner_no_window">No complete interval matches these time and wind limits.</string>
+    <string name="planner_no_suggestion">The model could not suggest a time. Try narrowing your request.</string>
+    <string name="planner_too_large">Choose a shorter time range. This forecast is too detailed for the local model.</string>
+    <string name="planner_set_limits">Set duration or wind limit</string>
+    <string name="planner_clear_limits">Clear and close</string>
+    <string name="planner_duration">Duration in whole hours</string>
+    <string name="planner_wind">Wind below (km/h)</string>
+    <string name="planner_duration_error">Enter 1 to %1$d whole hours.</string>
+    <string name="planner_wind_error">Enter a number above zero.</string>
+    <string name="planner_confirmed_limits">These optional limits take priority over your description.</string>
+    <string name="planner_snapshot_changed">The saved forecast changed or expired. Review the forecast source and try again.</string>
+    <string name="planner_use_live">Get a new forecast for my current location</string>
+    <string name="planner_saved_source">Saved forecast · %1$s</string>
+    <string name="planner_live_source">New forecast · %1$s</string>
+    <string name="planner_quota_unavailable">Could not verify the plan limit. Check your connection and try again.</string>
+    <string name="planner_retry_save">Retry saving this plan</string>
+    <string name="planner_saving">Saving your plan…</string>
+    <string name="planner_save_error">Could not confirm usage. Retry to keep this result without generating it again.</string>
+</resources>

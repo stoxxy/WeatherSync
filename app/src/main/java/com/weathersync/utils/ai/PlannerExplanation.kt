@@ -56,39 +56,39 @@ internal fun SingleForecast.visibilityMetres(): Double? {
 // Reject specific unsupported claims in the supported languages. These checks are
 // deliberately narrower than a semantic verifier: the model still writes the prose.
 private val obscured = Regex(
-    """\b(?:poor|low|bad|limit\w*|impair\w*|reduc\w*|decreas\w*|restrict\w*|obscur\w*|affect\w*) (?:\w+ ){0,2}visibility\b|""" +
-        """\bvisibility (?:\w+ ){0,2}(?:poor|low|bad|limited|impaired|reduced|restricted|decreased|decreases|drops)\b|""" +
-        """\b(?:hard|difficult) to see\b|(?:słab|ogranicz|utrudn|zmniejsz|pogorsz)\p{L}* (?:\p{L}+ )?widoczno|""" +
+    """(?<!\p{L})(?:poor|low|bad|limit\w*|impair\w*|reduc\w*|decreas\w*|restrict\w*|obscur\w*|affect\w*) (?:\w+ ){0,2}visibility(?!\p{L})|""" +
+        """(?<!\p{L})visibility (?:\w+ ){0,2}(?:poor|low|bad|limited|impaired|reduced|restricted|decreased|decreases|drops)(?!\p{L})|""" +
+        """(?<!\p{L})(?:hard|difficult) to see(?!\p{L})|(?:słab|ogranicz|utrudn|zmniejsz|pogorsz)\p{L}* (?:\p{L}+ )?widoczno|""" +
         """(?:плох|низк|ухудш|огранич|сниж)\p{L}* (?:\p{L}+ )?видимост"""
 )
-private val fog = Regex("""\b(?:fog|foggy|misty|mg[łl]\p{L}*|туман\p{L}*)\b""")
-private val snowfall = Regex("""\b(?:snow|snowfall|snowing|snowy|śnie[gż]\p{L}*|сне[гж]\p{L}*)\b""")
-private val storm = Regex("""\b(?:thunderstorms?|lightning|thunder|burz\p{L}*|гроз\p{L}*)\b""")
+private val fog = Regex("""(?<!\p{L})(?:fog|foggy|misty|mg[łl]\p{L}*|туман\p{L}*)(?!\p{L})""")
+private val snowfall = Regex("""(?<!\p{L})(?:snow|snowfall|snowing|snowy|śnie[gż]\p{L}*|сне[гж]\p{L}*)(?!\p{L})""")
+private val storm = Regex("""(?<!\p{L})(?:thunderstorms?|lightning|thunder|burz\p{L}*|гроз\p{L}*)(?!\p{L})""")
 private val strongWind = Regex(
-    """\b(?:(?:strong|high|powerful|gusty) winds?|gusts|(?:siln|mocn)\p{L}* wiatr\p{L}*|""" +
-        """(?:сильн|порывист)\p{L}* ветр\p{L}*|сильный ветер)\b"""
+    """(?<!\p{L})(?:(?:strong|high|powerful|gusty) winds?|gusts|(?:siln|mocn)\p{L}* wiatr\p{L}*|""" +
+        """(?:сильн|порывист)\p{L}* ветр\p{L}*|сильный ветер)(?!\p{L})"""
 )
 
 // Each generation sees one window, so claims comparing it with other windows
 // cannot be substantiated, even if an absolute probability was supplied.
 private val comparesRain = Regex(
-    """\b(?:less|more|lower|higher|reduced|increased) (?:(?:chance|risk|probability) of )?(?:rain|precipitation)\b|""" +
-        """\b(?:rain|precipitation) (?:is )?(?:less|more) likely\b|""" +
-        """\b(?:mniejsz|większ)\p{L}* (?:szans|ryzyk)\p{L}* (?:na )?(?:deszcz|opad)|""" +
-        """\b(?:меньше|больше) (?:дождя|осадков)|вероятность (?:дождя|осадков) (?:выше|ниже)"""
+    """(?<!\p{L})(?:less|more|lower|higher|reduced|increased) (?:(?:chance|risk|probability) of )?(?:rain|precipitation)(?!\p{L})|""" +
+        """(?<!\p{L})(?:rain|precipitation) (?:is )?(?:less|more) likely(?!\p{L})|""" +
+        """(?<!\p{L})(?:mniejsz|większ)\p{L}* (?:szans|ryzyk)\p{L}* (?:na )?(?:deszcz|opad)|""" +
+        """(?<!\p{L})(?:меньше|больше) (?:дождя|осадков)|вероятность (?:дождя|осадков) (?:выше|ниже)"""
 )
 private val likelyRain = Regex(
-    """\b(?:(?:high|significant|strong) (?:chance|risk|probability) of (?:rain|precipitation)|""" +
+    """(?<!\p{L})(?:(?:high|significant|strong) (?:chance|risk|probability) of (?:rain|precipitation)|""" +
         """likely rain|rain (?:is |will be )?(?:likely|expected)|rainy (?:weather|conditions)|""" +
-        """duże ryzyko (?:deszczu|opadów)|высокая вероятность (?:дождя|осадков))\b"""
+        """duże ryzyko (?:deszczu|opadów)|высокая вероятность (?:дождя|осадков))(?!\p{L})"""
 )
-private val downpour = Regex("""\b(?:heavy rain|downpours?|torrential rain|ulew\p{L}*|ливн\p{L}*|ливень)\b""")
+private val downpour = Regex("""(?<!\p{L})(?:heavy rain|downpours?|torrential rain|ulew\p{L}*|ливн\p{L}*|ливень)(?!\p{L})""")
 private val hotWeather = Regex(
-    """\b(?:(?:hot|warm) (?:weather|temperatures?|air|conditions)|upał\p{L}*|ciepł\p{L}* pogod\p{L}*|""" +
-        """(?:жарк|т[её]пл)\p{L}* погод\p{L}*)\b"""
+    """(?<!\p{L})(?:(?:hot|warm) (?:weather|temperatures?|air|conditions)|upał\p{L}*|ciepł\p{L}* pogod\p{L}*|""" +
+        """(?:жарк|т[её]пл)\p{L}* погод\p{L}*)(?!\p{L})"""
 )
 private val coldWeather = Regex(
-    """\b(?:(?:cold|chilly|freezing) (?:weather|temperatures?|air|conditions)|mro[zź]\p{L}*|мороз\p{L}*|холодн\p{L}* погод\p{L}*)\b"""
+    """(?<!\p{L})(?:(?:cold|chilly|freezing) (?:weather|temperatures?|air|conditions)|mro[zź]\p{L}*|мороз\p{L}*|холодн\p{L}* погод\p{L}*)(?!\p{L})"""
 )
 
 internal class PlannerConditions(window: List<SingleForecast>) {

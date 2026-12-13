@@ -206,15 +206,20 @@ class LocalPlannerTest {
             pressure = "hPa"
         ),
         hourly = Hourly(
-            time = times,
-            temp = temperatures,
-            humidity = List(times.size) { 70.0 },
-            apparentTemp = temperatures,
-            windSpeed = wind,
-            precipProb = rain,
-            weatherCode = codes,
-            visibility = List(times.size) { 10.0 },
-            pressure = List(times.size) { 1000.0 }
+            // The test describes intervals. Open-Meteo reports precipitation at
+            // the interval end, and cloud/fog at the observation time.
+            time = times + LocalDateTime.parse(times.last()).plusHours(1).toString(),
+            temp = temperatures + temperatures.last(),
+            humidity = List(times.size + 1) { 70.0 },
+            apparentTemp = temperatures + temperatures.last(),
+            windSpeed = wind + wind.last(),
+            precipProb = listOf(0.0) + rain,
+            weatherCode = List(times.size + 1) { i ->
+                codes.getOrNull(i - 1)?.takeIf { it >= 51 }
+                    ?: codes.getOrNull(i)?.takeIf { it < 51 } ?: 0
+            },
+            visibility = List(times.size + 1) { 10.0 },
+            pressure = List(times.size + 1) { 1000.0 }
         ),
         locality = "Wrocław"
     )
