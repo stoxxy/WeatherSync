@@ -43,3 +43,7 @@ Give only the shuffled blind file and fixture descriptions to two independent re
 ## Short automated run
 
 A commit subject containing `[pilot-pl]` enables the Polish smoke run on the E2B emulator after its regular checks. The same subset can be selected locally with `-e smokePL true` instead of a pair number. Pairs 1, 17, 21, 25 and 29 exercise both Home formats, opposite photo requests and both wind controls. The CI job checks report completeness and stores both files in the native artifact. It keeps unsuccessful responses for review. These ten trials cover five scenarios on one model and device.
+
+## Comparing prompt revisions
+
+The initial Polish run at `b83588c` supplied the language to Home and relied on the request text for the planner. The revised planner receives the trial locale explicitly, as the app does from its default locale. Its final schema asks for the goal before the choices. A short timeline can repeat the condition sequence when it fits alongside the full table. Home asks for everyday language and reasons grounded in reported fields. Forecasts, requests, numeric limits, output budgets, order and scoring rules are unchanged. These changes form a single intervention. Inspect the raw responses for language, timing and unsupported claims even when the status reads `accepted`. Keep both runs separate from evaluation on unseen prompts.

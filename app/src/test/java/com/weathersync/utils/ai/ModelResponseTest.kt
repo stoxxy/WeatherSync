@@ -14,6 +14,15 @@ class ModelResponseTest {
             homeLines("""{"wear":{"action":"Lleva una chaqueta.","reason":"El viento es frío."}}"""))
     }
 
+    @Test fun goalComesFirstAndCannotSupplyAChoiceOrAnExplanation() {
+        val labels = mapOf("slot" to 0)
+        val schema = Json.parseToJsonElement(planSchema(labels, 1)).jsonObject
+        assertEquals(listOf("goal", "choices"), schema.getValue("properties").jsonObject.keys.toList())
+        assertEquals(listOf("goal", "choices"), schema.getValue("required").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals("NONE", planLines("""{"goal":"0/1: This is not a choice.","choices":[]}""", labels))
+        assertEquals("", planLines("""{"goal":"Some words.","choices":[{"start":"slot","hours":1}]}""", labels))
+    }
+
     @Test fun limitsLabelsAndAcceptsOnlyMatchingStartsWithIntegerDurationsAndReasons() {
         val labels = mapOf("P25_Overcast_3C_1700_id2" to 2, "P43_Clouds_5C_2300_id8" to 8)
         val schema = Json.parseToJsonElement(planSchema(labels, 1)).jsonObject
