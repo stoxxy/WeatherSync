@@ -6,6 +6,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.Transaction
 import com.weathersync.common.auth.mockAuth
 import com.weathersync.common.auth.userId
 import com.weathersync.common.mockTask
@@ -13,6 +14,7 @@ import com.weathersync.features.home.data.db.CurrentWeatherDAO
 import com.weathersync.features.home.domain.WeatherUpdater
 import com.weathersync.utils.TimeAPI
 import com.weathersync.utils.weather.limits.FirestoreLimitCollection
+import com.weathersync.utils.weather.limits.GenerationType
 import com.weathersync.utils.weather.limits.LimitManager
 import com.weathersync.utils.weather.limits.LimitManagerConfig
 import io.mockk.every
@@ -35,7 +37,7 @@ fun mockLimitManagerFirestore(
     timestamps: List<Timestamp>,
     exception: Exception?
 ): FirebaseFirestore = mockk {
-    val docs = timestamps.map {
+    val docs = timestamps.sortedDescending().map {
         mockk<DocumentSnapshot> {
             every { getTimestamp("timestamp") } returns it
             every { reference } returns mockk()
@@ -45,14 +47,18 @@ fun mockLimitManagerFirestore(
         every { delete(any()) } returns mockk()
         every { commit() } returns mockTask(taskException = exception)
     }
-    for (coll in listOf(
-        FirestoreLimitCollection.CURRENT_WEATHER_LIMITS.collectionName,
-        FirestoreLimitCollection.ACTIVITY_RECOMMENDATIONS_LIMITS.collectionName)) {
+    every { collection(userId).document("limits")
+        .collection(FirestoreLimitCollection.ACTIVITY_RECOMMENDATIONS_LIMITS.collectionName)
+        .document(any<String>()) } returns mockk()
+    every { runTransaction(any<Transaction.Function<Unit>>()) } returns mockTask(Unit, exception)
+    for ((coll, size) in listOf(
+        FirestoreLimitCollection.CURRENT_WEATHER_LIMITS.collectionName to GenerationType.CurrentWeather(false).historySize,
+        FirestoreLimitCollection.ACTIVITY_RECOMMENDATIONS_LIMITS.collectionName to GenerationType.ActivityRecommendations.historySize)) {
         every { collection(userId).document("limits").collection(coll)
-            .orderBy("timestamp", Query.Direction.DESCENDING).get(Source.SERVER) } answers {
+            .orderBy("timestamp", Query.Direction.DESCENDING).limit(size).get(Source.SERVER) } answers {
             mockTask(
                 mockk {
-                    every { documents } returns docs
+                    every { documents } returns docs.take(size.toInt())
                 }, taskException = exception
             )
         }

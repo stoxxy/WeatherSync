@@ -2,6 +2,7 @@ package com.weathersync.features.home.domain
 
 import com.weathersync.features.home.data.CurrentOpenMeteoWeather
 import com.weathersync.features.home.data.CurrentWeather
+import com.weathersync.features.home.data.ObservationArea
 import com.weathersync.features.home.data.db.HomeCache
 import com.weathersync.features.settings.data.WeatherUnit
 import com.weathersync.utils.weather.WeatherLocation
@@ -43,7 +44,8 @@ class CurrentWeatherRepository(
             temp = responseBody.currentWeather.temperature,
             windSpeed = responseBody.currentWeather.windSpeed,
             time = responseBody.currentWeather.time,
-            weatherCode = responseBody.currentWeather.weatherCode
+            weatherCode = responseBody.currentWeather.weatherCode,
+            area = ObservationArea.from(coordinates.lat, coordinates.lon)
         )
         currentWeatherDAO.saveObservation(currentWeather)
         return currentWeather

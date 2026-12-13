@@ -81,6 +81,15 @@ interface HomeSnapshotDao {
         val previous = get(observation.owner)
         if (previous?.weather != observation.weather || previous.contextKey != observation.contextKey) put(observation)
     }
+
+    // Inference can outlive a different Home instance's weather fetch. Test and replace in
+    // the same Room transaction so late tips cannot roll the stored observation back.
+    @androidx.room.Transaction
+    suspend fun attachAdvice(snapshot: HomeSnapshot) {
+        val existing = get(snapshot.owner)
+        if (existing != null && existing.weather != snapshot.weather) return
+        put(snapshot)
+    }
 }
 
 /** The owner is captured when the feature is created, including for writes finishing after sign-out. */
@@ -98,7 +107,10 @@ internal class AccountHomeCache(
         if (contextKey() != key) return null
         return runCatching {
             val weather = Json.decodeFromString<CurrentWeather>(row.weather)
-            val suggestions = if (key == row.contextKey && row.suggestions.isNotEmpty()) Json.decodeFromString<Suggestions>(row.suggestions) else null
+            val suggestions = if (key == row.contextKey && row.suggestions.isNotEmpty()) {
+                // A failed advice migration must not also discard the weather.
+                runCatching { Json.decodeFromString<Suggestions>(row.suggestions) }.getOrNull()
+            } else null
             CachedHome(weather, suggestions, HomeContext.adviceGeneratorChanged(account, row.contextKey, key))
         }.getOrNull()
     }
@@ -113,6 +125,6 @@ internal class AccountHomeCache(
 
     override suspend fun saveSnapshot(weather: CurrentWeather, suggestions: Suggestions) {
         if (owner == null || originalKey == null || originalKey != contextKey()) return
-        dao.put(HomeSnapshot(owner, originalKey, Json.encodeToString(weather), Json.encodeToString(suggestions)))
+        dao.attachAdvice(HomeSnapshot(owner, originalKey, Json.encodeToString(weather), Json.encodeToString(suggestions)))
     }
 }

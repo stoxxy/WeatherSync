@@ -19,6 +19,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -29,6 +33,7 @@ import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
@@ -44,6 +49,8 @@ import com.weathersync.common.ui.UIText
 import com.weathersync.common.ui.openLinkInBrowser
 import com.weathersync.features.activityPlanning.presentation.ActivityPlanningIntent
 import com.weathersync.features.activityPlanning.presentation.maxActivityInputLength
+import com.weathersync.features.activityPlanning.presentation.PlanConstraintInput
+import com.weathersync.features.activityPlanning.ForecastDays
 import com.weathersync.features.home.presentation.ui.components.CommonHomeComponent
 import com.weathersync.ui.theme.WeatherSyncTheme
 
@@ -56,6 +63,10 @@ fun PlanYourActivityComposable(
     output: String?,
     maxInputLength: Int = maxActivityInputLength,
     generationEnabled: Boolean = true,
+    constraintInput: PlanConstraintInput? = null,
+    canCancel: Boolean = false,
+    retrySave: Boolean = false,
+    liveSource: String? = null,
     onIntent: (ActivityPlanningIntent) -> Unit
 ) {
     val horizontalDividerPadding = dimensionResource(id = R.dimen.horizontal_divider_padding)
@@ -64,6 +75,8 @@ fun PlanYourActivityComposable(
     val keyboardController = LocalSoftwareKeyboardController.current
     val text = textFieldState.value
     val inputError = textFieldState.error
+    val days = forecastDays ?: ForecastDays.PREMIUM.days
+    val valid = constraintInput == null || constraintInput.parse(days) != null
     val isErrorNotEmpty = inputError != null && inputError !is UIText.Empty
     CommonHomeComponent(titleRes = R.string.plan_your_activities) {
         if (!isInProgress) {
@@ -115,8 +128,11 @@ fun PlanYourActivityComposable(
                         .testTag("ActivityTextField"),
                 )
             }
-            CustomButton(enabled = inputError is UIText.Empty && !refreshing && generationEnabled,
-                text = stringResource(id = R.string.find_optimal_times),
+            constraintInput?.let { fields ->
+                PlanConstraintFields(fields, days) { onIntent(ActivityPlanningIntent.SetConstraints(it)) }
+            }
+            CustomButton(enabled = inputError is UIText.Empty && valid && !refreshing && generationEnabled,
+                text = stringResource(if (retrySave) R.string.planner_retry_save else R.string.find_optimal_times),
                 onClick = {
                     focusManager.clearFocus()
                     keyboardController?.hide()
@@ -130,19 +146,75 @@ fun PlanYourActivityComposable(
                     HorizontalDivider(modifier = Modifier.fillMaxWidth(0.8f))
                 }
                 Spacer(modifier = Modifier.height(horizontalDividerPadding))
+                liveSource?.takeIf { it.isNotBlank() }?.let {
+                    Text(stringResource(R.string.planner_live_source, it), style = MaterialTheme.typography.bodySmall)
+                }
                 Text(text = output,
                     style = TextStyle(
                         fontSize = 15.sp
                     ))
             }
             if (forecastDays != null) RecommendationsWarning(forecastDays = forecastDays)
-            //Spacer(modifier = Modifier.height(horizontalDividerPadding))
         } else {
-            Text(text = stringResource(id = R.string.planning_activities))
+            Text(text = stringResource(if (retrySave) R.string.planner_saving else R.string.planning_activities))
             Spacer(modifier = Modifier.height(12.dp))
             CustomCircularProgressIndicator(modifier = Modifier.testTag("ActivityPlannerProgress"))
+            if (canCancel) {
+                TextButton(onClick = { onIntent(ActivityPlanningIntent.CancelGeneration) }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun PlanConstraintFields(
+    input: PlanConstraintInput,
+    days: Int,
+    onChange: (PlanConstraintInput) -> Unit
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    // Never hide a constraint while it is applied, including after a navigation round trip.
+    val visible = expanded || input.duration.isNotEmpty() || input.wind.isNotEmpty()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    TextButton(onClick = {
+        focus.clearFocus()
+        keyboard?.hide()
+        if (visible) onChange(PlanConstraintInput())
+        expanded = !visible
+    }) {
+        Text(stringResource(if (visible) R.string.planner_clear_limits else R.string.planner_set_limits))
+    }
+    if (!visible) return
+    Text(stringResource(R.string.planner_confirmed_limits), style = MaterialTheme.typography.bodySmall)
+    OutlinedTextField(
+        value = input.duration,
+        onValueChange = { onChange(input.copy(duration = it)) },
+        label = { Text(stringResource(R.string.planner_duration)) },
+        isError = !input.durationValid(days),
+        supportingText = {
+            if (!input.durationValid(days)) Text(stringResource(R.string.planner_duration_error, days * 24))
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+        modifier = Modifier.fillMaxWidth().testTag("PlannerDuration")
+    )
+    OutlinedTextField(
+        value = input.wind,
+        onValueChange = { onChange(input.copy(wind = it)) },
+        label = { Text(stringResource(R.string.planner_wind)) },
+        isError = !input.windValid(),
+        supportingText = { if (!input.windValid()) Text(stringResource(R.string.planner_wind_error)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            focus.clearFocus()
+            keyboard?.hide()
+        }),
+        modifier = Modifier.fillMaxWidth().testTag("PlannerWind")
+    )
 }
 
 @Composable

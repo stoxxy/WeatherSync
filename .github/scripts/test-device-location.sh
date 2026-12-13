@@ -100,7 +100,7 @@ check_model_case() {
         com.weathersync.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee -a "$output" || failed=$?
     # Keep model timing and memory counters, excluding other SDK logs and app data.
     "${adb[@]}" logcat -d -s WeatherSyncAI:I '*:S' | \
-        grep -E 'CPU initMs=|firstTokenSec=|requestMs=' | tee -a "$output" || true
+        grep -E 'CPU initMs=|preflightMs=|firstTokenSec=|requestMs=' | tee -a "$output" || true
     [[ "$("${adb[@]}" get-state)" == device ]] || return 2
     # A timed-out model is an experimental failure. Other command failures indicate
     # a broken test transport or report pipeline and must fail the baseline too.

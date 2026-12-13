@@ -2,7 +2,11 @@ package com.weathersync.di
 
 import androidx.room.Room
 import com.google.firebase.auth.FirebaseAuth
+import com.weathersync.features.home.data.ObservationArea
 import com.weathersync.features.home.data.db.AccountHomeCache
+import com.weathersync.utils.weather.DeviceLocation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.weathersync.features.home.data.db.HomeCache
 import com.weathersync.features.home.data.db.AccountWeatherDB
 import com.weathersync.features.home.data.db.HomeContext
@@ -25,13 +29,19 @@ val homeModule = module {
     factory {
         val scope = get<HomeContext>()
         val start = scope.token()
+        val location = DeviceLocation(androidContext())
         HomeViewModel(
             homeRepository = get(),
             analyticsManager = get(),
             nextUpdateTimeFormatter = get(),
             subscriptionInfoDatastore = get(),
             weatherUpdater = get(),
-            isCurrent = { start != null && scope.token() == start }
+            isCurrent = { start != null && scope.token() == start },
+            recentArea = {
+                withContext(Dispatchers.IO) {
+                    location.recentFix()?.let { ObservationArea.from(it.latitude, it.longitude) }
+                }
+            }
         )
     }
     factory { HomeRepository(

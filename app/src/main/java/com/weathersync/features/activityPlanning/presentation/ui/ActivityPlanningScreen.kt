@@ -38,6 +38,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.weathersync.R
 import com.weathersync.common.ui.ConstrainedComponent
 import com.weathersync.common.ui.LocalSnackbarController
@@ -77,6 +79,7 @@ fun ActivityPlanningScreen(
     val snackbarController = LocalSnackbarController.current
     val uiState by viewModel.uiState.collectAsState()
     val showBannerAds by viewModel.showBannerAds.collectAsState()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.onResume() }
     LaunchedEffect(viewModel) {
         viewModel.uiEvent.collectLatest { event ->
             when (event) {
@@ -290,6 +293,8 @@ internal fun OnDeviceActivityPlanningScreenContent(
                         keyboardController?.hide()
                         onGenerate()
                     }
+                    is ActivityPlanningIntent.SetConstraints,
+                    ActivityPlanningIntent.CancelGeneration,
                     is ActivityPlanningIntent.UseSaved,
                     ActivityPlanningIntent.NavigateToPremium,
                     ActivityPlanningIntent.RefreshLimits -> Unit
@@ -347,7 +352,7 @@ fun ActivityPlanningScreenContent(
 ) {
     val formattedNextGenerationTime = uiState.formattedNextGenerationTime
     val output = uiState.generatedText
-    PullToRefreshBox(isRefreshing = uiState.limitsRefreshResult.isInProgress(),
+    PullToRefreshBox(isRefreshing = uiState.limitsRefreshResult.isInProgress() && !uiState.generationResult.isInProgress(),
         onRefresh = { onIntent(ActivityPlanningIntent.RefreshLimits) }) {
         ConstrainedComponent {
             formattedNextGenerationTime?.let {
@@ -355,12 +360,16 @@ fun ActivityPlanningScreenContent(
                     if (showBannerAds == true) UpgradeToPremium(onClick = { onIntent(ActivityPlanningIntent.NavigateToPremium) })
                 }
             }
-            uiState.savedLabel?.let { label ->
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    androidx.compose.material3.Checkbox(checked = uiState.useSaved,
-                        enabled = !uiState.generationResult.isInProgress(),
-                        onCheckedChange = { onIntent(ActivityPlanningIntent.UseSaved(it)) })
-                    Text(stringResource(R.string.local_use_snapshot, label))
+            uiState.savedLabel?.takeUnless { uiState.generationResult.isInProgress() }?.let { label ->
+                if (uiState.useSaved) {
+                    Text(stringResource(R.string.planner_saved_source, label), style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(
+                    enabled = !uiState.limitsRefreshResult.isInProgress(),
+                    onClick = { onIntent(ActivityPlanningIntent.UseSaved(!uiState.useSaved)) }
+                ) {
+                    Text(if (uiState.useSaved) stringResource(R.string.planner_use_live)
+                        else stringResource(R.string.local_use_snapshot, label))
                 }
             }
             PlanYourActivityComposable(
@@ -368,6 +377,10 @@ fun ActivityPlanningScreenContent(
                 isInProgress = uiState.generationResult.isInProgress(),
                 refreshing = uiState.limitsRefreshResult.isInProgress(),
                 forecastDays = uiState.forecastDays,
+                constraintInput = uiState.constraintInput,
+                canCancel = uiState.canCancel,
+                retrySave = uiState.retrySave,
+                liveSource = uiState.outputSource?.takeUnless { uiState.useSaved },
                 output = output,
                 onIntent = onIntent
             )

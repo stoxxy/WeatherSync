@@ -13,8 +13,6 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 
 internal data class LocalPlannerUiState(
     val activity: String = "",
@@ -149,15 +147,7 @@ internal class LocalPlannerViewModel(
         require(days == 2 || days == 7) { "Only two- and seven-day forecasts are supported" }
         val zone = ZoneId.systemDefault()
         val now = LocalDateTime.now(zone)
-        val start = now.truncatedTo(ChronoUnit.HOURS)
-        val format = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
-        val forecast = forecastRepository.getHourlyForecast(
-            ForecastDates(
-                startDate = start.format(format),
-                endDate = start.plusDays(days.toLong()).format(format),
-                days = days
-            )
-        )
+        val forecast = forecastRepository.getHourlyForecast(ForecastDates.upcoming(days))
         require(PlannerInput.from(forecast, now).hours.isNotEmpty()) {
             "The weather service returned no usable future hours"
         }

@@ -18,101 +18,90 @@ class LocalHomeAdviceRepairTest {
     private val options = GenerationOptions(contract.instructions, "Air: 5.5 °C\nReported conditions: Slight rain",
         useStructuredOutput = true, maxOutputTokens = 384, language = "en")
     private val replies = listOf(
-        "Take a short walk close to shelter because the outside air is cool.",
-        "Read a book indoors because the outside weather is cool and rainy.",
-        "Avoid light clothing because the outside air temperature is low.",
-        "Avoid standing outdoors for long periods because the air is cool.",
-        "Wear a waterproof jacket because slight rain can dampen your clothes.",
-        "Bring an umbrella because slight rain can dampen your belongings."
+        "Take a short walk close to shelter — the outside air is cool.",
+        "Read a book indoors — the outside weather is cool and rainy.",
+        "Avoid light clothing — the outside air temperature is low.",
+        "Avoid standing outdoors for long periods — the air is cool.",
+        "Wear a waterproof jacket — slight rain can dampen your clothes.",
+        "Bring an umbrella — slight rain can dampen your belongings."
     )
     private val advice = Suggestions(recommendedActivities = replies.take(2),
         unrecommendedActivities = replies.subList(2, 4), whatToBring = replies.takeLast(2))
+    private val lines = replies.mapIndexed { i, text -> "${HomeTip.entries[i].key}: $text" }
+    private val activities = lines.take(4).joinToString("\n")
+    private val equipment = lines.takeLast(2).joinToString("\n")
 
-    @Test fun sixIndependentQuestionsPreserveRoleOrderAndReturnTheOriginalJsonApi() = runTest {
+    @Test fun twoCardsPreserveRoleOrderAndReturnOnlyOriginalModelText() = runTest {
         var calls = 0
         val replay = mutableListOf<String>()
-        val raw = generateLocalHomeAdvice(options.copy(replayOutput = replay::add), onRetry = { error(it) }) { instructions, weather, limit ->
-            val tip = HomeTip.entries[calls]
-            assertEquals(contract.instructionsFor(tip), instructions)
+        val raw = generateLocalHomeAdvice(options.copy(replayOutput = replay::add)) { instructions, weather, limit, pattern ->
+            val tips = if (calls == 0) HomeTip.entries.take(4) else HomeTip.entries.takeLast(2)
+            assertEquals(contract.instructionsFor(tips), instructions)
             assertEquals(options.prompt, weather)
-            assertEquals(64, limit)
-            for (reply in replies) assertFalse(instructions.contains(reply))
-            replies[calls++]
+            assertEquals(64 * tips.size, limit)
+            for (reply in replies) assertFalse(instructions.contains(reply) || pattern.contains(reply))
+            val response = if (calls++ == 0) activities else equipment
+            assertTrue(Regex(pattern).matches(response))
+            assertFalse(Regex(pattern).matches(response.substringBeforeLast("\n")))
+            response
         }
-        assertEquals(6, calls)
+        assertEquals(2, calls)
         assertEquals(advice, contract.decode(raw))
         assertEquals(setOf("recommendedActivities", "unrecommendedActivities", "whatToBring"),
             Json.parseToJsonElement(raw).jsonObject.keys)
-        assertEquals(6, replay.size)
-        for ((index, tip) in HomeTip.entries.withIndex()) assertTrue(replay[index].startsWith("${tip.key} first reply:"))
+        assertEquals(listOf(activities, equipment), replay.map { it.substringAfter(" reply:\n") })
     }
 
-    @Test fun onlyAnInvalidSentenceUsesTheOneGlobalRepairAndNoPreviousTextIsPassed() = runTest {
-        val fragment = "The cold air means you should"
-        var calls = 0
-        val reports = mutableListOf<String>()
-        val raw = generateLocalHomeAdvice(options, reports::add) { instructions, weather, limit ->
-            calls++
-            assertEquals(options.prompt, weather)
-            assertEquals(64, limit)
-            for (reply in replies) assertFalse(instructions.contains(reply))
-            when (calls) {
-                1 -> fragment
-                2 -> {
-                    assertEquals(contract.repairInstructions(HomeTip.OUTING, "sentence_ending"), instructions)
-                    assertFalse(instructions.contains(fragment))
-                    replies[0]
-                }
-                else -> replies[calls - 2]
-            }
-        }
-        assertEquals(advice, contract.decode(raw))
-        assertEquals(7, calls)
-        assertEquals(listOf("home format=sentence-repair field=outing issue=sentence_ending"), reports)
-    }
-
-    @Test fun laterInvalidSentencesCannotStartAnotherRepairPass() = runTest {
+    @Test fun aTruncatedCardKeepsOnlyFinishedLinesAndNeverRunsARepair() = runTest {
         var calls = 0
         val failure = assertFailsWith<InvalidHomeAdvice> {
-            generateLocalHomeAdvice(options, {}) { _, _, _ ->
-                when (++calls) {
-                    1, 2 -> "The cold air means you should"
-                    3 -> replies[1]
-                    4 -> replies[2]
-                    5 -> "Go skating because the outside air temperature is very low."
-                    6 -> replies[4]
-                    7 -> replies[5]
-                    else -> error("An additional repair must not run")
-                }
+            generateLocalHomeAdvice(options) { _, _, _, _ ->
+                if (++calls == 1) lines.first() + "\neveryday: The cold air means you should" else equipment
             }
         }
-        assertEquals(7, calls)
-        assertEquals(advice.copy(recommendedActivities = listOf(replies[1]),
-            unrecommendedActivities = listOf(replies[2])), failure.accepted)
-        assertTrue(failure.message!!.contains("outing=sentence_ending"))
-        assertTrue(failure.message!!.contains("caution2=warning_wording"))
+        assertEquals(2, calls)
+        assertEquals(advice.copy(recommendedActivities = replies.take(1), unrecommendedActivities = emptyList()), failure.accepted)
+        assertTrue(failure.message!!.contains("everyday=invalid_line"))
     }
 
-    @Test fun aDuplicateCanBeReplacedWithoutRegeneratingTheOtherSentences() = runTest {
-        var calls = 0
-        val raw = generateLocalHomeAdvice(options, {}) { _, _, _ ->
-            when (++calls) {
-                in 1..4 -> replies[calls - 1]
-                5 -> replies[0]
-                6 -> replies[4]
-                7 -> replies[5]
-                else -> error("Unexpected generation")
+    @Test fun missingOrRepeatedKeysCannotShiftAnotherRoleOrOverwriteAnEarlierLine() = runTest {
+        val failure = assertFailsWith<InvalidHomeAdvice> {
+            generateLocalHomeAdvice(options) { _, _, limit, _ ->
+                if (limit == 256) listOf(lines[2], lines[1], lines[2], lines[3]).joinToString("\n") else equipment
             }
         }
-        assertEquals(7, calls)
-        assertEquals(advice, contract.decode(raw))
+        assertEquals(advice.copy(recommendedActivities = listOf(replies[1]),
+            unrecommendedActivities = listOf(replies[3])), failure.accepted)
+    }
+
+    @Test fun aDuplicateActionAcrossCardsIsRejectedEvenWithDifferentReasons() = runTest {
+        val failure = assertFailsWith<InvalidHomeAdvice> {
+            generateLocalHomeAdvice(options) { _, _, limit, _ ->
+                if (limit == 256) activities else equipment.replace("Wear a waterproof jacket", "Read a book indoors")
+            }
+        }
+        assertTrue(failure.message!!.contains("wear=duplicate"))
+        assertEquals(advice.copy(whatToBring = replies.takeLast(1)), failure.accepted)
+    }
+
+    @Test fun anUnexplainedItemCannotPassEvenInAnUnlistedLanguage() = runTest {
+        val spanish = options.copy(language = "es")
+        val failure = assertFailsWith<InvalidHomeAdvice> {
+            generateLocalHomeAdvice(spanish) { instructions, _, limit, _ ->
+                assertTrue(instructions.contains("Spanish"))
+                if (limit == 256) "" else "wear: Lleva una chaqueta impermeable con una capucha de tela.\n" +
+                    "bring: Lleva el paraguas — la lluvia puede mojar tu mochila."
+            }
+        }
+        assertEquals(listOf("Lleva el paraguas — la lluvia puede mojar tu mochila."), failure.accepted.whatToBring)
+        assertTrue(failure.message!!.contains("wear=invalid_line"))
     }
 
     @Test fun anEngineFailureBeforeAnAnswerDoesNotStartContentRepair() = runTest {
         for (failure in listOf(IllegalStateException("engine unavailable"), CancellationException("Home yielded"))) {
             var calls = 0
             val thrown = assertFailsWith<Exception> {
-                generateLocalHomeAdvice(options, onRetry = { error(it) }) { _, _, _ ->
+                generateLocalHomeAdvice(options) { _, _, _, _ ->
                     calls++
                     throw failure
                 }
@@ -126,35 +115,33 @@ class LocalHomeAdviceRepairTest {
         val engineFailure = IllegalStateException("engine unavailable")
         var calls = 0
         val thrown = assertFailsWith<InvalidHomeAdvice> {
-            generateLocalHomeAdvice(options, {}) { _, _, _ ->
-                if (++calls == 1) replies[0] else throw engineFailure
+            generateLocalHomeAdvice(options) { _, _, _, _ ->
+                if (++calls == 1) activities else throw engineFailure
             }
         }
         assertSame(engineFailure, thrown.cause)
-        assertEquals(Suggestions(recommendedActivities = listOf(replies[0])), thrown.accepted)
+        assertEquals(advice.copy(whatToBring = emptyList()), thrown.accepted)
         assertEquals(2, calls)
     }
 
-    @Test fun cancellationDuringRepairPropagatesWithoutGeneratingAnotherRole() = runTest {
+    @Test fun cancellationDuringSecondCardPropagatesEvenAfterValidSentences() = runTest {
         val cancelled = CancellationException("Home yielded to the planner")
         var calls = 0
         val thrown = assertFailsWith<CancellationException> {
-            generateLocalHomeAdvice(options, {}) { _, _, _ ->
-                if (++calls == 1) "The rain means you should" else throw cancelled
+            generateLocalHomeAdvice(options) { _, _, _, _ ->
+                if (++calls == 1) activities else throw cancelled
             }
         }
         assertSame(cancelled, thrown)
         assertEquals(2, calls)
     }
 
-    @Test fun aSmallerOutputBudgetRemainsBoundedAcrossAllSixQuestions() = runTest {
-        var total = 0
-        generateLocalHomeAdvice(options.copy(maxOutputTokens = 120), onRetry = { error(it) }) { _, _, limit ->
-            assertEquals(20, limit)
-            val result = replies[total / 20]
-            total += limit
-            result
+    @Test fun aSmallerOutputBudgetRemainsBoundedAcrossBothCards() = runTest {
+        val budgets = mutableListOf<Int>()
+        generateLocalHomeAdvice(options.copy(maxOutputTokens = 120)) { _, _, limit, _ ->
+            budgets += limit
+            if (budgets.size == 1) activities else equipment
         }
-        assertEquals(120, total)
+        assertEquals(listOf(80, 40), budgets)
     }
 }

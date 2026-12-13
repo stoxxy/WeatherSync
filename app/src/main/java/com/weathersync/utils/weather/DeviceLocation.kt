@@ -38,17 +38,24 @@ internal class DeviceLocation(private val context: Context) {
     private val manager = requireNotNull(context.getSystemService(LocationManager::class.java))
     private val callbacks = ContextCompat.getMainExecutor(context)
 
+    private fun providers() = manager.getProviders(true).filter {
+        it == LocationManager.NETWORK_PROVIDER || it == LocationManager.GPS_PROVIDER ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it == LocationManager.FUSED_PROVIDER)
+    }
+
+    // A Home cache hit must not start GPS, reverse geocoding or a network request.
     @SuppressLint("MissingPermission")
-    suspend fun currentFix(): Location {
+    fun recentFix(): Location? {
         checkLocationAccess()
-        val providers = manager.getProviders(true).filter {
-            it == LocationManager.NETWORK_PROVIDER || it == LocationManager.GPS_PROVIDER ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it == LocationManager.FUSED_PROVIDER)
-        }
-        val cached = providers.mapNotNull { provider ->
+        return providers().mapNotNull { provider ->
             availableLocation { manager.getLastKnownLocation(provider) }
         }.filter(::isUsableWeatherFix).maxByOrNull { it.elapsedRealtimeNanos }
-        if (cached != null) return cached
+    }
+
+    @SuppressLint("MissingPermission")
+    suspend fun currentFix(): Location {
+        recentFix()?.let { return it }
+        val providers = providers()
 
         val fix = withTimeoutOrNull(FIX_TIMEOUT_MS) {
             channelFlow<Location> {

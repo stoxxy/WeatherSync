@@ -16,9 +16,6 @@ internal fun AdviceWeather.claimIssue(text: String): String? {
     if (remaining.any(Char::isDigit)) return "unverified_number"
 
     val asserted = precautionClause.replace(text, " ")
-    val rain = code in setOf(51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99)
-    val snow = code in setOf(71, 73, 75, 77, 85, 86)
-    val fog = code == 45 || code == 48
     return when {
         forecastClaim.containsMatchIn(asserted) -> "unreported_forecast"
         gustClaim.containsMatchIn(asserted) -> "unreported_gusts"
@@ -29,21 +26,23 @@ internal fun AdviceWeather.claimIssue(text: String): String? {
         extremeColdClaim.containsMatchIn(asserted) && celsius > -15 -> "unsupported_extreme_cold"
         galeClaim.containsMatchIn(asserted) && windKmh < 62 -> "unsupported_gale"
         strongWindClaim.containsMatchIn(asserted) && windKmh < 39 -> "unsupported_strong_wind"
-        rainClaim.containsMatchIn(asserted) && !rain -> "unreported_rain"
+        thunderClaim.containsMatchIn(asserted) && !storm -> "unreported_storm"
+        rainClaim.containsMatchIn(asserted) && !rain && !icy && !storm -> "unreported_rain"
         snowClaim.containsMatchIn(asserted) && !snow -> "unreported_snow"
         fogClaim.containsMatchIn(asserted) && !fog -> "unreported_fog"
         else -> null
     }
 }
 
-private fun claimPattern(body: String) = Regex("(?iu)(?<!\\p{L})(?:$body)(?!\\p{L})")
+private fun claimPattern(body: String) = Regex("(?<!\\p{L})(?:$body)(?!\\p{L})", RegexOption.IGNORE_CASE)
 
-private val precautionClause = claimPattern(
+private val precautionClause = Regex("(?<!\\p{L})(?:" +
     "(?:if|in case of|watch for|be alert for|avoid (?=icy|ice-covered|frosty)|" +
         "jeśli|jeżeli|na wypadek|uważaj na|unikaj (?=oblodzon)|" +
         "если|на случай|следи за|избегай (?=обледенел))" +
-        "[^.!?;]*?(?=\\b(?:because|since|as|due to|ponieważ|gdyż|bo|потому|поскольку|из-за)\\b|[.!?;]|$)"
+        "[^.!?;]*?(?=(?<!\\p{L})(?:because|since|as|due to|ponieważ|gdyż|bo|потому|поскольку|из-за)(?!\\p{L})|[.!?;]|$))", RegexOption.IGNORE_CASE
 )
+private val thunderClaim = claimPattern("thunderstorms?|lightning|thunder|burz\\p{L}*|гроз\\p{L}*|молни\\p{L}*")
 private val rainClaim = claimPattern("rain(?:s|y|ing|fall)?|drizzl\\p{L}*|deszcz\\p{L}*|mżawk\\p{L}*|дожд\\p{L}*|морос\\p{L}*")
 private val snowClaim = claimPattern("snow(?:s|y|ing|fall)?|śnieg\\p{L}*|śnież\\p{L}*|снег\\p{L}*|снеж\\p{L}*")
 private val fogClaim = claimPattern("fog(?:gy)?|mist(?:y)?|poor visibility|low visibility|mgł\\p{L}*|słab\\p{L}* widocznoś\\p{L}*|туман\\p{L}*|плох\\p{L}* видимост\\p{L}*")
@@ -56,5 +55,5 @@ private val extremeColdClaim = claimPattern("extreme(?:ly)? cold|severe cold|bit
 private val strongWindClaim = claimPattern("strong winds?|winds? (?:is|are) strong|siln\\p{L}* wiatr\\p{L}*|wiatr\\p{L}* (?:jest |są )?siln\\p{L}*|сильн\\p{L}* ветер|сильн\\p{L}* ветр\\p{L}*|ветер (?:очень )?сильн\\p{L}*")
 private val galeClaim = claimPattern("gale(?:s)?|wichur\\p{L}*|штормов\\p{L}* ветер")
 private val forecastWord = "(?:rain\\p{L}*|snow\\p{L}*|wind\\p{L}*|weather|temperature\\p{L}*|cold|hot|deszcz\\p{L}*|śnieg\\p{L}*|wiatr\\p{L}*|pogod\\p{L}*|temperatur\\p{L}*|дожд\\p{L}*|снег\\p{L}*|ветер|погод\\p{L}*|температур\\p{L}*)"
-private val futureWord = "(?:will|expected|soon|later|tomorrow|jutro|później|spodziewan\\p{L}*|завтра|позже|ожида\\p{L}*|будет)"
-private val forecastClaim = claimPattern("forecast\\p{L}*|prognoz\\p{L}*|прогноз\\p{L}*|$forecastWord[^.!?;]{0,60}$futureWord|$futureWord[^.!?;]{0,60}$forecastWord")
+private val futureWord = "(?:expected|soon|later|tomorrow|jutro|później|spodziewan\\p{L}*|завтра|позже|ожида\\p{L}*)"
+private val forecastClaim = claimPattern("will (?:rain|snow|get (?:colder|warmer))|будет (?:снег|дождь)|forecast\\p{L}*|prognoz\\p{L}*|прогноз\\p{L}*|$forecastWord[^.!?;]{0,60}$futureWord|$futureWord[^.!?;]{0,60}$forecastWord")

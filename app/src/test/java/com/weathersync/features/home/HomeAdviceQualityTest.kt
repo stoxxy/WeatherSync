@@ -61,38 +61,45 @@ class HomeAdviceQualityTest {
     private val options = GenerationOptions(contract.instructions, "Air: 5.5 °C\nReported conditions: Slight rain",
         useStructuredOutput = true, maxOutputTokens = 384, language = "en", homeWeather = rain)
     private val generated = listOf(
-        "Practice a dance routine indoors to stay dry in the rain.",
-        "Air your damp gear at home so it dries after the rain.",
-        "Avoid long picnics because slight rain can soak your blanket.",
-        "Avoid porous shoes because rain can soak your socks.",
-        "Wear a waterproof jacket to keep your upper body dry.",
-        "Bring a waterproof pouch to protect your phone from rain."
+        "Practice a dance routine indoors — it keeps you dry in the rain.",
+        "Air your damp gear at home — it dries faster after the rain.",
+        "Avoid long picnics — slight rain can soak your blanket.",
+        "Avoid porous shoes — rain can soak your socks.",
+        "Wear a waterproof jacket — it keeps your upper body dry.",
+        "Bring a waterproof pouch — it protects your phone from rain."
     )
 
-    @Test fun repairedAdviceComesVerbatimFromTheModelAndRejectedTextIsExcluded() = runTest {
+    private fun lines(start: Int, end: Int, first: String) =
+        (start..end).joinToString("\n") { "${HomeTip.entries[it].key}: ${if (it == 0) first else generated[it]}" }
+
+    @Test fun rejectedGearIsExcludedWithoutRewritingOrSubstitutingOtherTips() = runTest {
         val requests = mutableListOf<String>()
         val replay = mutableListOf<String>()
-        val falseStart = "Take an umbrella because there is slight rain."
-        val raw = generateLocalHomeAdvice(options.copy(replayOutput = replay::add), {}) { task, _, _ ->
-            requests += task
-            if (requests.size == 1) falseStart else generated[requests.size - 2]
-        }
-        val answer = contract.decode(raw)
-        assertEquals(7, requests.size)
-        assertEquals(generated, answer.recommendedActivities + answer.unrecommendedActivities + answer.whatToBring)
-        assertTrue(requests.none { task -> generated.any { task.contains(it) } })
-        assertTrue(replay.any { it.contains(falseStart) })
-        assertFalse(raw.contains(falseStart))
-    }
-
-    @Test fun repeatedFactualFailureIsRemovedEvenFromPartialResults() = runTest {
-        var index = 0
+        val falseStart = "Take an umbrella — there is slight rain outside."
         val error = assertFailsWith<InvalidHomeAdvice> {
-            generateLocalHomeAdvice(options, {}) { _, _, _ ->
-                if (++index <= 2) "Stay indoors because strong winds make walking difficult." else generated[index - 2]
+            generateLocalHomeAdvice(options.copy(replayOutput = replay::add)) { task, _, _, _ ->
+                requests += task
+                if (requests.size == 1) lines(0, 3, falseStart) else lines(4, 5, falseStart)
             }
         }
-        assertEquals(7, index)
+        val answer = error.accepted
+        assertEquals(2, requests.size)
+        assertEquals(generated.drop(1), answer.recommendedActivities + answer.unrecommendedActivities + answer.whatToBring)
+        assertTrue(requests.none { task -> generated.any { task.contains(it) } })
+        assertTrue(replay.any { it.contains(falseStart) })
+        assertTrue(error.message!!.contains("equipment_instead_of_activity"))
+    }
+
+    @Test fun unsupportedWeatherIsRemovedEvenFromPartialResults() = runTest {
+        val falseStart = "Stay indoors — strong winds make walking difficult."
+        var index = 0
+        val error = assertFailsWith<InvalidHomeAdvice> {
+            generateLocalHomeAdvice(options) { _, _, _, _ ->
+                if (++index == 1) lines(0, 3, falseStart) else lines(4, 5, falseStart)
+            }
+        }
+        assertEquals(2, index)
+        assertTrue(error.message!!.contains("unsupported_strong_wind"))
         assertEquals(generated.subList(1, 2), error.accepted.recommendedActivities)
         assertEquals(generated.takeLast(2), error.accepted.whatToBring)
     }

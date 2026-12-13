@@ -68,12 +68,24 @@ class NextUpdateTimeFormatterTests {
 
         val targetDate = Date(clock.millis())
         val result = nextUpdateTimeFormatter.format(targetDate)
-        val timeString = DateFormat.getTimeInstance(DateFormat.SHORT, Locale.US).format(targetDate)
+        val timeString = DateFormat.getTimeInstance(DateFormat.SHORT, Locale.US)
+            .apply { timeZone = TimeZone.getTimeZone(clock.zone) }.format(targetDate)
 
         println(result)
         kotlin.test.assertEquals(timeString, result)
     }
 
+
+    @Test
+    fun yearBoundaryUsesClockZoneForBothDateAndTime() {
+        val clock = Clock.fixed(Instant.parse("2026-12-31T21:00:00Z"), ZoneId.of("Europe/Warsaw"))
+        setup(clock = clock, locale = Locale.GERMANY)
+        val next = Date.from(Instant.parse("2026-12-31T23:15:00Z"))
+        val zone = TimeZone.getTimeZone(clock.zone)
+        val time = DateFormat.getTimeInstance(DateFormat.SHORT, Locale.GERMANY).apply { timeZone = zone }
+        val date = SimpleDateFormat("dd MMM yyyy", Locale.GERMANY).apply { timeZone = zone }
+        assertEquals("${time.format(next)}, ${date.format(next)}", nextUpdateTimeFormatter.format(next))
+    }
 
     private fun testSameDay(locale: Locale) {
         setup(locale = locale)

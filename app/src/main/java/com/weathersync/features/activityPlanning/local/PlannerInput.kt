@@ -1,6 +1,7 @@
 package com.weathersync.features.activityPlanning.local
 
 import com.weathersync.features.activityPlanning.data.OpenMeteoForecast
+import com.weathersync.features.activityPlanning.data.intervalRows
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
@@ -79,23 +80,13 @@ internal class PlannerInput private constructor(
                 "Unsupported wind-speed unit"
             }
 
-            val hourly = source.hourly
-            val count = hourly.time.size
-            require(count in 1..170) { "Unexpected forecast length" }
-            require(
-                hourly.temp.size == count &&
-                    hourly.windSpeed.size == count &&
-                    hourly.precipProb.size == count &&
-                    hourly.weatherCode.size == count
-            ) { "Forecast columns have different lengths" }
-
-            val safeHours = hourly.time.indices.mapNotNull { index ->
-                val time = runCatching { LocalDateTime.parse(hourly.time[index]) }.getOrNull()
-                    ?: return@mapNotNull null
-                val temperature = hourly.temp[index]
-                val wind = hourly.windSpeed[index]
-                val rain = hourly.precipProb[index]
-                val code = hourly.weatherCode[index]
+            require(source.hourly.time.size in 1..170) { "Unexpected forecast length" }
+            val safeHours = source.intervalRows().mapNotNull { row ->
+                val time = LocalDateTime.parse(row.time.value.toString())
+                val temperature = (row.temp.value as Number).toDouble()
+                val wind = (row.windSpeed.value as Number).toDouble()
+                val rain = (row.precipProb.value as Number).toDouble()
+                val code = (row.weatherCode.value as Number).toInt()
 
                 if (
                     time.isBefore(now) ||

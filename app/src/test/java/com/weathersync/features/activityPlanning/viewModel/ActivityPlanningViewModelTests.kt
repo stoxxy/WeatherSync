@@ -120,7 +120,7 @@ class ActivityPlanningViewModelTests {
             isSubscribed = false,
             success = false)
         activityPlanningBaseRule.assertUrlAndDatesAreCorrect()
-        coVerify(inverse = true) { activityPlanningBaseRule.activityPlanningRepository.recordTimestamp() }
+        coVerify(inverse = true) { activityPlanningBaseRule.activityPlanningRepository.recordTimestamp(any()) }
     }
 
     private fun performActivityPlanning(testScope: TestScope,
@@ -135,7 +135,8 @@ class ActivityPlanningViewModelTests {
         activityPlanningBaseRule.advance(testScope)
         if (success) {
             activityPlanningBaseRule.apply {
-                assertEquals(CustomResult.Success, viewModel.uiState.value.generationResult)
+                assertEquals(if (isLimitReached) CustomResult.Error else CustomResult.Success,
+                    viewModel.uiState.value.generationResult)
                 if (!isLimitReached) {
                     assertEquals(activityPlanningSuggestions, viewModel.uiState.value.generatedText)
                     assertUrlAndDatesAreCorrect(isSubscribed = isSubscribed)
@@ -150,7 +151,7 @@ class ActivityPlanningViewModelTests {
                         activity = any(),
                         isSubscribed = isSubscribed,
                         forecast = any()) }
-                    coVerify(inverse = isLimitReached) { recordTimestamp() }
+                    coVerify(inverse = isLimitReached) { recordTimestamp(any()) }
                 }
                 // verify that PLAN_ACTIVITIES was logged if the limit was not reached
                 testHelper.verifyAnalyticsEvent(FirebaseEvent.PLAN_ACTIVITIES, isLimitReached)

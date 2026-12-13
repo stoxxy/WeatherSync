@@ -50,13 +50,14 @@ internal class InvalidHomeAdvice(
     val accepted: Suggestions = Suggestions()
 ) : IllegalArgumentException("${problem.name} ($detail)")
 
-internal const val HOME_ADVICE_VERSION = "home-advice-6"
+internal const val HOME_ADVICE_VERSION = "home-advice-7"
 
 internal class HomeAdviceContract(
-    private val language: String,
+    language: String,
     private val weather: AdviceWeather? = null
 ) {
-    private val cautionOpenings = when (language) {
+    private val primaryLanguage = Locale.forLanguageTag(language).language.ifBlank { language }
+    private val cautionOpenings = when (primaryLanguage) {
         "en" -> listOf("Avoid", "Skip", "Steer clear of", "Stay away from", "Do not", "Don't", "Don’t")
         "pl" -> listOf("Unikaj", "Zrezygnuj z", "Omiń")
         "ru" -> listOf("Избегай", "Воздержись от", "Откажись от")
@@ -64,45 +65,23 @@ internal class HomeAdviceContract(
     }
     private val punctuation = ".!?。！？؟।"
     private val words = Regex("[\\p{L}\\p{N}]+(?:['’][\\p{L}\\p{N}]+)*")
-    private val languageName = Locale.forLanguageTag(language).getDisplayLanguage(Locale.ENGLISH)
-        .ifBlank { language }
+    private val languageName = Locale.forLanguageTag(primaryLanguage).getDisplayLanguage(Locale.ENGLISH)
+        .ifBlank { primaryLanguage }
 
-    val instructions = "Write one short $languageName sentence giving a specific action and explaining why it helps in the reported conditions. " +
-        "Use words only. No forecasts, numbers or extra conditions."
+    val instructions = "Write original, concise advice in $languageName using only the reported weather. " +
+        "Use one sentence per line in the requested order. Format each line as key: concrete action — why it helps. " +
+        "Relate each reason to a measured condition. Use words only."
 
-    fun instructionsFor(tip: HomeTip): String {
-        val opening = when (tip) {
-            HomeTip.CAUTION_ONE, HomeTip.CAUTION_TWO -> cautionOpenings.firstOrNull()
-            HomeTip.WEAR -> when (language) {
-                "en" -> "Wear"
-                "pl" -> "Załóż"
-                "ru" -> "Надень"
-                else -> null
+    fun instructionsFor(tips: List<HomeTip>): String = buildString {
+        append(instructions)
+        for (tip in tips) {
+            append("\n${tip.key}: ")
+            append(weather?.focus(tip) ?: tip.question)
+            if (tip == HomeTip.CAUTION_ONE || tip == HomeTip.CAUTION_TWO) {
+                val opening = cautionOpenings.firstOrNull()
+                append(if (opening == null) " Explicitly warn against it." else " Start with $opening.")
             }
-            HomeTip.BRING -> when (language) {
-                "en" -> "Bring"
-                "pl" -> "Weź"
-                "ru" -> "Возьми"
-                else -> null
-            }
-            else -> null
         }
-        val question = (weather?.focus(tip) ?: tip.question) + (opening?.let { " Start with $it." } ?: "")
-        return "$question $instructions"
-    }
-
-    fun repairInstructions(tip: HomeTip, issue: String): String {
-        val correction = when (issue) {
-            "duplicate", "equipment_instead_of_activity" -> "Invent a different action appropriate to this task."
-            "storm_exposure" -> "Explicitly stay inside a building."
-            "cold_protection_reversed" -> "Keep warm layers on. Focus on insufficient protection."
-            "heat_protection_reversed" -> "Focus on preventing overheating."
-            "warning_wording", "positive_wording" -> "Follow the requested opening and direction of the advice."
-            "tip_too_short", "sentence_ending", "missing_reason" ->
-                "Include the practical effect of the weather in the same full sentence, ending with a period."
-            else -> "Only describe the reported weather. Omit measurements and unsupported claims."
-        }
-        return instructionsFor(tip) + " " + correction
     }
 
     fun decode(raw: String): Suggestions {
@@ -121,7 +100,7 @@ internal class HomeAdviceContract(
         val positive = tip == HomeTip.OUTING || tip == HomeTip.EVERYDAY
         val issue = sentenceIssue(text) ?: detailIssue(text) ?:
             (if (positive && opening(text) != null) "positive_wording" else null) ?:
-            weather?.contentIssue(tip, text, kept, language)
+            weather?.contentIssue(tip, text, kept, primaryLanguage)
         val entries = if (issue == null) mapOf(tip to text) else emptyMap()
         val issues = if (issue == null) emptyMap() else mapOf(tip to issue)
         return checkEntries(entries, issues, kept)
@@ -188,12 +167,10 @@ internal class HomeAdviceContract(
     private fun detailIssue(text: String): String? {
         // This length heuristic filters bare label-like output. It does not prove
         // that a sentence explains the weather or is semantically correct.
-        // CJK writing does not normally separate words with spaces.
-        val enoughWords = words.findAll(text).take(6).count() >= 6
-        val cjkCharacters = text.count {
-            it in '\u3040'..'\u30ff' || it in '\u3400'..'\u9fff' || it in '\uac00'..'\ud7af'
-        }
-        return if (enoughWords || cjkCharacters >= 20) null else "tip_too_short"
+        // Do not assume every writing system separates words with spaces.
+        if (words.findAll(text).take(6).count() == 6) return null
+        val unspaced = text.count { it.isLetter() } >= 20 && text.count { it.isWhitespace() } <= 2
+        return if (unspaced) null else "tip_too_short"
     }
 }
 

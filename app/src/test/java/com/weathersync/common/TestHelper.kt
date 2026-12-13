@@ -97,7 +97,8 @@ class TestHelper {
         receivedNextUpdateDateTime: Date?,
         limitManagerConfig: LimitManagerConfig,
         timestamps: List<Timestamp>): NextUpdateDate {
-        val expectedNextUpdateDate = Date.from(timestamps.first().toDate().toInstant().plus(
+        val release = timestamps.sorted()[timestamps.size - limitManagerConfig.count]
+        val expectedNextUpdateDate = Date.from(release.toDate().toInstant().plus(
             Duration.ofHours(limitManagerConfig.durationInHours.toLong())
         ))
         assertEquals(expectedNextUpdateDate, receivedNextUpdateDateTime)

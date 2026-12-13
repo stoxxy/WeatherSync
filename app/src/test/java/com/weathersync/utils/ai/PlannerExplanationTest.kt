@@ -132,6 +132,8 @@ class PlannerExplanationTest {
         assertTrue(clear.supports("Good visibility helps you follow the path."))
         assertFalse(clear.supports("Strong winds can slow a cyclist."))
         assertFalse(clear.supports("Snow makes the trail slippery."))
+        assertFalse(clear.supports("Снег мешает ходить по дорожкам."))
+        assertFalse(clear.supports("Śnieg może utrudniać spacer."))
         assertFalse(clear.supports("Thunderstorms make a walk unsuitable."))
         val snowy = PlannerConditions(listOf(forecast(), forecast(code = 73, wind = 12.0)))
         assertTrue(snowy.supports("Snow and strong winds could slow your walk."))

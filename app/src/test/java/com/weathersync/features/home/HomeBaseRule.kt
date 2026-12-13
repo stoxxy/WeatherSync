@@ -22,6 +22,7 @@ import com.weathersync.common.weather.mockWeatherUnitsManager
 import com.weathersync.features.home.data.CurrWeather
 import com.weathersync.features.home.data.CurrentOpenMeteoWeather
 import com.weathersync.features.home.data.CurrentWeather
+import com.weathersync.features.home.data.ObservationArea
 import com.weathersync.features.home.data.CurrentWeatherUnits
 import com.weathersync.features.home.data.Suggestions
 import com.weathersync.features.home.data.db.CurrentWeatherLocalDB
@@ -274,6 +275,7 @@ fun CurrentOpenMeteoWeather.toCurrentWeather() =
         temp = this.currentWeather.temperature,
         time = this.currentWeather.time,
         windSpeed = this.currentWeather.windSpeed,
-        weatherCode = this.currentWeather.weatherCode
+        weatherCode = this.currentWeather.weatherCode,
+        area = ObservationArea.from(locationInfo.latitude, locationInfo.longitude)
     )
 

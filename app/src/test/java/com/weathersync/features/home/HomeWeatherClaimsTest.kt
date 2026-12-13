@@ -25,6 +25,9 @@ class HomeWeatherClaimsTest {
             "Wind gusts make walking difficult." to "unreported_gusts",
             "Porywy wiatru utrudniają spacer." to "unreported_gusts",
             "Порывы ветра мешают прогулке." to "unreported_gusts",
+            "Lightning makes it unsafe to go outside." to "unreported_storm",
+            "Trwa burza z piorunami." to "unreported_storm",
+            "Сейчас на улице гроза." to "unreported_storm",
             "The roads are icy." to "unreported_surface_ice",
             "Drogi są oblodzone." to "unreported_surface_ice",
             "На дорогах гололёд." to "unreported_surface_ice"
@@ -60,7 +63,18 @@ class HomeWeatherClaimsTest {
             "Bring an umbrella in case of rain.", "Take shelter if it snows.", "Watch for icy paths.",
             "Weź parasol na wypadek deszczu.", "Возьми зонт на случай дождя."))
             assertNull(text, dry.claimIssue(text))
+        assertNull(dry.claimIssue("A coat will keep you comfortable in the cold."))
+        assertEquals("unreported_forecast", dry.claimIssue("It will rain in the afternoon."))
+        assertEquals("unsupported_strong_wind", dry.claimIssue("Возьми зонт на случай дождя, потому что сильный ветер."))
         assertEquals("unsupported_strong_wind", dry.claimIssue("Bring an umbrella in case of rain because strong winds are reported."))
+    }
+
+    @Test fun forecastsAreDistinctFromConsequencesAndWindMustMatchTheObservation() {
+        val drizzle = dry.copy(windKmh = 12.6, code = 61)
+        assertNull(drizzle.claimIssue("Avoid walking in wet shoes because the slight rain will make your feet wet."))
+        val storm = dry.copy(windKmh = 20.0, code = 95)
+        assertEquals("unsupported_strong_wind", storm.claimIssue("Stay indoors — strong wind could upset your balance."))
+        assertNull(storm.claimIssue("Exercise indoors — the building shields you from lightning."))
     }
 
     @Test fun actualReportedRainSnowAndFogAreAccepted() {

@@ -38,15 +38,29 @@ class HomeAdviceContractTest {
         val clear = HomeAdviceContract("en", AdviceWeather.from(weather.copy(weatherCode = 0, temp = 82.4)))
         val storm = HomeAdviceContract("en", AdviceWeather.from(weather.copy(weatherCode = 95)))
         for (profile in listOf(rain, clear, storm)) {
-            val tasks = HomeTip.entries.map { profile.instructionsFor(it) }
+            val tasks = HomeTip.entries.map { profile.instructionsFor(listOf(it)) }
             assertEquals(6, tasks.toSet().size)
             assertTrue(tasks.all { it.contains("sentence") && it.contains("why") })
             assertTrue(tasks.none { it.contains("Read a book") || it.contains("Wrocław") })
         }
-        assertTrue(rain.instructionsFor(HomeTip.WEAR).contains("water-resistant"))
-        assertTrue(clear.instructionsFor(HomeTip.WEAR).contains("breathable"))
-        assertTrue(storm.instructionsFor(HomeTip.OUTING).contains("indoors"))
-        assertNotEquals(clear.instructionsFor(HomeTip.EVERYDAY), rain.instructionsFor(HomeTip.EVERYDAY))
+        assertTrue(rain.instructionsFor(listOf(HomeTip.WEAR)).contains("water-resistant"))
+        assertTrue(clear.instructionsFor(listOf(HomeTip.WEAR)).contains("breathable"))
+        assertTrue(storm.instructionsFor(listOf(HomeTip.OUTING)).contains("indoors"))
+        assertNotEquals(clear.instructionsFor(listOf(HomeTip.EVERYDAY)), rain.instructionsFor(listOf(HomeTip.EVERYDAY)))
+    }
+
+    @Test fun weatherGuidesExposureWhileTheModelChoosesTheTask() {
+        val profile = AdviceWeather.from(weather)
+        val day = HomeAdviceContract("en", profile.copy(hour = 12))
+        val evening = HomeAdviceContract("en", profile.copy(hour = 23))
+        val roles = listOf(HomeTip.OUTING, HomeTip.EVERYDAY)
+        assertFalse(day.instructionsFor(roles).contains("food preparation"))
+        assertTrue(evening.instructionsFor(roles).contains("late hour"))
+        assertTrue(HomeAdviceContract("es-MX").instructionsFor(roles).contains("Spanish"))
+        val regional = HomeAdviceContract("en-GB", profile)
+        val bad = regional.reviewSentence(HomeTip.CAUTION_ONE,
+            "Go jogging — it will warm you up quickly.", emptyMap())
+        assertEquals("warning_wording", bad.issues[HomeTip.CAUTION_ONE])
     }
 
     @Test fun shortLabelsFragmentsAndPositiveWarningsAreRejected() {
@@ -106,7 +120,7 @@ class HomeAdviceContractTest {
     @Test fun localizedWarningsAndUnspacedSentencesRemainSupported() {
         for ((language, opening) in mapOf("en" to "Avoid", "pl" to "Unikaj", "ru" to "Избегай")) {
             val contract = HomeAdviceContract(language)
-            assertTrue(contract.instructionsFor(HomeTip.CAUTION_ONE).contains("Start with $opening."))
+            assertTrue(contract.instructionsFor(listOf(HomeTip.CAUTION_ONE)).contains("Start with $opening."))
             val text = "$opening a long open-air picnic because the air is cool."
             assertTrue(contract.reviewSentence(HomeTip.CAUTION_ONE, text, emptyMap()).issues.isEmpty())
         }

@@ -74,7 +74,7 @@ class HomeRepositoryLimitTests: BaseLimitTest {
         homeBaseRule.setupLimitManager(exception = unavailable)
         val query = homeBaseRule.limitManagerFirestore.collection(userId).document("limits")
             .collection(FirestoreLimitCollection.CURRENT_WEATHER_LIMITS.collectionName)
-            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .orderBy("timestamp", Query.Direction.DESCENDING).limit(GenerationType.CurrentWeather(false).historySize)
         every { query.get() } returns mockTask(mockk<QuerySnapshot> {
             every { documents } returns emptyList()
         })
@@ -108,7 +108,7 @@ class HomeRepositoryLimitTests: BaseLimitTest {
         coVerify(exactly = 0) { cache.readSnapshot() }
         val query = homeBaseRule.limitManagerFirestore.collection(userId).document("limits")
             .collection(FirestoreLimitCollection.CURRENT_WEATHER_LIMITS.collectionName)
-            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .orderBy("timestamp", Query.Direction.DESCENDING).limit(GenerationType.CurrentWeather(false).historySize)
         verify(exactly = 0) { query.get(Source.SERVER) }
         verify(exactly = 0) { query.get() }
     }

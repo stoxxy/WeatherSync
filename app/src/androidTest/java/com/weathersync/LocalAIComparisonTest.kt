@@ -54,10 +54,14 @@ class LocalAIComparisonTest {
             })
         }
         val generated = mutableSetOf<String>()
+        var calls = 0
         val started = SystemClock.elapsedRealtime()
         val answer = runBlocking {
             ai.plan("walking", Forecast(rows, 2, "Wrocław, Poland"), true) { message ->
-                if (message.startsWith("Planner window=")) generated += message.substringAfter("reply:\n").trim()
+                calls++
+                if ("final=true" in message) {
+                    generated += message.substringAfter("reply:\n").lines().map { it.substringAfter(": ", "").trim() }
+                }
                 report(message)
             }
         }
@@ -65,7 +69,8 @@ class LocalAIComparisonTest {
             putString(Instrumentation.REPORT_KEY_STREAMRESULT,
                 "\nWalking case elapsedMs=${SystemClock.elapsedRealtime() - started}\n$answer\n")
         })
-        // In this fixture, the warmer overcast hours dominate the colder, wetter ones.
+        assertEquals("The two recurring weather profiles should fit in one conversation", 1, calls)
+        // The model must now identify the milder daytime windows from both profiles.
         val allowed = rows.filter { row ->
             LocalDateTime.parse(row.time.value.toString()).hour in 7..20 &&
                 row.temp.value == 3.0 && row.precipProb.value == 25.0
@@ -113,13 +118,18 @@ class LocalAIComparisonTest {
             report("Home case=$name. Inspect the generated actions and reasons against this fixed weather.")
             try {
                 val replies = mutableSetOf<String>()
+                var cardCalls = 0
                 val advice = runBlocking {
                     home.generateFreshSuggestions(false, weather, language = "en") { message ->
-                        if (" reply:\n" in message) replies += message.substringAfter(" reply:\n").trim()
+                        if (" reply:\n" in message) {
+                            cardCalls++
+                            replies += message.substringAfter(" reply:\n").lines().map { it.substringAfter(": ", "").trim() }
+                        }
                         report(message)
                     }
                 }
                 val all = advice.recommendedActivities + advice.unrecommendedActivities + advice.whatToBring
+                check(cardCalls == 2) { "Expected one conversation per Home card" }
                 check(replies.containsAll(all)) { "Home must display the original generated sentences" }
                 check(all.distinct().size == 6) { "Expected six different tips" }
                 check(all.none { it.contains("strong wind", ignoreCase = true) }) { "Invented strong wind" }
@@ -228,7 +238,7 @@ class LocalAIComparisonTest {
                 success = success && homeOK
                 for (multipass in if (trial % 2 == 1) listOf(false, true) else listOf(true, false)) {
                     val ai = LocalWeatherAI(store, { now }, multipass)
-                    val plannerOK = record(trial, if (multipass) "multipass" else "compact") {
+                    val plannerOK = record(trial, if (multipass) "batches12" else "adaptive") {
                         val answer = ai.plan("walking", forecast, true)
                         require(answer.isNotBlank())
                         Regex("""(?m)^\d{4}-\d{2}-\d{2} """).findAll(answer).count()

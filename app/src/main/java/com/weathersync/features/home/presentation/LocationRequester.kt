@@ -17,7 +17,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -38,25 +43,36 @@ import com.weathersync.ui.theme.WeatherSyncTheme
 @OptIn(ExperimentalPermissionsApi::class)
 @Composable
 fun LocationRequester(
-    onPermissionGranted: () -> Unit
-) {
+    hasWeather: Boolean,
+    onPermissionMissing: () -> Unit,
+    onPermissionGranted: () -> Unit,
+    onRefresh: () -> Unit
+): () -> Unit {
     val permissionState = rememberPermissionState(permission = Manifest.permission.ACCESS_COARSE_LOCATION)
-    if (permissionState.status.isGranted) {
-        // The Home back stack entry can survive both tab changes and a backgrounded activity.
-        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-            if (permissionState.status.isGranted) onPermissionGranted()
-        }
+    val granted = permissionState.status.isGranted
+    var request by remember(granted) { mutableStateOf(false) }
+    var dismissed by remember(granted) { mutableStateOf(false) }
+    if (granted) {
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onPermissionGranted() }
     } else {
-        LocationRequestDialog(onPermissionRequest = { permissionState.launchPermissionRequest() })
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onPermissionMissing() }
+        if (request || (!hasWeather && !dismissed)) {
+            LocationRequestDialog(
+                onDismiss = { request = false; dismissed = true },
+                onPermissionRequest = { permissionState.launchPermissionRequest() }
+            )
+        }
     }
+    return { if (granted) onRefresh() else request = true }
 }
 
 @Composable
 fun LocationRequestDialog(
+    onDismiss: () -> Unit = {},
     onPermissionRequest: () -> Unit
 ) {
     val context = LocalContext.current
-    Dialog(onDismissRequest = { /*TODO*/ }) {
+    Dialog(onDismissRequest = onDismiss) {
         Card(
             modifier = Modifier
                 .width(IntrinsicSize.Max)
@@ -85,6 +101,7 @@ fun LocationRequestDialog(
                         enabled = true,
                         text = stringResource(id = R.string.go_to_settings),
                         onClick = { openAppSettings(context) })
+                    TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
                 }
             }
         }

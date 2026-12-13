@@ -246,7 +246,9 @@ class HomeCurrentWeatherUITests {
                 onNodeWithText(getString(R.string.request_permission)).assertIsDisplayed()
                 advance(this@runTest)
                 assertEquals(null, viewModel.uiState.value.currentWeather)
-                onNodeWithTag("CurrentWeatherProgress").assertIsDisplayed()
+                onNodeWithTag("CurrentWeatherProgress").assertDoesNotExist()
+                onNodeWithTag("SuggestionsProgress").assertDoesNotExist()
+                onNodeWithText(getString(R.string.request_permission)).assertIsDisplayed()
             }
         }
     }
