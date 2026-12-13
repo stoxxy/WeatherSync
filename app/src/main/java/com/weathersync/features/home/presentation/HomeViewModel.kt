@@ -8,6 +8,7 @@ import com.weathersync.common.ui.UIText
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.ObservationArea
 import com.weathersync.features.home.data.Suggestions
+import com.weathersync.features.home.data.db.CachedHome
 import com.weathersync.features.home.data.hasAdvice
 import com.weathersync.features.home.data.hasCompleteAdvice
 import com.weathersync.features.home.data.tipCount
@@ -69,6 +70,16 @@ class HomeViewModel(
             }
         }
     }
+    private fun CurrentWeather?.isFresh() = this?.time?.let(weatherUpdater::isLocalWeatherFresh) == true
+
+    // Keep the dated observation readable offline, even when its advice has expired.
+    private fun HomeUIState.withSavedWeather(saved: CachedHome?): HomeUIState {
+        val weather = saved?.weather ?: currentWeather
+        val cached = if (saved != null) saved.suggestions else suggestions
+        return copy(currentWeather = weather, showingSavedWeather = weather != null)
+            .withAdvice(cached?.takeIf { weather.isFresh() && it.hasAdvice() })
+    }
+
     // Reading saved weather must also work if location permission has since been revoked.
     private fun openSavedWeather() {
         if (refreshJob?.isActive == true || savedOnlyJob?.isActive == true || !isCurrent()) return
@@ -76,10 +87,7 @@ class HomeViewModel(
             val saved = readSavedWeather()
             if (!isCurrent()) return@launch
             _uiState.update { state ->
-                state.copy(
-                    currentWeather = saved?.weather ?: state.currentWeather,
-                    showingSavedWeather = saved != null || state.currentWeather != null,
-                    suggestions = if (saved != null) saved.suggestions else state.suggestions,
+                state.withSavedWeather(saved).copy(
                     currentWeatherFetchResult = CustomResult.Success,
                     weatherIssue = WeatherLoadIssue(WeatherLoadStage.LiveObservation,
                         "LOCATION_PERMISSION", R.string.weather_location_permission)
@@ -123,20 +131,45 @@ class HomeViewModel(
         )
     }
 
+    // A user can move while a weather request or the model is running. Check the
+    // last known fix again before publishing either a full or a partial result.
+    private suspend fun matchesCurrentArea(weather: CurrentWeather): Boolean {
+        if (!isCurrent()) return false
+        val moved = hasMoved(weather)
+        if (!isCurrent()) return false
+        if (moved) reportMove()
+        return !moved
+    }
+
+    // The automatic cooldown begins at generation, which can be later than observation.
+    // A cached row can also cross the age limit while the model is running.
+    private fun savedWeatherExpired(weather: CurrentWeather): Boolean {
+        if (!_uiState.value.showingSavedWeather || weather.isFresh()) return false
+        _uiState.update { it.withAdvice(null).copy(
+            weatherIssue = WeatherLoadIssue(WeatherLoadStage.SavedObservation,
+                "OBSERVATION_EXPIRED", R.string.home_observation_expired)
+        ) }
+        return true
+    }
+
     private suspend fun loadWeather(refresh: Boolean) {
         val updateMethod = if (refresh) ::updateCurrentWeatherRefreshResult else ::updateCurrentWeatherFetchResult
         val visible = _uiState.value
-        val visibleFresh = visible.currentWeather?.time?.let(weatherUpdater::isLocalWeatherFresh) == true
+        val visibleFresh = visible.currentWeather.isFresh()
         if (!refresh && visibleFresh && visible.suggestions.hasAdvice() && visible.weatherIssue == null) {
             if (hasMoved(visible.currentWeather)) reportMove()
             return
         }
-        _uiState.update { it.copy(weatherIssue = null, suggestionsError = null, formattedNextUpdateTime = null) }
+        _uiState.update {
+            it.copy(weatherIssue = null, suggestionsError = null, formattedNextUpdateTime = null,
+                suggestions = it.suggestions.takeIf { visibleFresh },
+                suggestionsGenerationResult = if (visibleFresh) it.suggestionsGenerationResult else CustomResult.None)
+        }
         updateMethod(CustomResult.InProgress)
         val snapshot = if (!refresh) readSavedWeather() else null
         val moved = hasMoved(snapshot?.weather ?: visible.currentWeather)
         if (!isCurrent()) return
-        val fresh = snapshot?.weather?.time?.let(weatherUpdater::isLocalWeatherFresh) == true
+        val fresh = snapshot?.weather.isFresh()
         if (moved) {
             // Respect the automatic cooldown, but never attach yesterday's place to today's tips.
             if (fresh) {
@@ -145,10 +178,8 @@ class HomeViewModel(
             }
             _uiState.update { it.copy(currentWeather = null, suggestions = null, showingSavedWeather = false) }
         } else if (snapshot != null) {
-            val (weather, advice) = snapshot
-            _uiState.update { it.copy(currentWeather = weather, suggestions = advice, showingSavedWeather = true) }
-            if (fresh && advice != null && advice.hasAdvice()) {
-                showAdvice(advice)
+            _uiState.update { it.withSavedWeather(snapshot) }
+            if (_uiState.value.suggestions.hasAdvice()) {
                 updateMethod(CustomResult.Success)
                 return
             }
@@ -190,6 +221,7 @@ class HomeViewModel(
 
         if (!isCurrent()) return
         val (weather, subscribed, limit, fromCache) = result
+        if (weather != null && !matchesCurrentArea(weather)) return
         _uiState.update { previous ->
             previous.copy(
                 currentWeather = weather,
@@ -207,8 +239,10 @@ class HomeViewModel(
                     "is_limit_reached" to limit.isReached.toString())
             }
         }
-        if (weather != null && isCurrent()) generateSuggestions(limit.isReached, subscribed, weather, refresh)
-        if (refresh && isCurrent()) updateMethod(CustomResult.Success)
+        if (weather != null && isCurrent() && !savedWeatherExpired(weather)) {
+            generateSuggestions(limit.isReached, subscribed, weather, refresh)
+        }
+        if (refresh && isCurrent() && _uiState.value.weatherIssue == null) updateMethod(CustomResult.Success)
     }
 
     private suspend fun readSavedWeather() = try {
@@ -236,7 +270,7 @@ class HomeViewModel(
             homeRepository.generateSuggestions(isLimitReached, isSubscribed, currentWeather, refresh)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            if (!isCurrent()) return
+            if (!matchesCurrentArea(currentWeather) || savedWeatherExpired(currentWeather)) return
             val partial = (e as? InvalidHomeAdvice)?.accepted
             val message = when {
                 partial != null && partial.tipCount() > 0 -> R.string.local_partial_home_advice
@@ -252,16 +286,20 @@ class HomeViewModel(
             _uiEvent.emit(HomeUIEvent.ShowSnackbar(UIText.StringResource(message)))
             return
         }
-        if (!isCurrent()) return
-        showAdvice(outcome.suggestions)
+        if (!matchesCurrentArea(currentWeather) || savedWeatherExpired(currentWeather)) return
+        _uiState.update { it.withAdvice(outcome.suggestions) }
         if (outcome.generated) persistGeneratedAdvice(currentWeather, outcome.suggestions)
     }
 
-    private fun showAdvice(suggestions: Suggestions) {
-        val partial = suggestions.hasAdvice() && !suggestions.hasCompleteAdvice()
-        _uiState.update { it.copy(suggestions = suggestions,
+    private fun HomeUIState.withAdvice(advice: Suggestions?): HomeUIState {
+        val partial = advice.hasAdvice() && !advice.hasCompleteAdvice()
+        return copy(suggestions = advice,
             suggestionsError = if (partial) R.string.local_partial_home_advice else null,
-            suggestionsGenerationResult = if (partial) CustomResult.Error else CustomResult.Success) }
+            suggestionsGenerationResult = when {
+                advice == null -> CustomResult.None
+                partial -> CustomResult.Error
+                else -> CustomResult.Success
+            })
     }
 
     private suspend fun persistGeneratedAdvice(currentWeather: CurrentWeather, suggestions: Suggestions) {

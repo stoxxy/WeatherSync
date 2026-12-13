@@ -30,8 +30,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
+import java.time.Instant
 import java.util.Locale
 
 @RunWith(AndroidJUnit4::class)
@@ -291,8 +290,7 @@ class HomeSuggestionsViewModelTests {
 
     private fun useObservationClock() {
         val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
-        val observation = LocalDateTime.parse(weather.time, DateTimeFormatter.ISO_DATE_TIME)
-        homeBaseRule.testClock.setInstant(observation.atZone(homeBaseRule.testClock.zone).toInstant())
+        homeBaseRule.testClock.setInstant(Instant.parse(weather.time))
     }
 
     @Test
@@ -305,6 +303,7 @@ class HomeSuggestionsViewModelTests {
     }
     @Test
     fun generateSuggestions_accountLimitReached_localSuggestionsAreNotNull() = runTest {
+        useObservationClock()
         homeBaseRule.currentWeatherLocalDB.currentWeatherDao().apply {
             insertWeather(getMockedWeather(fetchedWeatherUnits).toCurrentWeather())
             insertSuggestions(homeBaseRule.testSuggestions)
@@ -316,6 +315,8 @@ class HomeSuggestionsViewModelTests {
         homeBaseRule.apply {
             setupLimitManager(timestamps = timestamps)
             setupHomeRepository(isSubscribed = false)
+            // The first read misses, then the allowance and observation paths see the fresh row.
+            coEvery { homeRepository.cachedSnapshot() } returns null
             setupViewModel()
             viewModel.handleIntent(HomeIntent.GetCurrentWeather)
             advance(this@runTest)

@@ -7,6 +7,7 @@ import kotlinx.serialization.Transient
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 data class Forecast(
     val forecast: List<SingleForecast>,
@@ -43,7 +44,9 @@ data class OpenMeteoForecast(
     val locality: String = "",
     // The provider returns UTC points. Old snapshots without this marker used local times.
     val displayZone: String? = null,
-    val area: ObservationArea? = null
+    val area: ObservationArea? = null,
+    @SerialName("utc_offset_seconds")
+    val utcOffsetSeconds: Int = 0
 )
 
 @Serializable
@@ -88,7 +91,7 @@ data class Hourly(
 )
 
 fun OpenMeteoForecast.toForecast(forecastDays: Int): Forecast =
-    Forecast(intervalRows().take(forecastDays * 24), forecastDays, locality, area)
+    Forecast(intervalRows(forecastDays), forecastDays, locality, area)
 
 private val skyCodes = setOf(0, 1, 2, 3, 45, 48)
 private val precipitationCodes = setOf(
@@ -104,7 +107,8 @@ private val precipitationCodes = setOf(
  * samples across a gap. The UI displays local wall times without a UTC offset,
  * so repeated or discontinuous local hours cannot be offered unambiguously.
  */
-internal fun OpenMeteoForecast.intervalRows(): List<SingleForecast> {
+internal fun OpenMeteoForecast.intervalRows(forecastDays: Int? = null): List<SingleForecast> {
+    require(utcOffsetSeconds == 0) { "Expected UTC forecast timestamps" }
     require(hourly.hasAlignedColumns()) { "Forecast columns have different lengths" }
     val zone = displayZone?.let { ZoneId.of(it) } ?: ZoneOffset.UTC
     val times = hourly.time.map { timestamp ->
@@ -113,10 +117,18 @@ internal fun OpenMeteoForecast.intervalRows(): List<SingleForecast> {
     require(times.filterNotNull().zipWithNext().all { (a, b) -> a < b }) {
         "Forecast times must increase"
     }
+    // Missing data and clock changes remove intervals. Do not make up their count
+    // by including later starts outside the requested elapsed time.
+    val horizonEnd = forecastDays?.let { days ->
+        require(days > 0)
+        val first = times.first() ?: return emptyList()
+        first.plus(days.toLong(), ChronoUnit.DAYS)
+    }
     val units = forecastUnits
     return (0 until times.lastIndex).mapNotNull { i ->
         val start = times[i] ?: return@mapNotNull null
         val end = times[i + 1] ?: return@mapNotNull null
+        if (horizonEnd != null && end > horizonEnd) return@mapNotNull null
         if (end != start.plusSeconds(3600)) return@mapNotNull null
         val from = LocalDateTime.ofInstant(start, zone)
         val to = LocalDateTime.ofInstant(end, zone)

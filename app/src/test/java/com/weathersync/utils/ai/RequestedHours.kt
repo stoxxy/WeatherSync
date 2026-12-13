@@ -5,7 +5,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.Locale
 
-/** Recognize simple, unambiguous date/time requests. Leave compound requests to the model. */
+/** Historical baseline used only to reproduce the pre-audit selection tests. */
 internal fun requestedHours(activity: String, now: LocalDateTime, hours: List<LocalDateTime>): List<Int> {
     val future = hours.indices.filter { hours[it] >= now }
     val text = activity.lowercase(Locale.ROOT)

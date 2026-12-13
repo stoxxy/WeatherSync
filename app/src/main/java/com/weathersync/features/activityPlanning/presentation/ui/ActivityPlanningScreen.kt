@@ -294,6 +294,7 @@ internal fun OnDeviceActivityPlanningScreenContent(
                         onGenerate()
                     }
                     is ActivityPlanningIntent.SetConstraints,
+                    ActivityPlanningIntent.RestorePlan,
                     ActivityPlanningIntent.CancelGeneration,
                     is ActivityPlanningIntent.UseSaved,
                     ActivityPlanningIntent.NavigateToPremium,
@@ -358,6 +359,11 @@ fun ActivityPlanningScreenContent(
             formattedNextGenerationTime?.let {
                 NextGenerationComponent(nextUpdateTime = stringResource(id = R.string.next_generation_available_at, it)) {
                     if (showBannerAds == true) UpgradeToPremium(onClick = { onIntent(ActivityPlanningIntent.NavigateToPremium) })
+                }
+            }
+            uiState.restorablePlanLabel?.takeUnless { uiState.generationResult.isInProgress() }?.let { label ->
+                TextButton(onClick = { onIntent(ActivityPlanningIntent.RestorePlan) }) {
+                    Text(stringResource(R.string.planner_restore_plan, label))
                 }
             }
             uiState.savedLabel?.takeUnless { uiState.generationResult.isInProgress() }?.let { label ->

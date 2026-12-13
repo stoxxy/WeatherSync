@@ -8,6 +8,7 @@ import com.weathersync.features.activityPlanning.domain.PlanAnswer
 import java.time.LocalDateTime
 import com.weathersync.features.activityPlanning.presentation.ActivityPlanningIntent
 import com.weathersync.features.activityPlanning.presentation.ActivityPlanningViewModel
+import com.weathersync.features.activityPlanning.presentation.PlanArchive
 import com.weathersync.features.activityPlanning.presentation.PlanConstraintInput
 import com.weathersync.features.home.data.ObservationArea
 import com.weathersync.utils.AnalyticsManager
@@ -30,6 +31,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class PlannerRequestTest {
     @get:Rule val main = MainDispatcherRule()
@@ -43,7 +45,11 @@ class PlannerRequestTest {
     private var clock = LocalDateTime.of(2026, 12, 14, 9, 59)
     private var cached = "Wrocław · 10:00" to forecast
 
-    private fun planner(): ActivityPlanningViewModel {
+    @get:Rule val folder = TemporaryFolder()
+
+    private fun archive(owner: String = "alice") = PlanArchive(folder.root, owner, main.testDispatcher)
+
+    private fun planner(archive: PlanArchive? = null): ActivityPlanningViewModel {
         coEvery { repository.isSubscribed() } returns false
         coEvery { repository.calculateLimit(false) } returns Limit(false)
         coEvery { repository.getForecast(false) } returns forecast
@@ -54,8 +60,129 @@ class PlannerRequestTest {
             repository, analytics, mockk(relaxed = true),
             mockk<SubscriptionInfoDatastore> { every { isSubscribedFlow() } returns flowOf(false) },
             isCurrent = { signedIn }, contextKey = { model.value }, modelRevisions = model, recentArea = { area },
-            elapsedMillis = { nowMillis }, now = { clock }
+            elapsedMillis = { nowMillis }, now = { clock }, archive = archive, wallTime = { nowMillis }
         ).also { it.handleIntent(ActivityPlanningIntent.Input("walking")) }
+    }
+
+    @Test fun offlineRestoreAfterRecreationRequiresExplicitTapAndKeepsExactInputs() = runTest {
+        val fields = PlanConstraintInput("2", "10,5", "5", "2026-12-14T11:00", "2026-12-14T16:00")
+        val vm = planner(archive())
+        vm.handleIntent(ActivityPlanningIntent.Input("rower"))
+        vm.handleIntent(ActivityPlanningIntent.SetConstraints(fields))
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        assertEquals("Answer", vm.uiState.value.generatedText)
+        val restored = planner(archive())
+        coEvery { repository.isSubscribed() } throws java.io.IOException()
+        testScheduler.advanceUntilIdle()
+        assertEquals(cached.first, restored.uiState.value.restorablePlanLabel)
+        assertEquals("walking", restored.uiState.value.activityTextFieldState.value)
+        assertNull(restored.uiState.value.generatedText)
+        restored.handleIntent(ActivityPlanningIntent.RestorePlan)
+        testScheduler.advanceUntilIdle()
+        assertEquals("rower", restored.uiState.value.activityTextFieldState.value)
+        assertEquals(fields, restored.uiState.value.constraintInput)
+        assertEquals("Answer", restored.uiState.value.generatedText)
+        assertEquals(cached.first, restored.uiState.value.outputSource)
+        assertEquals(CustomResult.Error, restored.uiState.value.limitsRefreshResult)
+        assertFalse(restored.uiState.value.retrySave)
+        coVerify(exactly = 1) { repository.recordTimestamp(any()) }
+        coVerify(exactly = 1) { repository.generateRecommendations(any(), any(), any(), any()) }
+    }
+
+    @Test fun pendingReceiptSurvivesRecreationWithoutPublishingBeforeConfirmation() = runTest {
+        val vm = planner(archive())
+        val ids = mutableListOf<UUID>()
+        coEvery { repository.recordTimestamp(capture(ids)) } throws java.io.IOException()
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        assertTrue(vm.uiState.value.retrySave)
+        val restored = planner(archive())
+        coEvery { repository.recordTimestamp(capture(ids)) } returns Unit
+        testScheduler.advanceUntilIdle()
+        restored.handleIntent(ActivityPlanningIntent.RestorePlan)
+        testScheduler.advanceUntilIdle()
+        assertTrue(restored.uiState.value.retrySave)
+        assertNull(restored.uiState.value.generatedText)
+        assertEquals(1, ids.size)
+        restored.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        assertEquals("Answer", restored.uiState.value.generatedText)
+        assertFalse(restored.uiState.value.retrySave)
+        assertEquals(2, ids.size)
+        assertEquals(ids.first(), ids.last())
+        coVerify(exactly = 1) { repository.generateRecommendations(any(), any(), any(), any()) }
+    }
+
+    @Test fun archiveIsBoundToOwnerGeneratorAndWholeSnapshot() = runTest {
+        val vm = planner(archive())
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        val anotherUser = planner(archive("bob"))
+        testScheduler.advanceUntilIdle()
+        assertNull(anotherUser.uiState.value.restorablePlanLabel)
+        model.value = "B"
+        val replacement = planner(archive())
+        testScheduler.advanceUntilIdle()
+        assertNull(replacement.uiState.value.restorablePlanLabel)
+        model.value = "A"
+        val sameContext = planner(archive())
+        testScheduler.advanceUntilIdle()
+        assertEquals(cached.first, sameContext.uiState.value.restorablePlanLabel)
+        cached = cached.first to forecast.copy(area = ObservationArea.from(52.23, 21.01))
+        sameContext.handleIntent(ActivityPlanningIntent.RestorePlan)
+        val revised = planner(archive())
+        testScheduler.advanceUntilIdle()
+        assertNull(sameContext.uiState.value.generatedText)
+        assertNull(revised.uiState.value.restorablePlanLabel)
+        coVerify(exactly = 1) { repository.recordTimestamp(any()) }
+    }
+
+    @Test fun expiredPendingReceiptIsNeverOfferedAfterRestart() = runTest {
+        val vm = planner(archive())
+        coEvery { repository.recordTimestamp(any()) } throws java.io.IOException()
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        assertTrue(vm.uiState.value.retrySave)
+        nowMillis += java.util.concurrent.TimeUnit.HOURS.toMillis(6)
+        val restored = planner(archive())
+        testScheduler.advanceUntilIdle()
+        assertNull(restored.uiState.value.restorablePlanLabel)
+        coVerify(exactly = 1) { repository.recordTimestamp(any()) }
+    }
+
+    @Test fun premiumPlanStaysHiddenWithoutEntitlementEvenForAnIdenticalCachedSource() = runTest {
+        val vm = planner(archive())
+        coEvery { repository.isSubscribed() } returns true
+        coEvery { repository.calculateLimit(true) } returns Limit(false)
+        coEvery { repository.cachedForecast(true) } returns cached
+        testScheduler.advanceUntilIdle()
+        vm.handleIntent(ActivityPlanningIntent.UseSaved(true))
+        coEvery { repository.generateRecommendations(any(), true, any(), any()) } returns PlanAnswer("Premium", LocalDateTime.MAX)
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        assertEquals("Premium", vm.uiState.value.generatedText)
+        val regular = planner(archive())
+        testScheduler.advanceUntilIdle()
+        assertNull(regular.uiState.value.restorablePlanLabel)
+        val entitled = planner(archive())
+        coEvery { repository.isSubscribed() } returns true
+        testScheduler.advanceUntilIdle()
+        assertEquals(cached.first, entitled.uiState.value.restorablePlanLabel)
+        coVerify(exactly = 1) { repository.recordTimestamp(any()) }
+    }
+
+    @Test fun unreadableReceiptDoesNotPreventARegularQuotaCheck() = runTest {
+        val vm = planner(archive())
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        val file = folder.root.listFiles()!!.single()
+        assertFalse(file.name.contains("alice"))
+        file.writeText("{")
+        val restored = planner(archive())
+        testScheduler.advanceUntilIdle()
+        assertNull(restored.uiState.value.restorablePlanLabel)
+        assertEquals(CustomResult.Success, restored.uiState.value.limitsRefreshResult)
     }
 
     @Test fun durationAndWindMustBeUnambiguousAndOptional() {
@@ -168,6 +295,43 @@ class PlannerRequestTest {
         coVerify(exactly = 0) { repository.recordTimestamp(any()) }
     }
 
+    @Test fun unavailableOrExhaustedQuotaKeepsDatedAnswerWithoutGrantingNewPlan() = runTest {
+        val vm = planner()
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        coEvery { repository.calculateLimit(false) } throws java.io.IOException()
+        for (blocked in listOf(false, true)) {
+            if (blocked) coEvery { repository.calculateLimit(false) } returns Limit(true)
+            vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+            testScheduler.advanceUntilIdle()
+            val state = vm.uiState.value
+            assertEquals("Answer", state.generatedText)
+            assertEquals(cached.first, state.outputSource)
+            assertEquals(CustomResult.Error, state.generationResult)
+            assertEquals(blocked, state.limit.isReached)
+            assertFalse(state.retrySave)
+        }
+        coVerify(exactly = 1) { repository.generateRecommendations(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { repository.recordTimestamp(any()) }
+    }
+
+    @Test fun offlineRetryDoesNotRestoreReplacedSavedForecast() = runTest {
+        val vm = planner()
+        testScheduler.advanceUntilIdle()
+        vm.handleIntent(ActivityPlanningIntent.UseSaved(true))
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        assertEquals("Answer", vm.uiState.value.generatedText)
+        cached = cached.first to forecast.copy(locality = "Kraków")
+        coEvery { repository.isSubscribed() } throws java.io.IOException()
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        assertNull(vm.uiState.value.generatedText)
+        assertFalse(vm.uiState.value.useSaved)
+        assertEquals(CustomResult.Error, vm.uiState.value.generationResult)
+        coVerify(exactly = 1) { repository.recordTimestamp(any()) }
+    }
+
     @Test fun differentAreaClearsLiveAnswerButAllowsExplicitSavedForecast() = runTest {
         val vm = planner()
         vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
@@ -211,6 +375,38 @@ class PlannerRequestTest {
         assertFalse(vm.uiState.value.retrySave)
         assertNull(vm.uiState.value.generatedText)
         assertEquals(CustomResult.Error, vm.uiState.value.generationResult)
+        coVerify(exactly = 1) { repository.recordTimestamp(any()) }
+    }
+
+    @Test fun confirmedWriteDoesNotPublishAfterAChangeOfLiveLocation() = runTest {
+        val vm = planner()
+        val confirmation = CompletableDeferred<Unit>()
+        coEvery { repository.recordTimestamp(any()) } coAnswers { confirmation.await() }
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.runCurrent()
+        assertFalse(vm.uiState.value.canCancel)
+        area = ObservationArea.from(52.23, 21.01)
+        confirmation.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(CustomResult.Error, vm.uiState.value.generationResult)
+        assertNull(vm.uiState.value.generatedText)
+        assertFalse(vm.uiState.value.retrySave)
+        coVerify(exactly = 1) { repository.recordTimestamp(any()) }
+    }
+
+    @Test fun confirmationRechecksSavedForecastEvenIfItsLabelDidNotChange() = runTest {
+        val vm = planner()
+        testScheduler.advanceUntilIdle()
+        vm.handleIntent(ActivityPlanningIntent.UseSaved(true))
+        coEvery { repository.recordTimestamp(any()) } coAnswers {
+            cached = cached.first to forecast.copy(locality = "Kraków")
+        }
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        assertEquals(CustomResult.Error, vm.uiState.value.generationResult)
+        assertNull(vm.uiState.value.generatedText)
+        assertFalse(vm.uiState.value.useSaved)
+        assertFalse(vm.uiState.value.retrySave)
         coVerify(exactly = 1) { repository.recordTimestamp(any()) }
     }
 

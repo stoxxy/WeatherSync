@@ -1,5 +1,13 @@
 package com.weathersync.features.activityPlanning.data
 
+import com.weathersync.common.weather.mockEngine
+import com.weathersync.features.activityPlanning.ForecastRepository
+import com.weathersync.features.home.data.Coordinates
+import com.weathersync.features.settings.data.SelectedWeatherUnits
+import com.weathersync.features.settings.data.WeatherUnit
+import com.weathersync.utils.weather.WeatherLocation
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -8,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.LocalDateTime
+import kotlin.test.assertFailsWith
 
 class ForecastIntervalsTest {
     private val start = LocalDateTime.parse("2026-12-14T16:00")
@@ -92,5 +101,56 @@ class ForecastIntervalsTest {
         val autumn = samples(6, LocalDateTime.parse("2026-10-24T22:00"), "Europe/Warsaw")
         assertEquals(listOf(0, 3, 4), spring.intervalRows().map { LocalDateTime.parse(it.time.value.toString()).hour })
         assertEquals(listOf(0, 3), autumn.intervalRows().map { LocalDateTime.parse(it.time.value.toString()).hour })
+    }
+
+    @Test fun gapsDoNotExtendTheElapsedHorizon() {
+        val raw = samples(50)
+        val values = raw.hourly.windSpeed.toMutableList().apply { this[1] = null }
+        val rows = raw.copy(hourly = raw.hourly.copy(windSpeed = values)).toForecast(2).forecast
+        assertEquals(47, rows.size)
+        assertEquals(start.plusHours(47).toString(), rows.last().time.value)
+    }
+
+    private suspend fun fetch(
+        raw: OpenMeteoForecast,
+        wind: WeatherUnit.WindSpeed = WeatherUnit.WindSpeed.KMH,
+        visibility: WeatherUnit.Visibility = WeatherUnit.Visibility.Kilometers
+    ): OpenMeteoForecast {
+        val engine = mockEngine(HttpStatusCode.OK, raw)
+        return try {
+            val repository = ForecastRepository(engine, WeatherLocation { Coordinates("Wrocław", 51.1, 17.0) }) {
+                SelectedWeatherUnits(WeatherUnit.Temperature.Celsius, wind, visibility)
+            }
+            repository.getForecast(ForecastDates(start.toString(), start.plusDays(2).toString(), 2))
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test fun responseMetadataCannotRelabelUnconvertedValues() = runTest {
+        val raw = samples(2)
+        val units = raw.forecastUnits
+        for (mismatch in listOf(units.copy(windSpeed = "m/s"), units.copy(apparentTemp = "°F"),
+            units.copy(visibility = "km"), units.copy(precipProb = "mm"))) {
+            assertFailsWith<IllegalArgumentException> { fetch(raw.copy(forecastUnits = mismatch)) }
+        }
+        val mph = fetch(raw.copy(forecastUnits = units.copy(windSpeed = "mp/h")), WeatherUnit.WindSpeed.MPH)
+        assertEquals("mi/h", mph.forecastUnits.windSpeed)
+        assertEquals(raw.hourly.windSpeed, mph.hourly.windSpeed)
+    }
+
+    @Test fun staleShiftedOrOffGridResponsesAreRejected() = runTest {
+        assertFailsWith<IllegalArgumentException> { fetch(samples(2, start.minusHours(1))) }
+        assertFailsWith<IllegalArgumentException> { fetch(samples(2, start.plusHours(48))) }
+        assertFailsWith<IllegalArgumentException> { fetch(samples(2, start.plusMinutes(30))) }
+        assertFailsWith<IllegalArgumentException> { fetch(samples(2).copy(utcOffsetSeconds = 3600)) }
+    }
+
+    @Test fun shortVisibilityReadingsSurviveConversion() = runTest {
+        val raw = samples(3)
+        val fog = raw.copy(hourly = raw.hourly.copy(visibility = listOf(19.0, 25.0, null)))
+        assertEquals(listOf(0.019, 0.025, null), fetch(fog).hourly.visibility)
+        val miles = fetch(fog, visibility = WeatherUnit.Visibility.Miles)
+        assertEquals(listOf(0.0118, 0.0155, null), miles.hourly.visibility)
     }
 }

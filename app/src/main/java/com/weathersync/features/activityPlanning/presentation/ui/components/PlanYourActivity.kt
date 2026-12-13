@@ -1,5 +1,11 @@
 package com.weathersync.features.activityPlanning.presentation.ui.components
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.text.format.DateFormat
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -152,6 +158,9 @@ fun PlanYourActivityComposable(
                 liveSource?.takeIf { it.isNotBlank() }?.let {
                     Text(stringResource(R.string.planner_live_source, it), style = MaterialTheme.typography.bodySmall)
                 }
+                if (constraintInput != null) {
+                    Text(stringResource(R.string.planner_hourly_values), style = MaterialTheme.typography.bodySmall)
+                }
                 Text(text = output,
                     style = TextStyle(
                         fontSize = 15.sp
@@ -183,7 +192,7 @@ private fun PlanConstraintFields(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     // Never hide a constraint while it is applied, including after a navigation round trip.
-    val visible = expanded || input.duration.isNotEmpty() || input.wind.isNotEmpty()
+    val visible = expanded || input != PlanConstraintInput()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     TextButton(onClick = {
@@ -215,13 +224,54 @@ private fun PlanConstraintFields(
         isError = !input.windValid(),
         supportingText = { if (!input.windValid()) Text(stringResource(R.string.planner_wind_error)) },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+        modifier = Modifier.fillMaxWidth().testTag("PlannerWind")
+    )
+    OutlinedTextField(
+        value = input.feelsAbove,
+        onValueChange = { onChange(input.copy(feelsAbove = it)) },
+        label = { Text(stringResource(R.string.planner_feels_above)) },
+        isError = !input.temperatureValid(),
+        supportingText = { if (!input.temperatureValid()) Text(stringResource(R.string.planner_temperature_error)) },
+        singleLine = true,
+        // A decimal-only IME can omit the minus sign.
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = {
             focus.clearFocus()
             keyboard?.hide()
         }),
-        modifier = Modifier.fillMaxWidth().testTag("PlannerWind")
+        modifier = Modifier.fillMaxWidth().testTag("PlannerFeels")
     )
+    Text(stringResource(R.string.planner_zone, java.time.ZoneId.systemDefault().id), style = MaterialTheme.typography.bodySmall)
+    TimeBound(R.string.planner_from, input.from) { onChange(input.copy(from = it)) }
+    TimeBound(R.string.planner_until, input.until, input.from) { onChange(input.copy(until = it)) }
+    if (!input.rangeValid()) {
+        Text(stringResource(R.string.planner_range_error), color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
+private fun TimeBound(label: Int, iso: String?, initial: String? = null, select: (String?) -> Unit) {
+    val context = LocalContext.current
+    val current = iso?.let { LocalDateTime.parse(it) }
+    val start = current ?: initial?.let { LocalDateTime.parse(it).plusHours(1) }
+        ?: LocalDateTime.now().plusHours(1).withMinute(0)
+    val formatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+    val title = stringResource(label)
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        TextButton(modifier = Modifier.weight(1f), onClick = {
+            DatePickerDialog(context, { _, year, month, day ->
+                TimePickerDialog(context, { _, hour, minute ->
+                    select(LocalDateTime.of(year, month + 1, day, hour, minute).toString())
+                }, start.hour, start.minute, DateFormat.is24HourFormat(context)).show()
+            }, start.year, start.monthValue - 1, start.dayOfMonth).show()
+        }) {
+            Text(if (current == null) title else "$title · ${current.format(formatter)}")
+        }
+        if (current != null) {
+            TextButton(onClick = { select(null) }) { Text(stringResource(R.string.planner_clear_bound)) }
+        }
+    }
 }
 
 @Composable

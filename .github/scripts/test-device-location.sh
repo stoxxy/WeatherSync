@@ -149,6 +149,31 @@ replay_model() {
     "${adb[@]}" shell am force-stop com.weathersync || return 2
     check_model_case "$model_name" replaySplitForecastOnCpu splitReplay || split_status=$?
     "${adb[@]}" shell am force-stop com.weathersync || return 2
+    # Opt-in thesis smoke test on synthetic data. Keep negative model results
+    # in the report. An interrupted or unreadable experiment fails the job.
+    if [[ "$model_name" == gemma-4-e2b-it && "$(git log -1 --format=%s)" == *"[pilot-pl]"* ]]; then
+        local pilot_output="$replay_dir/pilot-instrumentation.txt"
+        timeout 390s "${adb[@]}" shell am instrument -w -e thesisPilot "$GITHUB_SHA" -e smokePL true \
+            -e class 'com.weathersync.ThesisPilotTest#pairedCpuReplay' \
+            com.weathersync.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$pilot_output" || return 2
+        grep -Fxq 'OK (1 test)' "$pilot_output" || return 2
+        local report
+        while read -r report; do
+            [[ "$report" =~ ^pilot-[0-9]+(-blind)?\.jsonl$ ]] || continue
+            "${adb[@]}" exec-out run-as com.weathersync cat "no_backup/$report" > "$replay_dir/$report" || return 2
+        done < <("${adb[@]}" shell run-as com.weathersync ls no_backup | tr -d '\r')
+        python3 - "$replay_dir" <<'PYTHON' || return 2
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+raw, = [f for f in root.glob("pilot-*.jsonl") if not f.name.endswith("-blind.jsonl")]
+blind, = root.glob("pilot-*-blind.jsonl")
+rows = [json.loads(line) for line in raw.read_text().splitlines()[1:]]
+finished = [r for r in rows if r["status"] != "started"]
+assert len(rows) == 20 and len(finished) == len(blind.read_text().splitlines()) == 10
+for row in finished:
+    print("PL pilot", row["scenario"], row["variant"], row["status"], row["end_ms"], row.get("selected_ids", "-"), row.get("all_starts_match_goal", "-"))
+PYTHON
+    fi
     (( home_status < 2 && planner_status < 2 && split_status < 2 )) || return 2
     (( home_status == 0 && planner_status == 0 && split_status == 0 )) || return 1
 }

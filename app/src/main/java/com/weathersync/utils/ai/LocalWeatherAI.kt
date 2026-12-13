@@ -79,8 +79,9 @@ internal class LocalWeatherAI(
         }
     }
 
-    private suspend fun Engine.answer(
-        system: String, prompt: String, limit: Int, format: ResponseFormat? = null, allowEmpty: Boolean = false
+    internal suspend fun Engine.answer(
+        system: String, prompt: String, limit: Int, format: ResponseFormat? = null, allowEmpty: Boolean = false,
+        benchmark: ((Double, Int, Int) -> Unit)? = null
     ): String {
         currentCoroutineContext().ensureActive()
         val config = ConversationConfig(
@@ -110,6 +111,8 @@ internal class LocalWeatherAI(
             }
             if (com.weathersync.BuildConfig.DEBUG) {
                 val metrics = conversation.getBenchmarkInfo()
+                benchmark?.invoke(metrics.timeToFirstTokenInSecond.toDouble(),
+                    metrics.lastPrefillTokenCount.toInt(), metrics.lastDecodeTokenCount.toInt())
                 android.util.Log.i("WeatherSyncAI", "firstTokenSec=${metrics.timeToFirstTokenInSecond} " +
                     "inputTokens=${metrics.lastPrefillTokenCount} outputTokens=${metrics.lastDecodeTokenCount}")
             }

@@ -39,7 +39,8 @@ class ForecastPlannerTest {
             val all = planner(rows)
             // Free text does not authorize deleting inconvenient hours. Model quality
             // is measured independently. Here we only inspect its full candidate set.
-            assertEquals((0 until size - 1).toList(), all.batches().flatten())
+            assertEquals((0 until size).toList(), all.batches().flatten())
+            assertEquals((0 until size - 1).toList(), planner(rows, PlanConstraints(2)).batches().flatten())
             var calls = 0
             val result = typed.generate(typed.batches(), true, { now }) { query ->
                 calls++
@@ -52,6 +53,7 @@ class ForecastPlannerTest {
             assertEquals(1, calls)
             assertTrue(result.text.endsWith(reason))
             assertEquals(start.plusHours(k.toLong()), result.firstStart)
+            assertEquals(listOf(k), result.selectedIds)
             count++
         }
         assertEquals(214, count)
@@ -66,6 +68,17 @@ class ForecastPlannerTest {
         assertFailsWith<NoForecastWindow> { planner(listOf(row(0), row(1, Double.NaN)), limits) }
         assertFailsWith<NoForecastWindow> { planner(listOf(row(0)), limits) }
         assertEquals(listOf(0), planner(listOf(calm, row(1, 2.5, "m/s")), limits, "自転車").batches().single())
+    }
+
+    @Test fun strictThresholdsRejectExactEqualityAfterUnitConversion() {
+        val metric = listOf(row(0, 3.3, "m/s"))
+        assertFailsWith<NoForecastWindow> { planner(metric, PlanConstraints(1, 11.88)) }
+        assertEquals(listOf(0), planner(metric, PlanConstraints(1, 11.881)).batches().single())
+        val imperial = listOf(row(0, 5.0, "mi/h").copy(
+            temp = ForecastValue(30.0, "°F"), apparentTemp = ForecastValue(26.6, "°F")))
+        assertFailsWith<NoForecastWindow> { planner(imperial, PlanConstraints(1, 8.04672)) }
+        assertFailsWith<NoForecastWindow> { planner(imperial, PlanConstraints(1, feelsAboveC = -3.0)) }
+        assertEquals(listOf(0), planner(imperial, PlanConstraints(1, 8.04673, -3.01)).batches().single())
     }
 
     @Test fun orderAndApparentTemperatureSurviveCompression() = runTest {
@@ -179,7 +192,9 @@ class ForecastPlannerTest {
     }
 
     private fun hiking(hours: Int) = planner(List(48) { i ->
-        row(i, speed = i + 1.5, feels = i - 0.5).copy(
+        // The only two complete stretches below 60 km/h begin at 10 and 34.
+        val speed = if (i % 24 in 10 until 10 + hours) i + 1.5 else 65.0
+        row(i, speed = speed, feels = i - 0.5).copy(
             temp = ForecastValue(i + 0.5, "°C"),
             precipProb = ForecastValue(30 + i, "%"),
             humidity = ForecastValue(90 - i, "%"),
@@ -187,7 +202,7 @@ class ForecastPlannerTest {
             visibility = ForecastValue(12000 - i * 10, "m"),
             pressure = ForecastValue(1000.5 + i, "hPa")
         )
-    }, PlanConstraints(hours), "hiking at 10:00")
+    }, PlanConstraints(hours, 60.0), "hiking")
 
     @Test fun compareTwoCompleteLongWindowsWithOneExplanationBeforeSplitting() = runTest {
         val p = hiking(5)
@@ -230,6 +245,82 @@ class ForecastPlannerTest {
             assertTrue(query.prompt.contains("Snow grains"))
             assertTrue(query.prompt.contains("Overcast"))
             "2/1: The gentle breeze makes walking comfortable."
+        }
+    }
+
+    @Test fun freeTextNeverPrunesStartsByLanguageOrTimeWords() = runTest {
+        val hours = List(48) { row(it) }
+        val requests = listOf("A 2-hour walk tomorrow morning", "Spacer jutro rano przez 2 godziny",
+            "Прогулка завтра утром 2 часа", "Paseo mañana por la mañana durante 2 horas",
+            "Photograph the night sky before morning", "Find a time outside the morning rush")
+        for (text in requests) {
+            val p = planner(hours, text = text)
+            assertEquals((0..47).toList(), p.batches().flatten())
+            var calls = 0
+            p.generate(p.batches(), true, { now }) {
+                calls++
+                assertTrue(it.prompt.contains(text))
+                assertNull(it.fixedDuration)
+                "30/2: The gentle breeze makes walking pleasant."
+            }
+            assertEquals(1, calls)
+        }
+    }
+
+    @Test fun checkActualEndAndEveryFeelsLikeValueAcrossMidnight() = runTest {
+        val rows = List(48) { i -> row(i, feels = if (i in 23..24) 6.0 else 5.0) }
+        val limits = PlanConstraints(2, 10.0, 5.0, start.plusHours(22).plusMinutes(30), start.plusHours(25))
+        val eligible = planner(rows, limits)
+        assertEquals(listOf(23), eligible.batches().single())
+        assertFailsWith<NoForecastWindow> {
+            planner(rows, limits.copy(finishBy = start.plusHours(25).minusMinutes(1)))
+        }
+        assertFailsWith<NoForecastWindow> {
+            planner(rows, limits.copy(startFrom = start.plusHours(23).plusMinutes(1), finishBy = null))
+        }
+        val fahrenheit = rows.map {
+            it.copy(temp = ForecastValue(53.6, "°F"),
+                apparentTemp = ForecastValue(if (it.apparentTemp.value == 6.0) 42.8 else 41.0, "°F"))
+        }
+        assertEquals(listOf(23), planner(fahrenheit, limits.copy(startFrom = null, finishBy = null)).batches().single())
+        assertFailsWith<NoForecastWindow> { planner(fahrenheit, limits.copy(feelsAboveC = 6.0)) }
+        val inferred = planner(rows, PlanConstraints(finishBy = start.plusHours(25)), "Una excursión")
+        assertFailsWith<ConfirmPlanDuration> {
+            inferred.generate(inferred.batches(), true, { now }) { "24/2: $reason" }
+        }
+    }
+
+    @Test fun splitWithInferredDurationRequiresConfirmationBeforeRankingIncompleteWindows() = runTest {
+        val p = planner(List(26) { row(it) }, text = "Paseo durante 2 horas")
+        var calls = 0
+        assertFailsWith<ConfirmPlanDuration> {
+            p.generate(p.batches(true), true, { now }) { q ->
+                calls++
+                assertFalse(q.final)
+                "${q.starts.first()}/2"
+            }
+        }
+        assertEquals(1, calls)
+    }
+
+    @Test fun timeFieldsAndThresholdsCanBeParsedAndClearedIndependently() {
+        val form = com.weathersync.features.activityPlanning.presentation.PlanConstraintInput(
+            "2", "10,1", "−3,5", "2026-12-14T23:00", "2026-12-15T01:00")
+        assertEquals(PlanConstraints(2, 10.1, -3.5, start.plusHours(23), start.plusHours(25)), form.parse(2))
+        assertNull(form.copy(until = "2026-12-15T00:59").parse(2))
+        assertNull(form.copy(from = "tomorrow").parse(2))
+        for (bad in listOf("NaN", "1.2.3", "Infinity", "-", "e2")) {
+            assertNull(form.copy(feelsAbove = bad).parse(2))
+        }
+        assertEquals(PlanConstraints(2, 10.1), form.copy(from = null, until = null, feelsAbove = "").parse(2))
+    }
+
+    @Test fun inconsistentUnitsOrMalformedWeatherCannotCreateAWindow() {
+        val sample = row(0)
+        for (bad in listOf(sample.copy(weatherCode = ForecastValue(3.9, "wmo code")),
+            sample.copy(startSkyCode = 98), sample.copy(humidity = ForecastValue(20.0, "mm")),
+            sample.copy(pressure = ForecastValue(1010.0, "Pa")))) {
+            assertFailsWith<NoForecastWindow> { planner(listOf(bad)) }
         }
     }
 }

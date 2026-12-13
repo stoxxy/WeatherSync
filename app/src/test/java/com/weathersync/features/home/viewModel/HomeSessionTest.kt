@@ -3,6 +3,7 @@ package com.weathersync.features.home.viewModel
 import androidx.lifecycle.viewModelScope
 import com.weathersync.R
 import com.weathersync.common.MainDispatcherRule
+import com.weathersync.common.TestClock
 import com.weathersync.features.home.data.CurrentWeather
 import com.weathersync.features.home.data.ObservationArea
 import com.weathersync.features.home.data.Suggestions
@@ -62,10 +63,10 @@ class HomeSessionTest {
         instances.forEach { it.viewModelScope.cancel() }
     }
 
-    private fun viewModel() = HomeViewModel(
+    private fun viewModel(clock: Clock = Clock.fixed(Instant.parse("2026-12-10T12:30:00Z"), ZoneOffset.UTC)) = HomeViewModel(
         repository, mockk<AnalyticsManager>(relaxed = true), mockk(relaxed = true),
         mockk<SubscriptionInfoDatastore> { every { isSubscribedFlow() } returns flowOf(false) },
-        WeatherUpdater(Clock.fixed(Instant.parse("2026-12-10T12:30:00Z"), ZoneOffset.UTC), 120),
+        WeatherUpdater(clock, 120),
         isCurrent = { current },
         recentArea = { area }
     ).also { instances += it }
@@ -81,6 +82,77 @@ class HomeSessionTest {
         assertEquals(CustomResult.Success, vm.uiState.value.currentWeatherFetchResult)
         coVerify(exactly = 0) { repository.isSubscribed() }
         coVerify(exactly = 0) { repository.generateSuggestions(any(), any(), any(), any()) }
+    }
+
+    @Test fun revokedPermissionKeepsOnlyDatedWeatherFromAnExpiredSnapshot() = runTest {
+        for (time in listOf("2026-12-10T10:30", "2026-12-10T12:31", "invalid", null)) {
+            val observation = saved.copy(time = time)
+            coEvery { repository.cachedSnapshot() } returns CachedHome(observation, tips)
+            val vm = viewModel()
+            vm.handleIntent(HomeIntent.ReadSavedWeather)
+            testScheduler.advanceUntilIdle()
+            assertTrue(vm.uiState.value.showingSavedWeather)
+            assertEquals(observation, vm.uiState.value.currentWeather)
+            assertNull(vm.uiState.value.suggestions)
+        }
+        coVerify(exactly = 0) { repository.isSubscribed() }
+        coVerify(exactly = 0) { repository.generateSuggestions(any(), any(), any(), any()) }
+    }
+
+    @Test fun serverCooldownDoesNotExtendTheLifetimeOfAnObservation() = runTest {
+        val expired = saved.copy(time = "2026-12-10T10:30")
+        coEvery { repository.cachedSnapshot() } returns CachedHome(expired, tips)
+        coEvery { repository.calculateLimit(false, false) } returns Limit(true)
+        coEvery { repository.getCurrentWeather(true) } returns expired
+        val vm = viewModel()
+        vm.handleIntent(HomeIntent.GetCurrentWeather)
+        testScheduler.advanceUntilIdle()
+        assertTrue(vm.uiState.value.showingSavedWeather)
+        assertEquals(expired, vm.uiState.value.currentWeather)
+        assertNull(vm.uiState.value.suggestions)
+        assertEquals(R.string.home_observation_expired, vm.uiState.value.weatherIssue?.message)
+        coVerify(exactly = 0) { repository.generateSuggestions(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.recordTimestamp() }
+    }
+
+    @Test fun cachedObservationCanExpireDuringInference() = runTest {
+        val clock = TestClock().apply { setInstant(Instant.parse("2026-12-10T13:59:59Z")) }
+        val observation = saved.copy(time = "2026-12-10T12:00Z")
+        val answer = CompletableDeferred<HomeAdviceResult>()
+        coEvery { repository.cachedSnapshot() } returns CachedHome(observation, null)
+        coEvery { repository.getCurrentWeather(true) } returns observation
+        coEvery { repository.generateSuggestions(any(), any(), any(), any()) } coAnswers { answer.await() }
+        val vm = viewModel(clock)
+        vm.handleIntent(HomeIntent.GetCurrentWeather)
+        testScheduler.runCurrent()
+        assertEquals(CustomResult.InProgress, vm.uiState.value.suggestionsGenerationResult)
+        clock.advanceBy(1_000L)
+        answer.complete(HomeAdviceResult(tips, true))
+        testScheduler.advanceUntilIdle()
+        assertEquals(observation, vm.uiState.value.currentWeather)
+        assertNull(vm.uiState.value.suggestions)
+        assertEquals(R.string.home_observation_expired, vm.uiState.value.weatherIssue?.message)
+        coVerify(exactly = 0) { repository.insertWeatherAndSuggestions(any(), any()) }
+        coVerify(exactly = 0) { repository.recordTimestamp() }
+    }
+
+    @Test fun moveDuringGenerationCannotPublishOrPersistAdviceForThePreviousArea() = runTest {
+        val answer = CompletableDeferred<HomeAdviceResult>()
+        coEvery { repository.generateSuggestions(any(), any(), any(), any()) } coAnswers { answer.await() }
+        val vm = viewModel()
+        area = saved.area
+        vm.handleIntent(HomeIntent.RefreshCurrentWeather)
+        testScheduler.runCurrent()
+        assertEquals(CustomResult.InProgress, vm.uiState.value.suggestionsGenerationResult)
+        area = ObservationArea.from(52.23, 21.01)
+        answer.complete(HomeAdviceResult(tips, true))
+        testScheduler.advanceUntilIdle()
+        assertNull(vm.uiState.value.suggestions)
+        assertNull(vm.uiState.value.currentWeather)
+        assertEquals(R.string.home_location_changed, vm.uiState.value.weatherIssue?.message)
+        assertEquals(CustomResult.Error, vm.uiState.value.currentWeatherFetchResult)
+        coVerify(exactly = 0) { repository.insertWeatherAndSuggestions(any(), any()) }
+        coVerify(exactly = 0) { repository.recordTimestamp() }
     }
 
     @Test fun missingFixKeepsLabeledCacheAndKnownMoveDetachesAdviceAcrossReentry() = runTest {

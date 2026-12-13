@@ -9,6 +9,8 @@ import com.weathersync.features.activityPlanning.domain.PlanProgressObserver
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.weathersync.utils.weather.weatherCodeToDescription
+import com.weathersync.features.home.domain.canonicalWindUnit
+import java.math.BigDecimal
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.time.LocalDateTime
@@ -34,6 +36,30 @@ internal data class PlanQuery(
 
 private fun ForecastValue.number() = (value as Number).toDouble().toString().removeSuffix(".0")
 
+// Do strict comparisons in decimal units. For example, 3.3 m/s is exactly
+// 11.88 km/h, while binary multiplication may produce 11.879999999999999.
+private fun SingleForecast.withinLimits(limits: PlanConstraints): Boolean {
+    val windBound = limits.windBelowKmh
+    if (windBound != null) {
+        val speed = BigDecimal.valueOf((windSpeed.value as Number).toDouble())
+        val kmh = when (canonicalWindUnit(windSpeed.unit)) {
+            "km/h" -> speed
+            "m/s" -> speed * BigDecimal("3.6")
+            "mi/h" -> speed * BigDecimal("1.609344")
+            else -> return false
+        }
+        if (kmh >= BigDecimal.valueOf(windBound)) return false
+    }
+    val lower = limits.feelsAboveC ?: return true
+    val value = BigDecimal.valueOf((apparentTemp.value as Number).toDouble())
+    val celsius = BigDecimal.valueOf(lower)
+    return when (apparentTemp.unit) {
+        "°C" -> value > celsius
+        "°F" -> value > celsius * BigDecimal("1.8") + BigDecimal("32")
+        else -> false
+    }
+}
+
 /** The index is always the index in the original forecast, including after a split.
  * A batch owns its starts and also sees every hour through the end of each window. */
 internal class ForecastPlanner(
@@ -45,13 +71,13 @@ internal class ForecastPlanner(
     private val rows = forecast.forecast
     private val times = rows.map { LocalDateTime.parse(it.time.value.toString()) }
     private val place = forecast.locality
-    private val fixedHours = limits.durationHours ?: durationHours(request).takeIf { it > 1 }
+    private val fixedHours = limits.durationHours
     private val hours = fixedHours ?: 1
     private val valid = BooleanArray(rows.size) { i ->
         val row = rows[i]
-        row.usable() && row.adviceWeather()?.let { weather ->
-            limits.windBelowKmh?.let { weather.windKmh < it } ?: true
-        } == true && row.visibilityMetres() != null
+        row.usable() && row.visibilityMetres() != null && row.adviceWeather()?.let { weather ->
+            weather.windKmh.isFinite() && row.withinLimits(limits)
+        } == true
     }
     private val starts: List<Int>
     private val profiles: List<List<String>>
@@ -65,7 +91,9 @@ internal class ForecastPlanner(
         require(rows.all { it.temp.unit == unit.temp.unit && it.windSpeed.unit == unit.windSpeed.unit &&
             it.visibility.unit == unit.visibility.unit && it.apparentTemp.unit == unit.temp.unit &&
             it.precipProb.unit == unit.precipProb.unit && it.pressure.unit == unit.pressure.unit })
-        starts = requestedHours(request, now, times).filter { covered(it, hours) }
+        // An expression in prose can refer to a time to avoid, a deadline or a duration.
+        // Never exclude rows based on language-specific guesses about the request.
+        starts = times.indices.filter { covered(it, hours) }
         if (starts.isEmpty()) throw NoForecastWindow()
         profiles = rows.mapIndexed { i, row ->
             if (!valid[i]) emptyList() else with(row) {
@@ -79,9 +107,12 @@ internal class ForecastPlanner(
     }
 
     private fun covered(id: Int, length: Int): Boolean =
-        length in 1..(rows.size - id) && (0 until length).all {
-            valid[id + it] && times[id + it] == times[id].plusHours(it.toLong())
-        }
+        length in 1..(rows.size - id) && times[id] >= now &&
+            (limits.startFrom == null || times[id] >= limits.startFrom) &&
+            (limits.finishBy == null || times[id].plusHours(length.toLong()) <= limits.finishBy) &&
+            (0 until length).all {
+                valid[id + it] && times[id + it] == times[id].plusHours(it.toLong())
+            }
 
     // Only equal profiles are coalesced. The hour IDs keep their original order and
     // date. For a varying two-hour window, exchanging the two values changes the input.
@@ -144,6 +175,7 @@ internal class ForecastPlanner(
         if (fixedHours != null || length > 1) append("Duration: $length h. ")
         else append("Infer whole hours from the activity, default 1. ")
         limits.windBelowKmh?.let { append("Wind strictly below $it km/h throughout. ") }
+        limits.feelsAboveC?.let { append("Feels strictly above $it °C throughout. ") }
         append('\n').append(table(ids, length))
     }
 
@@ -281,7 +313,11 @@ internal class ForecastPlanner(
                 progress?.report?.invoke(PlanProgress(index + 1, batches.size))
                 val raw = answer(query(batch, length, false))
                 if (raw.trim() == "INVALID") throw InvalidPlannerActivity()
-                finalists += read(raw, batch, length, false)
+                val candidate = read(raw, batch, length, false).singleOrNull() ?: continue
+                // Unknown durations gave these groups no overlap. Stop as soon as a
+                // multi-hour request is detected, before any more expensive calls.
+                if (fixedHours == null && candidate.length > 1) throw ConfirmPlanDuration()
+                finalists += candidate
             }
             if (finalists.isEmpty()) throw NoModelSuggestion()
             val duration = finalists.map { it.length }.distinct().singleOrNull() ?: throw ConfirmPlanDuration()
@@ -299,7 +335,9 @@ internal class ForecastPlanner(
         val current = clock()
         val accepted = read(raw, ids, length, true).filter { times[it.id] >= current }
         if (accepted.isEmpty() || accepted.size > comparison.maxChoices) throw NoModelSuggestion()
-        if (accepted.map { it.length }.distinct().size > 1) throw ConfirmPlanDuration()
+        if (accepted.map { it.length }.distinct().size > 1 ||
+            (initial.size > 1 && fixedHours == null && accepted.any { it.length > 1 })
+        ) throw ConfirmPlanDuration()
         val formatter = DateTimeFormatter.ofPattern(if (use24h) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd hh:mm a")
         val text = accepted.joinToString("\n\n") { choice ->
             val start = times[choice.id]
@@ -312,7 +350,7 @@ internal class ForecastPlanner(
             }
             "${start.format(formatter)}$end · ${span { it.temp }} · ${span { it.windSpeed }} · ${span { it.precipProb }}\n${choice.reason}"
         }
-        return PlanAnswer(text, accepted.minOf { times[it.id] })
+        return PlanAnswer(text, accepted.minOf { times[it.id] }, accepted.map { it.id })
     }
 }
 
