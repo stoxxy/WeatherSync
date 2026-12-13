@@ -114,7 +114,7 @@ class ThesisPilotTest {
                 )
             }
             val limits = if (photo) PlanConstraints(1) else PlanConstraints(2, 10.0)
-            val planner = ForecastPlanner(task, Forecast(rows, 1, "Wrocław, Poland"), now, limits)
+            val planner = ForecastPlanner(task, Forecast(rows, 1, "Wrocław, Poland"), now, limits, language = locale)
             val full = planner.batches().single()
             val expected = when (scenario) {
                 "P3" -> listOf(3)

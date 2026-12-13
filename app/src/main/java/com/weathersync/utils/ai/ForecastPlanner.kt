@@ -15,6 +15,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 internal class InvalidPlannerActivity : IllegalArgumentException()
 internal class ConfirmPlanDuration : IllegalArgumentException()
@@ -66,8 +67,14 @@ internal class ForecastPlanner(
     private val request: String,
     forecast: Forecast,
     private val now: LocalDateTime,
-    private val limits: PlanConstraints
+    private val limits: PlanConstraints,
+    language: String = Locale.getDefault().toLanguageTag()
 ) {
+    private val outputLanguage = Locale.forLanguageTag(language).let { locale ->
+        val name = locale.getDisplayLanguage(Locale.ENGLISH).ifBlank { "the user's language" }
+        val native = locale.getDisplayLanguage(locale)
+        if (native.isBlank() || native == name) name else "$name ($native)"
+    }
     private val rows = forecast.forecast
     private val times = rows.map { LocalDateTime.parse(it.time.value.toString()) }
     private val place = forecast.locality
@@ -119,7 +126,29 @@ internal class ForecastPlanner(
     private fun includedHours(ids: List<Int>, length: Int): Set<Int> =
         ids.flatMapTo(sortedSetOf()) { it until it + length }
 
-    private fun table(ids: List<Int>, length: Int): String {
+    // When a condition recurs, its compact row can straddle another event. Show
+    // short event sequences in time order as well. Never bridge omitted hours.
+    private fun timeline(included: Set<Int>): String {
+        if (included.none { profiles[it][4] != profiles[included.first()][4] }) return ""
+        val runs = mutableListOf<IntRange>()
+        for (id in included) {
+            val last = runs.lastOrNull()
+            if (last != null && id == last.last + 1 && times[last.last].plusHours(1) == times[id] &&
+                profiles[id][4] == profiles[last.last][4]) {
+                runs[runs.lastIndex] = last.first..id
+            } else {
+                if (runs.size == 6) return "" // Keep the full ID table for more complex sequences.
+                runs += id..id
+            }
+        }
+        val sameDay = times[included.first()].toLocalDate() == times[included.last()].plusHours(1).toLocalDate()
+        fun time(t: LocalDateTime) = if (sameDay) t.toLocalTime().toString() else t.toString()
+        return runs.joinToString(", ", prefix = "\nTimeline: ") {
+            "${time(times[it.first])}-${time(times[it.last].plusHours(1))} ${profiles[it.first][4]}"
+        }
+    }
+
+    private fun table(ids: List<Int>, length: Int, withTimeline: Boolean): String {
         val included = includedHours(ids, length)
         val byProfile = included.groupBy { profiles[it] }
         val unit = rows.first()
@@ -163,6 +192,7 @@ internal class ForecastPlanner(
                 }
             }
             append("Allowed starts: ").append(ranges(ids))
+            if (withTimeline && byProfile.size < included.size) append(timeline(included))
             val daylight = ids.filter { times[it].hour in 7..20 }
             if (daylight.isNotEmpty() && daylight.size != ids.size) {
                 append("\n07:00 to 20:00 start IDs: ").append(ranges(daylight))
@@ -170,16 +200,19 @@ internal class ForecastPlanner(
         }
     }
 
-    private fun input(ids: List<Int>, length: Int): String = buildString {
-        append("Now $now. Place: $place. Activity: $request\n")
+    private fun input(ids: List<Int>, length: Int, withTimeline: Boolean): String = buildString {
+        append("Now $now. Place: $place. ")
         if (fixedHours != null || length > 1) append("Duration: $length h. ")
         else append("Infer whole hours from the activity, default 1. ")
         limits.windBelowKmh?.let { append("Wind strictly below $it km/h throughout. ") }
         limits.feelsAboveC?.let { append("Feels strictly above $it °C throughout. ") }
-        append('\n').append(table(ids, length))
+        append('\n').append(table(ids, length, withTimeline))
+        append("\nRequest: ").append(request)
     }
 
-    private fun query(ids: List<Int>, length: Int, final: Boolean, single: Boolean = false): PlanQuery {
+    private fun query(
+        ids: List<Int>, length: Int, final: Boolean, single: Boolean = false, withTimeline: Boolean = false
+    ): PlanQuery {
         val choices = ids.joinToString("|", "(", ")")
         val duration = if (fixedHours != null || length > 1) length.toString() else "[1-9][0-9]{0,2}"
         val entry = "$choices/$duration"
@@ -196,10 +229,11 @@ internal class ForecastPlanner(
             val chance = profile[3].replace('.', 'p')
             "P${chance}_${sky}_${temp}_${clock}_id$id"
         }
-        val choiceCount = if (single) "Give only the best start." else "Give one best option or up to three equally good starts."
-        val instructions = "Compare complete windows. Respect the request, place and time. " +
-            "For flexible outdoor plans prefer dry daytime hours (07:00 to 20:00) with the lowest precipitation probability unless the user prefers otherwise. " +
-            if (final) "Return JSON choices. Starts encode P (precipitation %), condition, temperature, local HHmm and id. $choiceCount Hours is duration. Explain how the weather affects this activity in one sentence in the request language, without numbers. Empty list if unsuitable or unrelated."
+        val choiceCount = if (single) "Best start only." else "Best start or up to three tied starts."
+        val instructions = "Match the entire window to the request. Before an event means finish by its onset. During means the event must be present. " +
+            "Otherwise prefer daytime (07:00 to 20:00) with lowest precipitation risk for flexible outdoor plans. " +
+            if (final) "JSON in $outputLanguage. First state the goal including timing briefly. $choiceCount " +
+                "Start=P%,sky,temp,HHmm,id. Hours=duration. In $outputLanguage explain only the chosen weather in one short sentence without numbers. Empty choices if unsuitable or unrelated."
             else "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
         val pattern = if (final) "INVALID|NONE|$line(\\n$line){0,2}" else "INVALID|NONE|$entry"
         val budget = when {
@@ -207,7 +241,7 @@ internal class ForecastPlanner(
             single -> 112
             else -> 192
         }
-        return PlanQuery(ids, instructions, input(ids, length), pattern, budget, final,
+        return PlanQuery(ids, instructions, input(ids, length, withTimeline), pattern, budget, final,
             labels, length.takeIf { fixedHours != null || it > 1 }, if (single || !final) 1 else 3)
     }
 
@@ -237,9 +271,13 @@ internal class ForecastPlanner(
 
     // Reserve fewer output tokens before splitting the input. This keeps complete
     // windows together even when three explanations would exceed the context.
-    private fun finalQuery(ids: List<Int>, length: Int): PlanQuery? =
-        query(ids, length, true).takeIf(::fits)
-            ?: query(ids, length, true, single = true).takeIf(::fits)
+    private fun finalQuery(ids: List<Int>, length: Int): PlanQuery? {
+        // A redundant timeline must never force an extra conversation or cost a start.
+        val compact = query(ids, length, true).takeIf(::fits)
+            ?: query(ids, length, true, single = true).takeIf(::fits) ?: return null
+        val expanded = input(ids, length, withTimeline = true)
+        return compact.copy(prompt = expanded).takeIf(::fits) ?: compact
+    }
 
     // Find a fitting prefix. More than one call is needed only for a long input or
     // when the comparison benchmark explicitly forces small batches.
