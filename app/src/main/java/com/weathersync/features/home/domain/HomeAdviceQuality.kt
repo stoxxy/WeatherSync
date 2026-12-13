@@ -17,7 +17,7 @@ internal fun AdviceWeather.focus(tip: HomeTip): String {
         return "Choose $subject. Explicitly include the word for indoors in the action itself. Explain the benefit of shelter from lightning."
     }
     return when (tip) {
-        HomeTip.OUTING -> "Name one specific low-risk hobby the reader can do for fun right now. $exposure"
+        HomeTip.OUTING -> "Choose a specific low-risk leisure activity that suits this weather. $exposure"
         HomeTip.EVERYDAY -> "Name a different practical everyday task. $exposure"
         HomeTip.CAUTION_ONE -> "An unsuitable outdoor activity. Explain the immediate discomfort."
         HomeTip.CAUTION_TWO -> "A different mistake about exposure to the reported conditions."

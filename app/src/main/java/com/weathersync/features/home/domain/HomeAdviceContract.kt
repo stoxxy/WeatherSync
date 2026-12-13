@@ -50,7 +50,7 @@ internal class InvalidHomeAdvice(
     val accepted: Suggestions = Suggestions()
 ) : IllegalArgumentException("${problem.name} ($detail)")
 
-internal const val HOME_ADVICE_VERSION = "home-advice-12"
+internal const val HOME_ADVICE_VERSION = "home-advice-13"
 
 internal class HomeAdviceContract(
     language: String,
@@ -71,7 +71,7 @@ internal class HomeAdviceContract(
     private val nativeName = Locale.forLanguageTag(primaryLanguage).let { it.getDisplayLanguage(it) }
 
     val instructions = "Give original, practical tips in $languageName directly to the reader. " +
-        "For each JSON key write action (short imperative, no punctuation) and reason " +
+        "For each JSON key write action (short imperative with its object, no punctuation) and reason " +
         "(one short sentence ending with a period explaining why the action helps with a reported condition). " +
         "Use different ideas. Only the supplied observations are known. Leave out guesses about other weather or hazards. No numbers."
 
