@@ -240,10 +240,15 @@ class ForecastPlannerTest {
             assertEquals(1, query.maxChoices)
             assertEquals((0..47).toList(), query.labels.values.toList())
             assertTrue(query.labels.keys.all { Regex("[A-Za-z0-9_-]+").matches(it) })
-            assertEquals(0, query.labels["Snow_grains_P10_12C_nighttime_0000_id0"])
-            assertEquals(2, query.labels["Overcast_P10_12C_nighttime_0200_id2"])
-            assertEquals(8, query.labels["Overcast_P10_12C_daytime_0800_id8"])
-            assertEquals(19, query.labels["Snow_grains_P10_12C_daytime_1900_id19"])
+            assertEquals(0, query.labels["Nighttime_10pct_Snow_grains_12C_0000_id0"])
+            assertEquals(2, query.labels["Nighttime_10pct_Overcast_12C_0200_id2"])
+            assertEquals(8, query.labels["Daytime_10pct_Overcast_12C_0800_id8"])
+            assertEquals(19, query.labels["Daytime_10pct_Snow_grains_12C_1900_id19"])
+            for ((key, id) in query.labels) {
+                val prefix = key.substringBeforeLast('_').substringBeforeLast('_')
+                assertTrue(query.prompt.contains("$prefix IDs "))
+                assertEquals(id % 24 in 7..20, key.startsWith("Daytime_"))
+            }
             assertTrue(query.prompt.contains("Snow grains"))
             assertTrue(query.prompt.contains("Overcast"))
             "2/1: The gentle breeze makes walking comfortable."
