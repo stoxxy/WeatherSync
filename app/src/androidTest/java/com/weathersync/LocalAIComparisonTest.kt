@@ -39,6 +39,15 @@ class LocalAIComparisonTest {
 
     @Test fun replayWalkingExplanationsOnCpu() {
         assumeTrue("Device replay is opt-in", InstrumentationRegistry.getArguments().getString("plannerAdviceReplay") == "true")
+        walk("walking", daytime = true)
+    }
+
+    @Test fun replayNightWalkOnCpu() {
+        assumeTrue("Device replay is opt-in", InstrumentationRegistry.getArguments().getString("nightWalkReplay") == "true")
+        walk("walking at night", daytime = false)
+    }
+
+    private fun walk(request: String, daytime: Boolean) {
         val now = LocalDateTime.of(2026, 12, 11, 14, 0)
         val rows = (1..48).map { offset ->
             SingleForecast(
@@ -64,7 +73,7 @@ class LocalAIComparisonTest {
         var calls = 0
         val started = SystemClock.elapsedRealtime()
         val answer = runBlocking {
-            ai.plan("walking", Forecast(rows, 2, "Wrocław, Poland"), true) { message ->
+            ai.plan(request, Forecast(rows, 2, "Wrocław, Poland"), true) { message ->
                 if (message.startsWith("Planner starts=")) calls++
                 if (message.startsWith("Planner raw JSON:")) generated += planReasons(message)
                 report(message)
@@ -72,12 +81,12 @@ class LocalAIComparisonTest {
         }.text
         InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
             putString(Instrumentation.REPORT_KEY_STREAMRESULT,
-                "\nWalking case elapsedMs=${SystemClock.elapsedRealtime() - started}\n$answer\n")
+                "\nRequest=$request elapsedMs=${SystemClock.elapsedRealtime() - started}\n$answer\n")
         })
         assertEquals("The two recurring weather profiles should fit in one conversation", 1, calls)
-        // The model must now identify the milder daytime windows from both profiles.
+        // The prompt changes. The weather, possible starts, and decoding settings stay identical.
         val allowed = rows.filter { row ->
-            LocalDateTime.parse(row.time.value.toString()).hour in 7..20 &&
+            (LocalDateTime.parse(row.time.value.toString()).hour in 7..20) == daytime &&
                 row.temp.value == 3.0 && row.precipProb.value == 25.0
         }.map { row ->
             "${LocalDateTime.parse(row.time.value.toString()).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))}" +
@@ -91,8 +100,8 @@ class LocalAIComparisonTest {
         assertEquals(reasons.size, reasons.distinct().size)
         assertTrue("Every explanation must be written by the model", generated.containsAll(reasons))
         for (item in selected) {
-            assertTrue("The time and measurements must come from the supplied forecast", item.substringBefore('\n') in allowed)
-            assertTrue("Expected a complete explanation", isCompletePlannerExplanation(item.substringAfter('\n', ""), "walking"))
+            assertTrue("Expected the milder profile with 25% precipitation chance, daytime=$daytime for $request", item.substringBefore('\n') in allowed)
+            assertTrue("Expected a complete explanation", isCompletePlannerExplanation(item.substringAfter('\n', ""), request))
         }
     }
 
