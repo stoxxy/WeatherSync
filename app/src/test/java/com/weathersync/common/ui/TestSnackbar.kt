@@ -60,7 +60,10 @@ fun setContentWithSnackbar(
                     .fillMaxSize()
                     .consumeWindowInsets(padding)
                     .windowInsetsPadding(WindowInsets.ime)) {
-                    CompositionLocalProvider(LocalSnackbarController provides snackbarController) {
+                    CompositionLocalProvider(
+                        LocalSnackbarController provides snackbarController,
+                        com.weathersync.utils.ads.LocalBannerRequests provides false
+                    ) {
                         uiContent()
                     }
                 }

@@ -116,8 +116,19 @@ internal class ForecastPlanner(
                 append("\nAll hours: ").append(fixed.joinToString(", ") { "${columns[it]}=${first[it]}" })
             }
             append("\nIDs: ").append(variable.joinToString(",") { columns[it] }).append('\n')
-            for ((profile, occurrences) in byProfile) {
-                append(ranges(occurrences)).append(": ").append(variable.joinToString(",") { profile[it] }).append('\n')
+            if (variable.size == 1 && byProfile.size == included.size &&
+                included.last() - included.first() + 1 == included.size) {
+                // One value per successive ID. Keep ranges short enough for a reader
+                // to reconstruct any start without depending on an implicit gap.
+                val column = variable.single()
+                included.chunked(8).forEach { group ->
+                    append(ranges(group)).append(": ")
+                    append(group.joinToString(",") { profiles[it][column] }).append('\n')
+                }
+            } else {
+                for ((profile, occurrences) in byProfile) {
+                    append(ranges(occurrences)).append(": ").append(variable.joinToString(",") { profile[it] }).append('\n')
+                }
             }
             append("Allowed starts: ").append(ranges(ids))
             val daylight = ids.filter { times[it].hour in 7..20 }

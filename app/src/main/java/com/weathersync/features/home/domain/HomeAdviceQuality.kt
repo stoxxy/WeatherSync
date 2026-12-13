@@ -13,7 +13,7 @@ internal fun AdviceWeather.focus(tip: HomeTip): String {
         else -> "Consider the temperature and wind."
     }
     if (storm && (tip == HomeTip.OUTING || tip == HomeTip.EVERYDAY)) {
-        val subject = if (tip == HomeTip.OUTING) "a leisure activity" else "a practical home task"
+        val subject = if (tip == HomeTip.OUTING) "a leisure activity" else "a quiet personal activity you can do seated indoors"
         return "Choose $subject. Explicitly include the word for indoors in the action itself. Explain the benefit of shelter from lightning."
     }
     return when (tip) {
