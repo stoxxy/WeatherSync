@@ -244,16 +244,16 @@ internal class ForecastPlanner(
             val chance = profile[3].replace('.', 'p')
             "P${chance}_${sky}_${temp}_${clock}_id$id"
         }
-        val choiceCount = if (single) "Give only the best start." else "Give one best option or up to three equally good starts."
+        val choiceCount = if (single) "Give only the best start." else "Give one best start. Up to three distinct starts only for ties."
         val instructions = if (events.isNotEmpty()) {
             "Select a complete window matching the request. Before an event means finish by its onset. During means the event must be present. " +
                 "Choose a listed start time in HH:mm. Hours is duration. $choiceCount " +
-                "Write the reason in $outputLanguage. Explain how forecast conditions could help in one short sentence. " +
+                "Write the reason in $outputLanguage. Explain how the selected forecast fits in one short sentence. " +
                 "No numbers, times or other periods in the reason. Empty choices if unsuitable or unrelated."
         } else {
             "Compare complete windows. Respect the request, place and time. " +
-                "For flexible outdoor plans prefer 07:00 to 20:00 with the lowest precipitation probability unless requested otherwise. " +
-                if (final) "Return JSON choices. Starts encode P (precipitation chance %), condition, temperature, HHmm and id. $choiceCount Hours is duration. Explain the effect of a given fact in one sentence in $outputLanguage without numbers. Express risk as a chance, never a certainty. Empty list if unsuitable or unrelated."
+                "For flexible outdoor plans prefer 07:00 to 20:00 with the lowest precipitation risk unless requested otherwise. " +
+                if (final) "JSON choices. Start=P (precipitation %), condition, temperature, HHmm, id. $choiceCount Hours is duration. Explain how the forecast fits the activity in one sentence in $outputLanguage. Describe precipitation as a chance. No numbers. Empty list if unsuitable or unrelated."
                 else "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
         }
         val pattern = if (final) "INVALID|NONE|$line(\\n$line){0,2}" else "INVALID|NONE|$entry"
