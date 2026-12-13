@@ -403,10 +403,10 @@ internal class LocalPlannerStore(private val context: Context) {
         }
     }
 
-    private companion object {
+    companion object {
         const val MODEL_CONTEXT_TOKENS = 1024
-        const val MODEL_MEMORY_MULTIPLIER = 2L
-        const val MEBIBYTE = 1024L * 1024L
-        const val ONE_GIB = 1024L * MEBIBYTE
+        private const val MODEL_MEMORY_MULTIPLIER = 2L
+        private const val MEBIBYTE = 1024L * 1024L
+        private const val ONE_GIB = 1024L * MEBIBYTE
     }
 }

@@ -1,7 +1,5 @@
 package com.weathersync.features.activityPlanning
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestore
 import com.weathersync.common.TestClock
@@ -26,7 +24,6 @@ import com.weathersync.features.activityPlanning.presentation.ActivityPlanningVi
 import com.weathersync.features.home.data.db.CurrentWeatherDAO
 import com.weathersync.features.settings.data.WeatherUnit
 import com.weathersync.utils.ads.AdsDatastoreManager
-import com.weathersync.utils.ads.adsDataStore
 import com.weathersync.utils.ai.AIClientProvider
 import com.weathersync.utils.subscription.IsSubscribed
 import com.weathersync.utils.subscription.data.SubscriptionInfoDatastore
@@ -89,14 +86,15 @@ class ActivityPlanningBaseRule: TestWatcher() {
     }
     private var capturedUrl = ""
 
+    lateinit var adPreferences: AdsDatastoreManager
+
     fun setupViewModel(locale: Locale = Locale.US) {
+        // UI success precedes analytics. Keep the unrelated disk write off this
+        // test path so the test scheduler owns the complete analytics sequence.
+        adPreferences = mockk(relaxUnitFun = true)
         viewModel = ActivityPlanningViewModel(
             activityPlanningRepository = activityPlanningRepository,
-            analyticsManager = testHelper.getAnalyticsManager(
-                AdsDatastoreManager(
-                    ApplicationProvider.getApplicationContext<Context>().adsDataStore
-                )
-            ),
+            analyticsManager = testHelper.getAnalyticsManager(adPreferences),
             nextUpdateTimeFormatter = NextUpdateTimeFormatter(
                 clock = testClock,
                 locale = locale

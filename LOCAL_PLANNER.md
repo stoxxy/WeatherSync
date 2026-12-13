@@ -1,38 +1,26 @@
 # WeatherSync local activity planner
 
-This branch replaces cloud text generation in the activity-planning flow with a local LiteRT-LM
-runtime while preserving the original WeatherSync screen and navigation. The rest of the full app
-still uses its existing Google/Firebase services. The standalone `localDemo` variant contains only
-the planner, Open-Meteo forecast refresh, and the native on-device runtime; it excludes Firebase,
-ads, billing, Google sign-in, Gemini and OpenAI from its runtime classpath.
+The full application uses LiteRT-LM for both Home and Activity Planning. It retains Google sign-in,
+Firebase, subscription checks, advertising and Open-Meteo weather data. The separate `localDemo`
+benchmark has its own model, cache, interface and build dependencies.
 
 ## Build and run
 
 ### Full WeatherSync app
 
-The repository intentionally does not contain credentials. Download your Android configuration
-from Firebase and place it at `app/google-services.json` (that path is gitignored). Put the existing
-API/client values in the root `local.properties` file when the corresponding legacy cloud features
-are needed:
-
-```properties
-WEB_CLIENT_ID=...
-GEMINI_API_KEY=...
-OPENAI_API_KEY=...
-INTERSTITIAL_AD_UNIT_ID=...
-HOME_PROMO_AD_UNIT_ID=...
-ACTIVITY_PLANNING_PROMO_AD_UNIT_ID=...
-```
-
-Then open the repository root in Android Studio or build it directly:
+Download the Firebase Android configuration for `com.weathersync` and put it at
+`app/google-services.json`. Git ignores this file. Register the debug signing certificate for
+Google sign-in if necessary. The app uses the Web OAuth client from the configuration or an
+existing `WEB_CLIENT_ID` in `local.properties`. Home and the planner need no cloud AI credentials.
 
 ```bash
-./gradlew assembleDebug
+bash gradlew :app:processDebugGoogleServices :app:installDebug
 ```
 
-The production `ActivityPlanning` destination now resolves the on-device implementation. The old
-cloud activity-planning classes remain in source for regression tests and thesis comparison but are
-not instantiated by production navigation.
+Sign in, allow foreground location access, import a compatible `.litertlm` file from Settings,
+then refresh Home. In Activity Planning start with a new forecast. For a full explanation of
+the data flow, account limits, screenshots and repeatable tests, see
+[Local AI verification](LOCAL_AI_VERIFICATION.md).
 
 ### Standalone planner build
 
@@ -46,14 +34,14 @@ file picker, refresh a two- or seven-day forecast, enter an activity, and genera
 The model is deliberately not bundled in the APK because current mobile models are several
 gigabytes and have device-specific memory requirements.
 
-The build uses LiteRT-LM Android 0.16.1. CPU is the conservative default; GPU is exposed for
+The build uses LiteRT-LM Android 0.16.1. CPU is the default. GPU is exposed for
 device/model comparison. Cold-start latency, initialization time, first-token latency, token rates,
 and sampled process PSS are displayed after inference. LiteRT-LM's private compiled-model cache is
 enabled to reduce later initialization time; no prompt or recommendation is written to that cache.
 
-## Data and safety flow
+## Standalone benchmark only
 
-1. Open-Meteo returns hourly values in ISO local time.
+1. The demo obtains hourly values from Open-Meteo.
 2. The app validates column lengths, timestamps, numeric ranges and WMO weather codes.
 3. Expired, malformed, physically implausible and thunderstorm hours are removed. The drone profile
    also removes fog and precipitation, rain probability above 10%, and wind above the
@@ -66,17 +54,17 @@ The first six hours of a forecast snapshot are treated as fresh. Generation neve
 implicitly: it can continue completely offline with a visibly marked stale snapshot for up to 24
 hours. After 24 hours the user must explicitly refresh. Model and forecast files are stored in the
 app's no-backup private directory. Before loading the model, the app requires available memory
-greater than the model file plus Android's low-memory threshold or 1 GiB, whichever reserve is
-larger.
+above the runtime estimate. The pinned E2B model has a dedicated estimate. For other files the
+threshold is the greater of twice the model file size and 1 GiB. Android’s low-memory flag blocks loading.
 
-## Privacy boundary
+## Standalone privacy boundary
 
 Activity text and model inference stay on the device. Only an explicit press of a Refresh button
 uses the network; coordinates are sent directly to Open-Meteo to obtain the forecast. Therefore the
 stronger claim that location never leaves the device is not currently true. Meeting that claim
 requires an offline forecast source or an explicitly imported forecast file.
 
-## Verification
+## Standalone verification
 
 ```bash
 bash gradlew testLocalDemoUnitTest

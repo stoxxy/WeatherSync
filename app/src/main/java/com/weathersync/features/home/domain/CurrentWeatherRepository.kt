@@ -24,13 +24,19 @@ class CurrentWeatherRepository(
         val fetchedUnits = weatherUnitsManager.getUnits()
         if (isLimitReached) {
             val localWeather = currentWeatherDAO.getWeather() ?: return null
-            // convert local weather units to the right units
-            return localWeather.copy(
+            val converted = localWeather.copy(
                 tempUnit = fetchedUnits.temp.unitName,
                 windSpeedUnit = fetchedUnits.windSpeed.unitName,
                 temp = convertTemperature(localWeather.temp, from = localWeather.tempUnit, to = fetchedUnits.temp.unitName).round(1),
                 windSpeed = convertWindSpeed(localWeather.windSpeed, from = localWeather.windSpeedUnit, to = fetchedUnits.windSpeed.unitName).round(1)
             )
+            // Future advice must match the exact observation used for inference.
+            if (converted != localWeather) {
+                check(currentWeatherDAO.replaceObservationUnits(localWeather, converted)) {
+                    "Home observation changed during unit conversion"
+                }
+            }
+            return converted
         }
         val coordinates = locationClient.getCoordinates()
         val requestUrl =
