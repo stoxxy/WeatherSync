@@ -248,6 +248,24 @@ class ForecastPlannerTest {
         }
     }
 
+    @Test fun aChangingForecastKeepsTheConditionAttachedToEachIntermediateId() = runTest {
+        val forecast = List(25) { i -> row(i).copy(weatherCode = ForecastValue(if (i % 3 == 0) 45 else 3, "WMO")) }
+        val p = planner(forecast, PlanConstraints(1), "Outdoor photos")
+        val plan = p.generate(p.batches(forceSmallBatches = true), true, { now }) { q ->
+            val start = q.starts.first()
+            if (q.final) "$start/1: The conditions suit the planned activity."
+            else {
+                val key = q.labels.entries.first { it.value == start }.key
+                assertTrue(key.startsWith("Fog") || q.starts.size == 1)
+                assertTrue(Regex(q.pattern).matches("$key/1"))
+                assertEquals("", q.selectedWindow("Unobserved_id$start/1"))
+                assertEquals("NONE", q.selectedWindow("NONE"))
+                q.selectedWindow("$key/1")
+            }
+        }
+        assertEquals(listOf(0), plan.selectedIds)
+    }
+
     @Test fun requestsWithOppositeGoalsSeeTheSameChronologyAndLanguage() = runTest {
         val forecast = Forecast(List(8) { i ->
             row(i + 8).copy(weatherCode = ForecastValue(if (i in 4..5) 73 else 3, "WMO"))

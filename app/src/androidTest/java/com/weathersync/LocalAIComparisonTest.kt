@@ -227,6 +227,28 @@ class LocalAIComparisonTest {
         replayGoals(start, forecast, mapOf("I need a cloudless sky for landscape photography." to 156..159))
     }
 
+    /** Vary all weather fields so the model has to rank across groups of different hours. */
+    @Test fun replayChangingForecastOnCpu() {
+        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("changingReplay") == "true")
+        val start = LocalDateTime.of(2027, 5, 10, 0, 0)
+        val base = fixture(start, List(48) { Profile.CLOUDS })
+        val forecast = base.copy(forecast = base.forecast.mapIndexed { i, row ->
+            val fog = i in 30..32
+            val temp = (170 - 7 * kotlin.math.abs(i % 24 - 15) + i / 24) / 10.0
+            row.copy(
+                temp = ForecastValue(temp, "°C"),
+                apparentTemp = ForecastValue(kotlin.math.round((temp - 1.0) * 10) / 10.0, "°C"),
+                windSpeed = ForecastValue(if (fog) 3.0 else (85 + i % 23) / 10.0, "km/h"),
+                precipProb = ForecastValue(10.0 + i % 15, "%"),
+                weatherCode = ForecastValue(if (fog) 45 else 3, "WMO"),
+                visibility = ForecastValue(if (fog) 250.0 else 10000.0 + i * 10, "m"),
+                humidity = ForecastValue(if (fog) 99.0 else 80.0 - i % 13, "%"),
+                pressure = ForecastValue((10160 - i) / 10.0, "hPa")
+            )
+        })
+        replayGoals(start, forecast, mapOf("I want to take photos while it is foggy." to 30..32))
+    }
+
     @Test fun replaySavedForecast() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue("Device benchmark is opt-in", args.getString("weatherBenchmark") == "true")

@@ -14,7 +14,8 @@ internal data class EventReference(val relation: String, val row: Int)
 internal fun planSchema(starts: Map<String, Int>, hours: Int?, maxChoices: Int = 1): String {
     require(maxChoices == 1)
     val labels = Json.encodeToString(starts.keys.toList())
-    val duration = if (hours == null) """{"type":"integer"}""" else """{"type":"integer","enum":[$hours]}"""
+    val allowedHours = hours?.toString() ?: (1..168).joinToString(",")
+    val duration = """{"type":"integer","enum":[$allowedHours]}"""
     return """{"type":"object","properties":{"choices":{"type":"array","maxItems":1,"items":{"type":"object","properties":{"start":{"type":"string","enum":$labels},"hours":$duration,"reason":{"type":"string"}},"required":["start","hours","reason"],"additionalProperties":false}}},"required":["choices"],"additionalProperties":false}"""
 }
 
