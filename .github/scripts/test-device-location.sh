@@ -126,6 +126,7 @@ replay_model() {
     local model="$RUNNER_TEMP/weather-replay-model.litertlm"
     local intent_status=0
     local week_status=0
+    local changing_status=0
     local planner_status=0
     local split_status=0
 
@@ -154,6 +155,11 @@ replay_model() {
         "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
         check_model_case "$model_name" replayWeekOnCpu weekReplay || week_status=$?
         "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
+        check_model_case "$model_name" replayChangingForecastOnCpu changingReplay || changing_status=$?
+        if (( changing_status == 1 )); then
+            echo '::warning title=Changing forecast experiment::No verified selection. Inspect the E2B report for the 48-hour fog scenario.'
+        fi
+        "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
     fi
     # Opt-in thesis smoke test on synthetic data. Keep negative model results
     # in the report. An interrupted or unreadable experiment fails the job.
@@ -180,7 +186,7 @@ for row in finished:
     print("PL pilot", row["scenario"], row["variant"], row["status"], row["end_ms"], row.get("selected_ids", "-"), row.get("all_starts_match_goal", "-"))
 PYTHON
     fi
-    (( intent_status < 2 && week_status < 2 && planner_status < 2 && split_status < 2 )) || return 2
+    (( changing_status < 2 && intent_status < 2 && week_status < 2 && planner_status < 2 && split_status < 2 )) || return 2
     (( intent_status == 0 && week_status == 0 && planner_status == 0 && split_status == 0 )) || return 1
 }
 

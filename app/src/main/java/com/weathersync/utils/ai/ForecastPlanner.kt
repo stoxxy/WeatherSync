@@ -39,6 +39,13 @@ internal data class PlanQuery(
 ) {
     fun schema() = planSchema(labels, fixedDuration, maxChoices)
     fun parse(json: String) = planLines(json, labels, events)
+
+    fun selectedWindow(raw: String): String {
+        if (raw == "INVALID" || raw == "NONE") return raw
+        val id = labels[raw.substringBefore('/')] ?: return ""
+        val duration = raw.substringAfter('/', "").toIntOrNull() ?: return ""
+        return "$id/$duration"
+    }
 }
 
 private fun ForecastValue.number() = (value as Number).toDouble().toString().removeSuffix(".0")
@@ -176,7 +183,7 @@ internal class ForecastPlanner(
         }
     }
 
-    private fun table(ids: List<Int>, length: Int): String {
+    private fun table(ids: List<Int>, length: Int, describeProfiles: Boolean): String {
         val included = includedHours(ids, length)
         val byProfile = included.groupBy { profiles[it] }
         val unit = rows.first()
@@ -204,19 +211,34 @@ internal class ForecastPlanner(
             if (fixed.isNotEmpty()) {
                 append("\nAll hours: ").append(fixed.joinToString(", ") { "${columns[it]}=${first[it]}" })
             }
-            append("\nIDs: ").append(variable.joinToString(",") { columns[it] }).append('\n')
-            if (variable.size == 1 && byProfile.size == included.size &&
-                included.last() - included.first() + 1 == included.size) {
-                // One value per successive ID. Keep ranges short enough for a reader
-                // to reconstruct any start without depending on an implicit gap.
-                val column = variable.single()
-                included.chunked(8).forEach { group ->
-                    append(ranges(group)).append(": ")
-                    append(group.joinToString(",") { profiles[it][column] }).append('\n')
-                }
-            } else {
+            // With a few recurring profiles the row-index lists can dwarf the
+            // weather values. Keep each measurement adjacent to its meaning.
+            if (describeProfiles && byProfile.size in 2..3 && included.size > byProfile.size) {
                 for ((profile, occurrences) in byProfile) {
-                    append(ranges(occurrences)).append(": ").append(variable.joinToString(",") { profile[it] }).append('\n')
+                    append("\n").append(profile[4]).append(": ")
+                    append(profile[3]).append("% precipitation chance, ")
+                    append(profile[0]).append(unit.temp.unit).append(", feels ").append(profile[1]).append(unit.temp.unit)
+                    append(", wind ").append(profile[2]).append(" ").append(unit.windSpeed.unit)
+                    append(", humidity ").append(profile[5]).append("%, visibility ").append(profile[6]).append(unit.visibility.unit)
+                    append(", pressure ").append(profile[7]).append(unit.pressure.unit)
+                    append(". IDs ").append(ranges(occurrences))
+                }
+                append("\n")
+            } else {
+                append("\nIDs: ").append(variable.joinToString(",") { columns[it] }).append('\n')
+                if (variable.size == 1 && byProfile.size == included.size &&
+                    included.last() - included.first() + 1 == included.size) {
+                    // One value per successive ID. Keep ranges short enough for a reader
+                    // to reconstruct any start without depending on an implicit gap.
+                    val column = variable.single()
+                    included.chunked(8).forEach { group ->
+                        append(ranges(group)).append(": ")
+                        append(group.joinToString(",") { profiles[it][column] }).append('\n')
+                    }
+                } else {
+                    for ((profile, occurrences) in byProfile) {
+                        append(ranges(occurrences)).append(": ").append(variable.joinToString(",") { profile[it] }).append('\n')
+                    }
                 }
             }
             append("Allowed starts: ").append(ranges(ids))
@@ -229,23 +251,28 @@ internal class ForecastPlanner(
 
     private fun input(ids: List<Int>, length: Int, events: String): String = buildString {
         append("Now $now. Place: $place. ")
-        if (events.isEmpty()) append("Activity: $request\n")
         if (fixedHours != null || length > 1) append("Duration: $length h. ")
         else append("Infer whole hours from the activity, default 1. ")
         limits.windBelowKmh?.let { append("Wind strictly below $it km/h throughout. ") }
         limits.feelsAboveC?.let { append("Feels strictly above $it °C throughout. ") }
-        append('\n').append(table(ids, length))
+        append('\n').append(table(ids, length, describeProfiles = events.isEmpty()))
         if (events.isNotEmpty()) {
             append(events)
             append("\nStart times: ").append(ids.joinToString(", ") { times[it].toLocalTime().toString() })
-            append("\nRequest: ").append(request)
         }
+        append("\nRequest: ").append(request)
     }
 
     private fun query(
         ids: List<Int>, length: Int, final: Boolean, events: String = "", context: Set<Int> = emptySet()
     ): PlanQuery {
-        val choices = ids.joinToString("|", "(", ")")
+        // Preserve the weather name in intermediate comparisons as well. A
+        // standalone digit previously carried no information about its row.
+        val varied = !final && ids.any { profiles[it][4] != profiles[ids.first()][4] }
+        val candidates = ids.associateBy { id ->
+            if (varied) profiles[id][4].replace(labelSeparator, "_").trim('_') + "_id$id" else id.toString()
+        }
+        val choices = candidates.keys.joinToString("|", "(", ")")
         val duration = if (fixedHours != null || length > 1) length.toString() else "[1-9][0-9]{0,2}"
         val entry = "$choices/$duration"
         val relation = if (events.isEmpty()) "" else "(/(before|after)@[0-9]+)?"
@@ -253,6 +280,7 @@ internal class ForecastPlanner(
         val conditions = if (events.isEmpty()) emptyMap() else
             context.associateWith { profiles[it][4].replace(labelSeparator, "_").trim('_') }
         val labels = linkedMapOf<String, Int>()
+        if (!final) labels.putAll(candidates)
         val references = mutableMapOf<String, EventReference>()
         if (final) for (id in ids) {
             val clock = times[id].toLocalTime().format(keyTime)
@@ -289,18 +317,24 @@ internal class ForecastPlanner(
         val goal = "Compare complete windows. Respect the request, place and time. " +
             "For flexible outdoor plans prefer 07:00 to 20:00 with the lowest precipitation risk unless requested otherwise. "
         val instructions = when {
-            !final -> goal + "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
+            !final -> goal + "Return one " + (if (varied) "condition_id/hours" else "ID/hours") +
+                ". INVALID for unrelated input, NONE if unsuitable."
             events.isNotEmpty() ->
                 "Match the requested weather first. Select one start: event_during_HHmm for that weather, " +
                 "event_before_HHmm to finish before it starts, event_after_HHmm to start after it ends. " +
                 "Hours is duration. Write one sentence in $outputLanguage explaining how this fits the request. " +
                 "Omit intensity, times and numbers. Empty choices if unsuitable."
-            else -> goal + "Start with the matching sky condition, P (precipitation %), temperature, HHmm, id. " +
-                "Hours is duration. Explain how the selected weather helps in one sentence in $outputLanguage. " +
-                "Preserve uncertainty. Omit amounts, times and numbers. Empty choices if unsuitable."
+            else -> "Match the requested weather. Otherwise choose a daytime start (07:00 to 20:00) with minimum precipitation chance. " +
+                "Compare all hours of the activity. Hours is duration. In one sentence in $outputLanguage name a specific " +
+                "forecast factor and its practical benefit. Omit numbers and times. Empty choices if unsuitable."
         }
         val pattern = if (final) "INVALID|NONE|$line" else "INVALID|NONE|$entry"
-        val budget = if (!final) 12 else if (events.isEmpty()) 112 else 136
+        val budget = when {
+            varied -> 48
+            !final -> 12
+            events.isEmpty() -> 112
+            else -> 136
+        }
         return PlanQuery(ids, instructions, input(ids, length, events), pattern, budget, final,
             labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions, references)
     }
