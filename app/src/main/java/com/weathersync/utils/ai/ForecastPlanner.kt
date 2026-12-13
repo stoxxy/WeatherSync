@@ -37,7 +37,7 @@ internal data class PlanQuery(
     val conditions: Map<Int, String> = emptyMap()
 ) {
     fun schema() = planSchema(labels, fixedDuration, maxChoices, hasTimeline, conditions.values.distinct())
-    fun parse(json: String) = planLines(json, labels, hasTimeline, conditions)
+    fun parse(json: String) = planLines(json, labels, hasTimeline, conditions, maxChoices)
 }
 
 private fun ForecastValue.number() = (value as Number).toDouble().toString().removeSuffix(".0")
@@ -87,12 +87,13 @@ internal class ForecastPlanner(
     private val place = forecast.locality
     private val fixedHours = limits.durationHours
     private val hours = fixedHours ?: 1
-    private val valid = BooleanArray(rows.size) { i ->
+    private val observed = BooleanArray(rows.size) { i ->
         val row = rows[i]
-        row.usable() && row.visibilityMetres() != null && row.adviceWeather()?.let { weather ->
-            weather.windKmh.isFinite() && row.withinLimits(limits)
-        } == true
+        row.usable() && row.visibilityMetres()?.isFinite() == true &&
+            row.temp.unit in setOf("°C", "°F") &&
+            canonicalWindUnit(row.windSpeed.unit) in setOf("km/h", "m/s", "mi/h")
     }
+    private val valid = BooleanArray(rows.size) { observed[it] && rows[it].withinLimits(limits) }
     private val starts: List<Int>
     private val profiles: List<List<String>>
 
@@ -110,7 +111,7 @@ internal class ForecastPlanner(
         starts = times.indices.filter { covered(it, hours) }
         if (starts.isEmpty()) throw NoForecastWindow()
         profiles = rows.mapIndexed { i, row ->
-            if (!valid[i]) emptyList() else with(row) {
+            if (!observed[i]) emptyList() else with(row) {
                 val condition = startSkyCode?.let { weatherCodeToDescription(it) + " @start / " }.orEmpty() +
                     weatherCodeToDescription((weatherCode.value as Number).toInt()) +
                     if (conditionAtEnd) " @end" else ""
@@ -132,6 +133,24 @@ internal class ForecastPlanner(
     // date. For a varying two-hour window, exchanging the two values changes the input.
     private fun includedHours(ids: List<Int>, length: Int): Set<Int> =
         ids.flatMapTo(sortedSetOf()) { it until it + length }
+
+    // A window can end at a deadline or at the boundary of a ranking group.
+    // Show an adjacent change on the timeline even when that hour is not a
+    // selectable start. Never fill gaps intentionally left by a sparse trial.
+    private fun eventHours(ids: List<Int>, length: Int, grouped: Boolean): Set<Int> {
+        val included = includedHours(ids, length)
+        val context = included.toSortedSet()
+        for (i in included) {
+            for (step in listOf(-1, 1)) {
+                val at = i + step
+                if (at in included || at !in rows.indices || !observed[at]) continue
+                if (!grouped && at in starts) continue
+                if (times[at] >= now && times[at] == times[i].plusHours(step.toLong()) &&
+                    profiles[i][4] != profiles[at][4]) context += at
+            }
+        }
+        return context
+    }
 
     // When a condition recurs, its compact row can straddle another event. Show
     // short event sequences in time order as well. Never bridge omitted hours.
@@ -167,7 +186,7 @@ internal class ForecastPlanner(
                 var previous = -2
                 for (id in day) {
                     if (id != previous + 1 || times[previous].plusHours(1) != times[id]) {
-                        append("ID $id=${times[id]}. ")
+                        append("ID $id=${times[id]} ${times[id].dayOfWeek.name.take(3)}. ")
                     }
                     previous = id
                 }
@@ -223,12 +242,12 @@ internal class ForecastPlanner(
     }
 
     private fun query(
-        ids: List<Int>, length: Int, final: Boolean, events: String = ""
+        ids: List<Int>, length: Int, final: Boolean, events: String = "", context: Set<Int> = emptySet()
     ): PlanQuery {
         val choices = ids.joinToString("|", "(", ")")
         val duration = if (fixedHours != null || length > 1) length.toString() else "[1-9][0-9]{0,2}"
         val entry = "$choices/$duration"
-        val relation = if (events.isEmpty()) "" else "(/before|/after)?"
+        val relation = if (events.isEmpty()) "" else "(/(before|after)@[0-9]+)?"
         val line = """$entry$relation: [^\r\n0-9:!?.。！？؟।]+[.!?。！？؟।]"""
         // Tokens in a bare row number carry no weather information. Expose a
         // human-readable key for every eligible start without reordering or ranking.
@@ -246,7 +265,7 @@ internal class ForecastPlanner(
             "P${chance}_${sky}_${temp}_${clock}_id$id"
         }
         val conditions = if (events.isEmpty()) emptyMap() else
-            includedHours(ids, length).associateWith { profiles[it][4].replace(labelSeparator, "_").trim('_') }
+            context.associateWith { profiles[it][4].replace(labelSeparator, "_").trim('_') }
         val goal = "Choose one complete window for the request. Prefer the requested conditions. " +
             "For flexible outdoor plans prefer 07:00 to 20:00 with lowest precipitation risk. "
         val instructions = when {
@@ -292,11 +311,12 @@ internal class ForecastPlanner(
 
     // One ranked result keeps the explanation and its evidence in one context.
     // The optional timeline cannot force an extra call or remove a start.
-    private fun finalQuery(ids: List<Int>, length: Int): PlanQuery? {
+    private fun finalQuery(ids: List<Int>, length: Int, grouped: Boolean = false): PlanQuery? {
         val compact = query(ids, length, true).takeIf(::fits) ?: return null
-        val events = timeline(includedHours(ids, length))
+        val context = eventHours(ids, length, grouped)
+        val events = timeline(context)
         if (events.isEmpty()) return compact
-        return query(ids, length, true, events).takeIf(::fits) ?: compact
+        return query(ids, length, true, events, context).takeIf(::fits) ?: compact
     }
 
     // Find a fitting prefix. More than one call is needed only for a long input or
@@ -346,23 +366,20 @@ internal class ForecastPlanner(
             }
             val reason = line.substringAfter(": ", "").trim()
             if (final) {
-                // A reference outside the chosen interval needs an explicit model
-                // relation and a visible, contiguous change at the relevant edge.
-                // Never infer events across missing rows or a clock change.
-                val edge = when (pair.getOrNull(2)) {
-                    "before" -> id + count
-                    "after" -> id - 1
-                    null -> null
-                    else -> return@mapNotNull null
-                }
-                val event = edge?.let {
-                    val nearest = if (it < id) id else id + count - 1
-                    if (it !in supplied || times[it] != times[id].plusHours((it - id).toLong()) ||
-                        profiles[it][4] == profiles[nearest][4]) return@mapNotNull null
-                    rows[it]
+                // The model cites an event. Verify that every intervening hour
+                // was shown and that there is no discontinuity in local time.
+                if (pair.size == 3) {
+                    val event = pair[2].substringAfter('@', "").toIntOrNull() ?: return@mapNotNull null
+                    val path = when (pair[2].substringBefore('@')) {
+                        "before" -> if (event >= id + count) (id + count)..event else return@mapNotNull null
+                        "after" -> if (event < id) event until id else return@mapNotNull null
+                        else -> return@mapNotNull null
+                    }
+                    if (event !in query.conditions || path.any {
+                            it !in query.conditions || times[it] != times[id].plusHours((it - id).toLong())
+                        }) return@mapNotNull null
                 }
                 if (!isCompletePlannerExplanation(reason, request) ||
-                    !PlannerConditions(rows.subList(id, id + count)).supports(reason, event) ||
                     !used.add(normalizedExplanation(reason))) return@mapNotNull null
             }
             Choice(id, count, reason)
@@ -386,7 +403,10 @@ internal class ForecastPlanner(
             for ((index, batch) in batches.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 progress?.report?.invoke(PlanProgress(index + 1, batches.size))
-                val selection = query(batch, length, false)
+                val context = eventHours(batch, length, grouped = true)
+                val events = timeline(context)
+                val selection = if (events.isEmpty()) query(batch, length, false) else
+                    query(batch, length, false, events, context).takeIf(::fits) ?: query(batch, length, false)
                 val raw = answer(selection)
                 if (raw.trim() == "INVALID") throw InvalidPlannerActivity()
                 val candidate = read(raw, selection, length).singleOrNull() ?: continue
@@ -405,7 +425,7 @@ internal class ForecastPlanner(
         currentCoroutineContext().ensureActive()
         progress?.report?.invoke(PlanProgress(1, 1))
         val ids = batches.single()
-        val comparison = finalQuery(ids, length) ?: throw ForecastTooDetailed()
+        val comparison = finalQuery(ids, length, grouped = initial.size > 1) ?: throw ForecastTooDetailed()
         val raw = answer(comparison)
         if (raw.trim() == "INVALID") throw InvalidPlannerActivity()
         val current = clock()

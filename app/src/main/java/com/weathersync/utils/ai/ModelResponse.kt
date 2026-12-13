@@ -32,10 +32,10 @@ private fun JsonObject.prose(key: String) = (get(key) as? JsonPrimitive)?.takeIf
     ?.content?.trim()?.takeIf { it.any(Char::isLetter) && it.none { c -> c == '\n' || c == '\r' } }
 
 internal fun planLines(raw: String, starts: Map<String, Int>, hasTimeline: Boolean = false,
-                       conditions: Map<Int, String> = emptyMap()): String {
+                       conditions: Map<Int, String> = emptyMap(), maxChoices: Int = 1): String {
     val choices = response(raw)?.get("choices") as? JsonArray ?: return ""
     if (choices.isEmpty()) return "NONE"
-    if (choices.size > 3) return ""
+    if (choices.size > maxChoices) return ""
     return choices.mapNotNull { item ->
         val entry = item as? JsonObject ?: return@mapNotNull null
         val label = (entry["start"] as? JsonPrimitive)?.content ?: return@mapNotNull null
@@ -46,16 +46,24 @@ internal fun planLines(raw: String, starts: Map<String, Int>, hasTimeline: Boole
         val relation = if (hasTimeline) {
             val value = entry.prose("activity_relative_to_weather_event") ?: return@mapNotNull null
             if (value !in relations) return@mapNotNull null
-            if (conditions.isNotEmpty()) {
+            if (conditions.isEmpty()) {
+                if (value == "before" || value == "after") return@mapNotNull null
+                ""
+            } else {
                 val cited = entry.prose("condition") ?: return@mapNotNull null
-                val matches = when (value) {
-                    "before" -> conditions[id + hours] == cited
-                    "after" -> conditions[id - 1] == cited
-                    else -> (id until id + hours).any { conditions[it] == cited }
+                val within = (id until id + hours).any { conditions[it] == cited }
+                if (value == "before" || value == "after") {
+                    if (within) return@mapNotNull null
+                    val direction = if (value == "before") 1 else -1
+                    var at = if (direction == 1) id + hours else id - 1
+                    while (at in conditions && conditions[at] != cited) at += direction
+                    if (conditions[at] != cited) return@mapNotNull null
+                    "/$value@$at"
+                } else {
+                    if (!within) return@mapNotNull null
+                    ""
                 }
-                if (!matches) return@mapNotNull null
             }
-            if (value == "before" || value == "after") "/$value" else ""
         } else ""
         // Only a fully parsed JSON field has an explicit end. Do not repair
         // incomplete JSON, bare text, dangling separators or numerical claims.

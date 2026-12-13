@@ -22,11 +22,11 @@ if [[ "$("${target[@]}" get-state)" != device ]]; then
     exit 1
 fi
 if [[ -z "$("${target[@]}" shell pm path com.google.android.gms)" ]]; then
-    echo "Choose a Pixel system image with Google Play services for WeatherSync sign-in." >&2
+    echo "Choose a Pixel system image with Google Play services for the location provider." >&2
     exit 1
 fi
 
 bash gradlew :app:assembleDebug
 "${target[@]}" install -r app/build/outputs/apk/debug/app-debug.apk
-"${target[@]}" shell am start -S -n com.weathersync/.MainActivity
+"${target[@]}" shell am start -S -n com.weathersync.planner/com.weathersync.MainActivity
 echo "WeatherSync is using Android location on $serial."

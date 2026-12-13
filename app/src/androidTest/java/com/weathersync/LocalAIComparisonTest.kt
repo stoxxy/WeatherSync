@@ -31,7 +31,11 @@ import java.util.concurrent.atomic.AtomicLong
 class LocalAIComparisonTest {
     private fun planReasons(message: String): List<String> =
         Json.parseToJsonElement(message.substringAfter("JSON:\n")).jsonObject.getValue("choices").jsonArray
-            .map { it.jsonObject.getValue("reason").jsonPrimitive.content.trim() }
+            .map {
+                val reason = it.jsonObject.getValue("reason").jsonPrimitive.content.trim()
+                // The display parser can append only final punctuation to a closed JSON string.
+                if (reason.lastOrNull()?.isLetter() == true) "$reason." else reason
+            }
 
     @Test fun replayWalkingExplanationsOnCpu() {
         assumeTrue("Device replay is opt-in", InstrumentationRegistry.getArguments().getString("plannerAdviceReplay") == "true")
