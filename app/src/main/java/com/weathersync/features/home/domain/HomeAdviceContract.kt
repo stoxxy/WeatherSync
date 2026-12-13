@@ -71,10 +71,13 @@ internal class HomeAdviceContract(
     val instructions = "Give original, practical tips in $languageName directly to the reader. " +
         "For each JSON key write action (short imperative, no punctuation) and reason " +
         "(one short sentence ending with a period explaining why this action fits the reported weather). " +
-        "Use different ideas. Only current conditions. Never invent future weather or hazards. No numbers."
+        "Use different ideas. Explain comfort and practical effects only. No medical claims, unreported hazards or future conditions. No numbers."
 
     fun instructionsFor(tips: List<HomeTip>): String = buildString {
         append(instructions)
+        if (weather?.storm == true && HomeTip.OUTING in tips) {
+            append(" Both outing.action and everyday.action must explicitly mention indoors in the requested language.")
+        }
         for (tip in tips) {
             append("\n${tip.key}: ")
             append(weather?.focus(tip) ?: tip.question)

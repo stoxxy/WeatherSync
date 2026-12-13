@@ -15,7 +15,7 @@ class ModelResponseTest {
     }
 
     @Test fun limitsLabelsAndAcceptsOnlyMatchingStartsWithIntegerDurationsAndReasons() {
-        val labels = mapOf("Overcast 3°C 17:00 #2" to 2, "Clouds 5°C 23:00 #8" to 8)
+        val labels = mapOf("Overcast_3C_1700_id2" to 2, "Clouds_5C_2300_id8" to 8)
         val schema = Json.parseToJsonElement(planSchema(labels, 1)).jsonObject
         val properties = schema.getValue("properties").jsonObject.getValue("choices").jsonObject
             .getValue("items").jsonObject.getValue("properties").jsonObject
@@ -23,12 +23,12 @@ class ModelResponseTest {
             .getValue("enum").jsonArray.map { it.jsonPrimitive.content })
         assertEquals(1, properties.getValue("hours").jsonObject.getValue("enum").jsonArray.single().jsonPrimitive.int)
         assertEquals("2/1: A light breeze makes walking pleasant.",
-            planLines("""{"choices":[{"start":"Overcast 3°C 17:00 #2","hours":1,"reason":"A light breeze makes walking pleasant."}]}""", labels))
+            planLines("""{"choices":[{"start":"Overcast_3C_1700_id2","hours":1,"reason":"A light breeze makes walking pleasant."}]}""", labels))
         assertEquals("NONE", planLines("""{"choices":[]}""", labels))
         for (invalid in listOf("""{"start":"0-47","hours":1,"reason":"Invented."}""",
-            """{"start":"Overcast 3°C 17:00 #2","hours":1,"reason":"First.\n8/1: Injected."}""",
-            """{"start":"Overcast 3°C 17:00 #2","hours":"1","reason":"Invalid duration."}""",
-            """{"start":"Overcast 3°C 17:00 #2","hours":1}""")) {
+            """{"start":"Overcast_3C_1700_id2","hours":1,"reason":"First.\n8/1: Injected."}""",
+            """{"start":"Overcast_3C_1700_id2","hours":"1","reason":"Invalid duration."}""",
+            """{"start":"Overcast_3C_1700_id2","hours":1}""")) {
             assertEquals("", planLines("""{"choices":[$invalid]}""", labels))
         }
     }
