@@ -40,6 +40,20 @@ internal data class PlanQuery(
 ) {
     private val allowedLabels get() = if (conditionStarts.isEmpty()) labels else labels + conditionStarts
     fun schema() = planSchema(allowedLabels, fixedDuration, maxChoices)
+    // When the same start can be cited by two kinds of keys, the model may
+    // enumerate matching IDs in its reason. Restrict generation to the same
+    // JSON structure with one sentence, keeping the language unconstrained.
+    fun sentencePattern(): String? {
+        if (conditionStarts.isEmpty()) return null
+        val names = allowedLabels.keys
+        require(names.all { it.matches(Regex("[A-Za-z0-9_-]+")) })
+        val label = names.joinToString("|", "(", ")")
+        val duration = fixedDuration?.toString() ?: "([1-9]|[1-9][0-9]|1[0-5][0-9]|16[0-8])"
+        val reason = """[^"\\0-9\r\n.!?。！？؟।]+[.!?。！？؟।]"""
+        val entry = """\{\n?"start":\n?"$label",\n?"hours":\n?$duration\n?,\n?"reason":\n?"$reason"\n?\}"""
+        return """\{\n?"choices":\n?\[\n?($entry)?\n?\]\n?\}"""
+    }
+
     fun parse(json: String) = planLines(json, allowedLabels, events)
 
     fun selectedWindow(raw: String): String {
