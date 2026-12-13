@@ -142,6 +142,26 @@ class HomeCurrentWeatherViewModelTests {
     }
 
     @Test
+    fun billingFailureOnReentryCannotRestoreExpiredAdvice() = runTest {
+        val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather().copy(
+            time = LocalDateTime.now(homeBaseRule.testClock).minusMinutes(119).toString())
+        homeBaseRule.currentWeatherLocalDB.currentWeatherDao().saveSnapshot(weather, homeBaseRule.testSuggestions)
+        val vm = homeBaseRule.viewModel
+        vm.handleIntent(HomeIntent.GetCurrentWeather)
+        homeBaseRule.advance(this)
+        assertEquals(homeBaseRule.testSuggestions, vm.uiState.value.suggestions)
+        homeBaseRule.testClock.advanceBy(60_000L)
+        coEvery { homeBaseRule.homeRepository.isSubscribed() } throws homeBaseRule.exception
+        vm.handleIntent(HomeIntent.GetCurrentWeather)
+        homeBaseRule.advance(this)
+        assertEquals(WeatherLoadStage.Subscription, vm.uiState.value.weatherIssue?.stage)
+        assertTrue(vm.uiState.value.showingSavedWeather)
+        assertEquals(weather, vm.uiState.value.currentWeather)
+        assertEquals(null, vm.uiState.value.suggestions)
+        coVerify(exactly = 0) { homeBaseRule.homeRepository.generateSuggestions(any(), any(), any(), any()) }
+    }
+
+    @Test
     fun startupAllowanceFailureKeepsObservationAndManualRetryRecovers() = runTest {
         val weather = getMockedWeather(fetchedWeatherUnits).toCurrentWeather().copy(
             time = LocalDateTime.now(homeBaseRule.testClock).minusMinutes(5).toString())

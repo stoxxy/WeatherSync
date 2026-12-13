@@ -24,6 +24,7 @@ import com.weathersync.features.home.presentation.ui.HomeScreen
 import com.weathersync.features.home.toCurrentWeather
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.http.HttpStatusCode
+import java.time.LocalDateTime
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -160,7 +161,8 @@ class HomeSuggestionsUITests {
     @Test
     fun generateSuggestions_accountLimitReached_localSuggestionsAreNotNull() = runTest {
         homeBaseRule.currentWeatherLocalDB.currentWeatherDao().apply {
-            insertWeather(getMockedWeather(fetchedWeatherUnits).toCurrentWeather())
+            insertWeather(getMockedWeather(fetchedWeatherUnits).toCurrentWeather()
+                .copy(time = LocalDateTime.now(homeBaseRule.testClock).minusMinutes(15).toString()))
             insertSuggestions(homeBaseRule.testSuggestions)
         }
         homeBaseRule.manageLocationPermission(true)

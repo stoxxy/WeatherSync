@@ -1,3 +1,4 @@
 <resources>
     <string name="home_location_changed">Your location has changed. Refresh to see weather and tips for this area.</string>
+    <string name="home_observation_expired">The saved weather is out of date. Refresh to get current tips.</string>
 </resources>

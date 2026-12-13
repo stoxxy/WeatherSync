@@ -8,7 +8,6 @@ import com.weathersync.common.ui.UIText
 import com.weathersync.features.activityPlanning.ForecastDays
 import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningRepository
-import com.weathersync.features.activityPlanning.domain.PlanAnswer
 import com.weathersync.features.activityPlanning.domain.PlanProgress
 import com.weathersync.features.activityPlanning.domain.PlanProgressObserver
 import com.weathersync.features.home.data.ObservationArea
@@ -18,12 +17,10 @@ import com.weathersync.utils.CustomResult
 import com.weathersync.utils.FirebaseEvent
 import com.weathersync.utils.ai.localErrorResource
 import com.weathersync.utils.subscription.data.SubscriptionInfoDatastore
-import com.weathersync.utils.weather.limits.GenerationType
 import com.weathersync.utils.weather.limits.Limit
 import com.weathersync.utils.weather.limits.NextUpdateTimeFormatter
 import java.time.LocalDateTime
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +51,9 @@ class ActivityPlanningViewModel(
     modelRevisions: StateFlow<String>? = null,
     private val recentArea: suspend () -> ObservationArea? = { null },
     private val elapsedMillis: () -> Long = { android.os.SystemClock.elapsedRealtime() },
-    private val now: () -> LocalDateTime = LocalDateTime::now
+    private val now: () -> LocalDateTime = LocalDateTime::now,
+    private val archive: PlanArchive? = null,
+    private val wallTime: () -> Long = System::currentTimeMillis
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ActivityPlanningUIState())
     val uiState = _uiState.asStateFlow()
@@ -71,21 +70,8 @@ class ActivityPlanningViewModel(
     private var refresh: Job? = null
     private var generation: Job? = null
 
-    private data class PendingPlan(
-        val answer: PlanAnswer,
-        val source: String,
-        val subscribed: Boolean,
-        val createdMillis: Long,
-        val requestId: UUID = UUID.randomUUID()
-    ) {
-        fun expired(elapsed: Long, now: LocalDateTime): Boolean {
-            if (answer.firstStart < now) return true
-            val type = GenerationType.ActivityRecommendations
-            val policy = if (subscribed) type.premiumLimitManagerConfig else type.regularLimitManagerConfig
-            return elapsed - createdMillis !in 0L until TimeUnit.HOURS.toMillis(policy.durationInHours.toLong())
-        }
-    }
-    private var pendingPlan: PendingPlan? = null
+    private var pendingPlan: PlanTicket? = null
+    private var offered: ArchivedPlan? = null
 
     init {
         if (modelRevisions != null) viewModelScope.launch {
@@ -99,7 +85,7 @@ class ActivityPlanningViewModel(
         if (!reconcileSession()) return
         val visible = uiState.value
         if (visible.generationResult != CustomResult.InProgress &&
-            (visible.firstStart?.let { it < now() } == true || pendingPlan?.expired(elapsedMillis(), now()) == true)) {
+            (visible.firstStart?.let { it < now() } == true || pendingPlan?.expired(elapsedMillis(), now(), wallTime()) == true)) {
             pendingPlan = null
             _uiState.update { it.withoutAnswer() }
         }
@@ -110,9 +96,7 @@ class ActivityPlanningViewModel(
         } else if (snapshot != null) {
             refresh = viewModelScope.launch {
                 try {
-                    val current = activityPlanningRepository.cachedForecast(days == ForecastDays.PREMIUM.days)
-                    ensureCurrent()
-                    updateSnapshot(current)
+                    loadSnapshot(days == ForecastDays.PREMIUM.days)
                     val state = uiState.value
                     if ((state.generatedText != null || state.retrySave) && moved()) {
                         pendingPlan = null
@@ -133,6 +117,7 @@ class ActivityPlanningViewModel(
         if (!reconcileSession()) return
         val state = uiState.value
         when (intent) {
+            ActivityPlanningIntent.RestorePlan -> restorePlan()
             ActivityPlanningIntent.RefreshLimits -> refreshLimits()
             ActivityPlanningIntent.GenerateRecommendations -> generateRecommendations()
             ActivityPlanningIntent.CancelGeneration -> if (state.canCancel) edit(state)
@@ -170,6 +155,7 @@ class ActivityPlanningViewModel(
             generation?.cancel()
             session = current
             snapshot = null
+            offered = null
             pendingPlan = null
             val previous = uiState.value
             _uiState.value = if (current == null) ActivityPlanningUIState()
@@ -190,11 +176,83 @@ class ActivityPlanningViewModel(
     private fun updateSnapshot(current: Pair<String, Forecast>?) {
         val changed = current != snapshot
         snapshot = current
-        if (changed) pendingPlan = null
+        if (changed) {
+            pendingPlan = null
+            offered = null
+        }
         _uiState.update { previous ->
             val state = if (changed && (previous.generatedText != null || previous.retrySave)) previous.withoutAnswer() else previous
             state.copy(savedLabel = current?.first, savedDays = current?.second?.forecastDays,
+                restorablePlanLabel = if (changed) null else state.restorablePlanLabel,
                 useSaved = state.useSaved && current != null && !changed)
+        }
+    }
+
+    private suspend fun loadSnapshot(subscribed: Boolean) {
+        val saved = activityPlanningRepository.cachedForecast(subscribed)
+        ensureCurrent()
+        updateSnapshot(saved)
+        val store = archive ?: return
+        val context = session ?: return
+        if (saved == null || uiState.value.generatedText != null || pendingPlan != null) return
+        offered = try {
+            val result = store.lookup(context, saved, subscribed, elapsedMillis(), now(), wallTime())
+            ensureCurrent()
+            result
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            ensureCurrent()
+            report(e)
+            null
+        }
+        _uiState.update { it.copy(restorablePlanLabel = offered?.plan?.source) }
+    }
+
+    /** Only an explicit tap may replace the user's draft with an archived request. */
+    private fun restorePlan() {
+        val entry = offered ?: return
+        if (generation?.isActive == true) return
+        refresh?.cancel()
+        val state = uiState.value
+        val before = if (state.limitsRefreshResult == CustomResult.InProgress)
+            state.copy(limitsRefreshResult = CustomResult.None) else state
+        _uiState.value = before
+        val plan = entry.plan
+        refresh = viewModelScope.launch {
+            try {
+                val problem = sourceProblem(plan.subscribed, plan.useSaved)
+                ensureCurrent()
+                if (problem != null) {
+                    offered = null
+                    _uiState.update { it.copy(restorablePlanLabel = null) }
+                    snackbar(problem)
+                    return@launch
+                }
+                if (before != uiState.value || entry != offered) return@launch
+                if (plan.start < now() || (!entry.confirmed && plan.expired(elapsedMillis(), now(), wallTime()))) {
+                    offered = null
+                    _uiState.update { it.copy(restorablePlanLabel = null) }
+                    snackbar(R.string.planner_retry_expired)
+                    return@launch
+                }
+                offered = null
+                pendingPlan = plan.takeUnless { entry.confirmed }
+                _uiState.value = before.copy(
+                    activityTextFieldState = TextFieldState(plan.activity, UIText.Empty),
+                    constraintInput = plan.constraints, useSaved = plan.useSaved, restorablePlanLabel = null,
+                    availableDays = before.availableDays ?: before.savedDays,
+                    generatedText = plan.text.takeIf { entry.confirmed },
+                    firstStart = plan.start.takeIf { entry.confirmed },
+                    outputSource = plan.source.takeIf { entry.confirmed },
+                    retrySave = !entry.confirmed,
+                    generationResult = if (entry.confirmed) CustomResult.Success else CustomResult.Error
+                )
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                ensureCurrent()
+                report(e)
+                snackbar(R.string.planner_snapshot_changed)
+            }
         }
     }
 
@@ -203,11 +261,11 @@ class ActivityPlanningViewModel(
         _uiState.update { it.copy(limitsRefreshResult = CustomResult.InProgress) }
         refresh = viewModelScope.launch {
             try {
+                // Reading an already authorized regular plan does not require billing or a network.
+                if (archive != null && snapshot == null) loadSnapshot(false)
                 val subscribed = activityPlanningRepository.isSubscribed()
                 ensureCurrent()
-                val saved = activityPlanningRepository.cachedForecast(subscribed)
-                ensureCurrent()
-                updateSnapshot(saved)
+                loadSnapshot(subscribed)
                 checkLimit(subscribed)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -256,15 +314,17 @@ class ActivityPlanningViewModel(
             }
         }
         generation = viewModelScope.launch(progress, start = CoroutineStart.LAZY) {
+            var subscribed = request.availableDays == ForecastDays.PREMIUM.days
             try {
                 ensureCurrent()
                 if (retry != null) {
                     confirmPlan(retry)
                     return@launch
                 }
-                val subscribed = activityPlanningRepository.isSubscribed()
+                subscribed = activityPlanningRepository.isSubscribed()
                 ensureCurrent()
                 if (!checkLimit(subscribed)) {
+                    restorePreviousAnswer(request, subscribed)
                     _uiState.update { it.copy(generationResult = CustomResult.Error, canCancel = false) }
                     return@launch
                 }
@@ -276,7 +336,8 @@ class ActivityPlanningViewModel(
                 val current = activityPlanningRepository.cachedForecast(subscribed)
                 ensureCurrent()
                 updateSnapshot(current)
-                if ((selected != null && current != selected) || (current != null && current.second != forecast)) {
+                if ((archive != null && current == null) || (selected != null && current != selected) ||
+                    (current != null && current.second != forecast)) {
                     fail(R.string.planner_snapshot_changed)
                     return@launch
                 }
@@ -291,7 +352,9 @@ class ActivityPlanningViewModel(
                     fail(R.string.local_invalid_request)
                     return@launch
                 }
-                confirmPlan(PendingPlan(suggestions, current?.first ?: forecast.locality, subscribed, elapsedMillis()))
+                confirmPlan(PlanTicket(input, request.constraintInput, request.useSaved, suggestions.text,
+                    suggestions.firstStart.toString(), current?.first ?: forecast.locality, subscribed,
+                    elapsedMillis(), wallTime(), UUID.randomUUID().toString()))
             } catch (e: Exception) {
                 if (e is CancellationException) {
                     if (currentCoroutineContext()[Job] == generation && uiState.value.generationResult == CustomResult.InProgress) {
@@ -301,12 +364,15 @@ class ActivityPlanningViewModel(
                 }
                 ensureCurrent()
                 report(e)
-                val expired = pendingPlan?.expired(elapsedMillis(), now()) == true
+                val expired = pendingPlan?.expired(elapsedMillis(), now(), wallTime()) == true
                 if (expired) pendingPlan = null
                 val message = when {
                     expired -> R.string.planner_retry_expired
                     pendingPlan != null -> R.string.planner_save_error
-                    uiState.value.limitsRefreshResult == CustomResult.InProgress -> R.string.planner_quota_unavailable
+                    uiState.value.limitsRefreshResult == CustomResult.InProgress -> {
+                        restorePreviousAnswer(request, subscribed)
+                        R.string.planner_quota_unavailable
+                    }
                     else -> localErrorResource(e, R.string.could_not_plan_activities)
                 }
                 fail(message)
@@ -315,8 +381,8 @@ class ActivityPlanningViewModel(
         generation?.start()
     }
 
-    private suspend fun moved(): Boolean {
-        if (uiState.value.useSaved) return false
+    private suspend fun moved(useSaved: Boolean = uiState.value.useSaved): Boolean {
+        if (useSaved) return false
         val area = snapshot?.second?.area ?: return false
         val latest = try {
             recentArea()
@@ -329,39 +395,71 @@ class ActivityPlanningViewModel(
         return latest != null && area.differsFrom(latest)
     }
 
-    private suspend fun confirmPlan(plan: PendingPlan) {
+    // A denied or offline retry is a failed *new* request. Keep the dated, previously
+    // confirmed result only while it still belongs to this input, forecast and session.
+    private suspend fun restorePreviousAnswer(previous: ActivityPlanningUIState, subscribed: Boolean) {
+        val firstStart = previous.firstStart ?: return
+        if (snapshot == null || previous.availableDays != uiState.value.availableDays) return
+        try {
+            if (sourceProblem(subscribed) != null || firstStart < now()) return
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            ensureCurrent()
+            report(e)
+            return
+        }
+        _uiState.update { it.copy(generatedText = previous.generatedText, firstStart = firstStart,
+            outputSource = previous.outputSource) }
+    }
+
+    private suspend fun sourceProblem(subscribed: Boolean, useSaved: Boolean = uiState.value.useSaved): Int? {
         if (snapshot != null) {
-            val latest = activityPlanningRepository.cachedForecast(plan.subscribed)
+            val latest = activityPlanningRepository.cachedForecast(subscribed)
             ensureCurrent()
             if (latest != snapshot) {
                 updateSnapshot(latest)
-                fail(R.string.planner_snapshot_changed)
-                return
+                return R.string.planner_snapshot_changed
             }
         }
-        if (moved()) {
-            pendingPlan = null
-            fail(R.string.planner_location_changed)
-            return
-        }
-        // Older events may have been removed from the rolling quota collection.
-        if (plan.expired(elapsedMillis(), now())) {
-            pendingPlan = null
-            fail(R.string.planner_retry_expired)
-            return
-        }
+        return if (moved(useSaved)) R.string.planner_location_changed else null
+    }
+
+    private suspend fun validatePlan(plan: PlanTicket): Boolean {
+        val problem = sourceProblem(plan.subscribed)
+            ?: if (plan.expired(elapsedMillis(), now(), wallTime())) R.string.planner_retry_expired else return true
+        pendingPlan = null
+        fail(problem)
+        return false
+    }
+
+    private suspend fun confirmPlan(plan: PlanTicket) {
+        if (!validatePlan(plan)) return
         // Keep the same receipt and model output across an ambiguous write failure.
         pendingPlan = plan
-        _uiState.update { it.copy(canCancel = false, progress = null) }
+        offered = null
+        _uiState.update { it.copy(canCancel = false, progress = null, restorablePlanLabel = null) }
+        val source = snapshot
+        if (archive != null && source != null) {
+            archive.stage(checkNotNull(session), source, plan)
+            ensureCurrent()
+            if (!validatePlan(plan)) return
+        }
         activityPlanningRepository.recordTimestamp(plan.requestId)
         ensureCurrent()
         pendingPlan = null
-        // The confirmation may arrive after an offered window has already started.
-        if (plan.expired(elapsedMillis(), now())) {
-            fail(R.string.planner_retry_expired)
-            return
+        if (archive != null && source != null) {
+            try {
+                archive.confirm(plan.id)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                // The original ID remains recoverable even if the local confirmation failed.
+                report(e)
+            }
+            ensureCurrent()
         }
-        _uiState.update { it.copy(generatedText = plan.answer.text, firstStart = plan.answer.firstStart,
+        // A remote write may finish after the source, location or start time changed.
+        if (!validatePlan(plan)) return
+        _uiState.update { it.copy(generatedText = plan.text, firstStart = plan.start,
             outputSource = plan.source,
             generationResult = CustomResult.Success, retrySave = false) }
         analytics { analyticsManager.logEvent(FirebaseEvent.PLAN_ACTIVITIES, !plan.subscribed) }
@@ -396,6 +494,7 @@ class ActivityPlanningViewModel(
 
 data class ActivityPlanningUIState(
     val savedLabel: String? = null,
+    val restorablePlanLabel: String? = null,
     val savedDays: Int? = null,
     val useSaved: Boolean = false,
     val activityTextFieldState: TextFieldState = TextFieldState(),
