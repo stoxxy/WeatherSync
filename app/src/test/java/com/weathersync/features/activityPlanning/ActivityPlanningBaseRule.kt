@@ -20,6 +20,7 @@ import com.weathersync.features.activityPlanning.data.ForecastUnits
 import com.weathersync.features.activityPlanning.data.Hourly
 import com.weathersync.features.activityPlanning.data.OpenMeteoForecast
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningAIRepository
+import com.weathersync.features.activityPlanning.domain.PlanAnswer
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningRepository
 import com.weathersync.features.activityPlanning.presentation.ActivityPlanningViewModel
 import com.weathersync.features.home.data.db.CurrentWeatherDAO
@@ -133,7 +134,7 @@ class ActivityPlanningBaseRule: TestWatcher() {
         )
         val reference = com.weathersync.features.activityPlanning.domain.CloudPlanningReference(aiClientProvider, true)
         return ActivityPlanningAIRepository { activity, subscribed, forecast, _ ->
-            reference.generateRecommendations(activity, subscribed, forecast)
+            PlanAnswer(reference.generateRecommendations(activity, subscribed, forecast), LocalDateTime.MAX)
         }
     }
     fun setupForecastRepository(

@@ -4,6 +4,8 @@ import com.weathersync.common.MainDispatcherRule
 import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.domain.ActivityPlanningRepository
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
+import com.weathersync.features.activityPlanning.domain.PlanAnswer
+import java.time.LocalDateTime
 import com.weathersync.features.activityPlanning.presentation.ActivityPlanningIntent
 import com.weathersync.features.activityPlanning.presentation.ActivityPlanningViewModel
 import com.weathersync.features.activityPlanning.presentation.PlanConstraintInput
@@ -38,6 +40,7 @@ class PlannerRequestTest {
     private val model = MutableStateFlow("A")
     private var signedIn = true
     private var nowMillis = 0L
+    private var clock = LocalDateTime.of(2026, 12, 14, 9, 59)
     private var cached = "Wrocław · 10:00" to forecast
 
     private fun planner(): ActivityPlanningViewModel {
@@ -45,13 +48,13 @@ class PlannerRequestTest {
         coEvery { repository.calculateLimit(false) } returns Limit(false)
         coEvery { repository.getForecast(false) } returns forecast
         coEvery { repository.cachedForecast(false) } coAnswers { cached }
-        coEvery { repository.generateRecommendations(any(), false, any(), any()) } returns "Answer"
+        coEvery { repository.generateRecommendations(any(), false, any(), any()) } returns PlanAnswer("Answer", LocalDateTime.MAX)
         coEvery { repository.recordTimestamp(any()) } returns Unit
         return ActivityPlanningViewModel(
             repository, analytics, mockk(relaxed = true),
             mockk<SubscriptionInfoDatastore> { every { isSubscribedFlow() } returns flowOf(false) },
             isCurrent = { signedIn }, contextKey = { model.value }, modelRevisions = model, recentArea = { area },
-            elapsedMillis = { nowMillis }
+            elapsedMillis = { nowMillis }, now = { clock }
         ).also { it.handleIntent(ActivityPlanningIntent.Input("walking")) }
     }
 
@@ -106,7 +109,7 @@ class PlannerRequestTest {
     @Test fun pullAndDoubleTapCannotStartSecondPlanAndCancelDoesNotCharge() = runTest {
         val vm = planner()
         val answer = CompletableDeferred<String>()
-        coEvery { repository.generateRecommendations(any(), any(), any(), any()) } coAnswers { answer.await() }
+        coEvery { repository.generateRecommendations(any(), any(), any(), any()) } coAnswers { PlanAnswer(answer.await(), LocalDateTime.MAX) }
         vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
         vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
         vm.handleIntent(ActivityPlanningIntent.RefreshLimits)
@@ -124,7 +127,7 @@ class PlannerRequestTest {
     @Test fun changedAccountDuringInferenceCannotReceivePreviousResult() = runTest {
         val vm = planner()
         val answer = CompletableDeferred<String>()
-        coEvery { repository.generateRecommendations(any(), any(), any(), any()) } coAnswers { answer.await() }
+        coEvery { repository.generateRecommendations(any(), any(), any(), any()) } coAnswers { PlanAnswer(answer.await(), LocalDateTime.MAX) }
         vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
         testScheduler.runCurrent()
         signedIn = false
@@ -157,7 +160,7 @@ class PlannerRequestTest {
         assertEquals(CustomResult.Error, vm.uiState.value.generationResult)
         coVerify(exactly = 0) { repository.generateRecommendations(any(), any(), any(), any()) }
         coEvery { repository.calculateLimit(false) } returns Limit(false)
-        coEvery { repository.generateRecommendations(any(), any(), any(), any()) } returns " "
+        coEvery { repository.generateRecommendations(any(), any(), any(), any()) } returns PlanAnswer(" ", LocalDateTime.MAX)
         vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
         testScheduler.advanceUntilIdle()
         assertEquals(CustomResult.Error, vm.uiState.value.generationResult)
@@ -179,6 +182,55 @@ class PlannerRequestTest {
         testScheduler.advanceUntilIdle()
         assertEquals("Answer", vm.uiState.value.generatedText)
         coVerify(exactly = 1) { repository.getForecast(false) }
+    }
+
+    @Test fun passedStartBlocksRetryBeforeTheQuotaWindowExpires() = runTest {
+        val vm = planner()
+        val answer = PlanAnswer("No date parsing", clock.plusMinutes(1))
+        coEvery { repository.generateRecommendations(any(), any(), any(), any()) } returns answer
+        coEvery { repository.recordTimestamp(any()) } throws java.io.IOException()
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        assertTrue(vm.uiState.value.retrySave)
+        clock = answer.firstStart.plusSeconds(1)
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        assertFalse(vm.uiState.value.retrySave)
+        assertNull(vm.uiState.value.generatedText)
+        coVerify(exactly = 1) { repository.recordTimestamp(any()) }
+        coVerify(exactly = 1) { repository.generateRecommendations(any(), any(), any(), any()) }
+    }
+
+    @Test fun lateConfirmationDoesNotPublishAnExpiredPlan() = runTest {
+        val vm = planner()
+        val answer = PlanAnswer("No date parsing", clock.plusMinutes(1))
+        coEvery { repository.generateRecommendations(any(), any(), any(), any()) } returns answer
+        coEvery { repository.recordTimestamp(any()) } coAnswers { clock = answer.firstStart.plusSeconds(1) }
+        vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+        testScheduler.advanceUntilIdle()
+        assertFalse(vm.uiState.value.retrySave)
+        assertNull(vm.uiState.value.generatedText)
+        assertEquals(CustomResult.Error, vm.uiState.value.generationResult)
+        coVerify(exactly = 1) { repository.recordTimestamp(any()) }
+    }
+
+    @Test fun resumeClearsExpiredPublishedAndPendingPlans() = runTest {
+        for (failWrite in listOf(false, true)) {
+            val vm = planner()
+            val answer = PlanAnswer("No date parsing", clock.plusMinutes(1))
+            coEvery { repository.generateRecommendations(any(), any(), any(), any()) } returns answer
+            if (failWrite) coEvery { repository.recordTimestamp(any()) } throws java.io.IOException()
+            vm.handleIntent(ActivityPlanningIntent.GenerateRecommendations)
+            testScheduler.advanceUntilIdle()
+            assertEquals(failWrite, vm.uiState.value.retrySave)
+            if (!failWrite) assertEquals(answer.text, vm.uiState.value.generatedText)
+            clock = answer.firstStart.plusSeconds(1)
+            vm.onResume()
+            testScheduler.advanceUntilIdle()
+            assertNull(vm.uiState.value.generatedText)
+            assertNull(vm.uiState.value.firstStart)
+            assertFalse(vm.uiState.value.retrySave)
+        }
     }
 
     @Test fun expiredReceiptIsNeverWrittenAgain() = runTest {

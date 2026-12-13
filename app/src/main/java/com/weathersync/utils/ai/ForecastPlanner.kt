@@ -1,5 +1,6 @@
 package com.weathersync.utils.ai
 
+import com.weathersync.features.activityPlanning.domain.PlanAnswer
 import com.weathersync.features.activityPlanning.data.Forecast
 import com.weathersync.features.activityPlanning.data.ForecastValue
 import com.weathersync.features.activityPlanning.data.SingleForecast
@@ -11,6 +12,8 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+internal class InvalidPlannerActivity : IllegalArgumentException()
+internal class ConfirmPlanDuration : IllegalArgumentException()
 internal class NoForecastWindow : IllegalArgumentException()
 internal class ForecastTooDetailed : IllegalArgumentException()
 internal class NoModelSuggestion : IllegalStateException()
@@ -120,7 +123,7 @@ internal class ForecastPlanner(
         val instructions = "Choose the best starts for the activity across its full duration. Respect place, time and conditions. " +
             "For flexible outdoor plans prefer daytime and milder dry hours unless requested otherwise. " +
             "Use only given IDs. INVALID for unrelated input, NONE if unsuitable. " +
-            if (final) "Write up to three distinct choices, best first. Each line: ID/hours: one brief sentence in the user's language explaining how the weather affects this activity. No numbers in reasons."
+            if (final) "Write up to three distinct choices, best first. Use exactly this format per line, without bullets or headers: ID/hours: one brief sentence in the user's language explaining how the weather affects this activity. No numbers in reasons."
             else "Return just one ID/hours."
         val pattern = if (final) "INVALID|NONE|$line(\\n$line){0,2}" else "INVALID|NONE|$entry"
         return PlanQuery(ids, instructions, input(ids, length), pattern, if (final) 144 else 12, final)
@@ -141,6 +144,7 @@ internal class ForecastPlanner(
                     cost += when {
                         c == ' ' -> 0
                         c.code < 128 -> 1
+                        c.isLetter() -> 1
                         c.code < 2048 -> 2
                         else -> 3
                     }
@@ -179,13 +183,17 @@ internal class ForecastPlanner(
         if (raw.trim() == "NONE") return emptyList()
         val used = mutableSetOf<String>()
         val supplied = includedHours(allowed, length)
+        var needsDuration = false
         val answers = raw.trim().lines().mapNotNull { line ->
             val pair = line.substringBefore(": ").split('/')
             if (pair.size != 2) return@mapNotNull null
             val id = pair[0].toIntOrNull() ?: return@mapNotNull null
             val count = pair[1].toIntOrNull() ?: return@mapNotNull null
-            if (id !in allowed || ((fixedHours != null || length > 1) && count != length) ||
-                !covered(id, count) || (id until id + count).any { it !in supplied }) return@mapNotNull null
+            if (id !in allowed || ((fixedHours != null || length > 1) && count != length)) return@mapNotNull null
+            if (!covered(id, count) || (id until id + count).any { it !in supplied }) {
+                if (fixedHours == null && count > 1) needsDuration = true
+                return@mapNotNull null
+            }
             val reason = line.substringAfter(": ", "").trim()
             if (final) {
                 if (!isCompletePlannerExplanation(reason, request) ||
@@ -194,6 +202,7 @@ internal class ForecastPlanner(
             }
             Choice(id, count, reason)
         }.distinctBy { it.id }
+        if (needsDuration) throw ConfirmPlanDuration()
         if (answers.isEmpty() || answers.size > (if (final) 3 else 1)) throw NoModelSuggestion()
         return answers
     }
@@ -203,7 +212,7 @@ internal class ForecastPlanner(
         use24h: Boolean,
         clock: () -> LocalDateTime,
         answer: suspend (PlanQuery) -> String
-    ): String {
+    ): PlanAnswer {
         var batches = initial
         var length = hours
         while (batches.size > 1) {
@@ -211,11 +220,11 @@ internal class ForecastPlanner(
             for (batch in batches) {
                 currentCoroutineContext().ensureActive()
                 val raw = answer(query(batch, length, false))
-                if (raw.trim() == "INVALID") return ""
+                if (raw.trim() == "INVALID") throw InvalidPlannerActivity()
                 finalists += read(raw, batch, length, false)
             }
             if (finalists.isEmpty()) throw NoModelSuggestion()
-            val duration = finalists.map { it.length }.distinct().singleOrNull() ?: throw NoModelSuggestion()
+            val duration = finalists.map { it.length }.distinct().singleOrNull() ?: throw ConfirmPlanDuration()
             val next = split(finalists.map { it.id }, duration, finalists.size)
             if (next.size >= batches.size) throw ForecastTooDetailed()
             batches = next
@@ -224,12 +233,13 @@ internal class ForecastPlanner(
         currentCoroutineContext().ensureActive()
         val ids = batches.single()
         val raw = answer(query(ids, length, true))
-        if (raw.trim() == "INVALID") return ""
+        if (raw.trim() == "INVALID") throw InvalidPlannerActivity()
         val current = clock()
         val accepted = read(raw, ids, length, true).filter { times[it.id] >= current }
-        if (accepted.isEmpty() || accepted.map { it.length }.distinct().size > 1) throw NoModelSuggestion()
+        if (accepted.isEmpty()) throw NoModelSuggestion()
+        if (accepted.map { it.length }.distinct().size > 1) throw ConfirmPlanDuration()
         val formatter = DateTimeFormatter.ofPattern(if (use24h) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd hh:mm a")
-        return accepted.joinToString("\n\n") { choice ->
+        val text = accepted.joinToString("\n\n") { choice ->
             val start = times[choice.id]
             val end = if (choice.length == 1) "" else " – " + start.plusHours(choice.length.toLong()).format(formatter)
             val window = rows.subList(choice.id, choice.id + choice.length)
@@ -240,6 +250,7 @@ internal class ForecastPlanner(
             }
             "${start.format(formatter)}$end · ${span { it.temp }} · ${span { it.windSpeed }} · ${span { it.precipProb }}\n${choice.reason}"
         }
+        return PlanAnswer(text, accepted.minOf { times[it.id] })
     }
 }
 

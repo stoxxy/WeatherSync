@@ -70,7 +70,7 @@ internal class HomeAdviceContract(
 
     val instructions = "Write original, concise advice in $languageName using only the reported weather. " +
         "Use one sentence per line in the requested order. Format each line as key: concrete action — why it helps. " +
-        "Relate each reason to a measured condition. Use words only."
+        "Relate each reason to a measured condition. Use words only. No bullets, headings or extra text."
 
     fun instructionsFor(tips: List<HomeTip>): String = buildString {
         append(instructions)
@@ -100,7 +100,7 @@ internal class HomeAdviceContract(
         val positive = tip == HomeTip.OUTING || tip == HomeTip.EVERYDAY
         val issue = sentenceIssue(text) ?: detailIssue(text) ?:
             (if (positive && opening(text) != null) "positive_wording" else null) ?:
-            weather?.contentIssue(tip, text, kept, primaryLanguage)
+            weather?.contentIssue(tip, text, kept, primaryLanguage, opening(text))
         val entries = if (issue == null) mapOf(tip to text) else emptyMap()
         val issues = if (issue == null) emptyMap() else mapOf(tip to issue)
         return checkEntries(entries, issues, kept)

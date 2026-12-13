@@ -64,7 +64,7 @@ class LocalAIComparisonTest {
                 }
                 report(message)
             }
-        }
+        }.text
         InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
             putString(Instrumentation.REPORT_KEY_STREAMRESULT,
                 "\nWalking case elapsedMs=${SystemClock.elapsedRealtime() - started}\n$answer\n")
@@ -239,7 +239,7 @@ class LocalAIComparisonTest {
                 for (multipass in if (trial % 2 == 1) listOf(false, true) else listOf(true, false)) {
                     val ai = LocalWeatherAI(store, { now }, multipass)
                     val plannerOK = record(trial, if (multipass) "batches12" else "adaptive") {
-                        val answer = ai.plan("walking", forecast, true)
+                        val answer = ai.plan("walking", forecast, true).text
                         require(answer.isNotBlank())
                         Regex("""(?m)^\d{4}-\d{2}-\d{2} """).findAll(answer).count()
                     }

@@ -24,6 +24,7 @@ internal fun compactHours(ids: List<Int>, times: List<LocalDateTime>, rows: List
         if (group.none(selected::contains)) add(group[group.size / 2])
     }
     // Preserve isolated numerical extrema even if the provider keeps the same WMO code.
+    fun number(value: Any) = (value as? Number)?.toDouble()
     val factors: List<(SingleForecast) -> Double> = listOf(
         { number(it.windSpeed.value)!! }, { number(it.precipProb.value)!! },
         { number(it.temp.value)!! }, { number(it.visibility.value)!! }

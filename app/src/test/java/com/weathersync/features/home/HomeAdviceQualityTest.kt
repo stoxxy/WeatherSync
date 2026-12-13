@@ -19,6 +19,8 @@ class HomeAdviceQualityTest {
 
     @Test fun distinguishesRemovingProtectionFromGoingWithoutItInSnow() {
         for ((language, reversed, valid) in listOf(
+            Triple("en", "Skip wearing a warm hat — the snow makes it very cold.",
+                "Skip going without a hat — the air is cold."),
             Triple("en", "Avoid wearing hats or scarves as snow can be very cold.",
                 "Avoid going without a hat because the air is cold."),
             Triple("pl", "Unikaj noszenia czapki, ponieważ na dworze jest zimno.",

@@ -1,5 +1,6 @@
 package com.weathersync.utils.ai
 
+import com.weathersync.features.activityPlanning.domain.PlanAnswer
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
@@ -22,6 +23,8 @@ import kotlinx.coroutines.ensureActive
 import java.time.LocalDateTime
 
 internal fun localErrorResource(error: Exception, fallback: Int): Int = when (error) {
+    is InvalidPlannerActivity -> com.weathersync.R.string.local_invalid_request
+    is ConfirmPlanDuration -> com.weathersync.R.string.planner_confirm_duration
     is NoForecastWindow -> com.weathersync.R.string.planner_no_window
     is NoModelSuggestion -> com.weathersync.R.string.planner_no_suggestion
     is ForecastTooDetailed -> com.weathersync.R.string.planner_too_large
@@ -41,8 +44,10 @@ internal class LocalWeatherAI(
 
     override suspend fun generate(generationOptions: GenerationOptions): String = priority.home {
         store.withTextEngine { engine ->
-            generateLocalHomeAdvice(generationOptions) { instructions, prompt, limit, pattern ->
-                engine.answer(instructions, prompt, limit, ResponseFormat.regex(pattern), allowEmpty = true)
+            // Do not pass free-text patterns to the native constraint compiler.
+            // A native abort cannot be recovered by catching a Kotlin exception.
+            generateLocalHomeAdvice(generationOptions) { instructions, prompt, limit, _ ->
+                engine.answer(instructions, prompt, limit, allowEmpty = true)
             }
         }
     }
@@ -53,14 +58,14 @@ internal class LocalWeatherAI(
         use24h: Boolean,
         constraints: PlanConstraints = PlanConstraints(),
         replayOutput: ((String) -> Unit)? = null
-    ): String = priority.plan {
+    ): PlanAnswer = priority.plan {
         val planner = ForecastPlanner(activity, forecast, nowAtRequest(), constraints)
         val batches = planner.batches(multipass)
         store.withTextEngine { engine ->
             planner.generate(batches, use24h, nowAtRequest) { query ->
                 currentCoroutineContext().ensureActive()
                 val raw = engine.answer(query.instructions, query.prompt, query.outputTokens,
-                    ResponseFormat.regex(query.pattern), allowEmpty = true)
+                    if (query.final) null else ResponseFormat.regex(query.pattern), allowEmpty = true)
                 replayOutput?.invoke("Planner starts=${query.starts.size} final=${query.final} reply:\n$raw")
                 raw
             }

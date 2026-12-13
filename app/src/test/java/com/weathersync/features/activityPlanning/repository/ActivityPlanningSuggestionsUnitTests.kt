@@ -114,7 +114,7 @@ class ActivityPlanningSuggestionsUnitTests: BaseGenerationTest {
             activity = "",
             isSubscribed = isSubscribed,
             forecast = forecast)
-        assertEquals(activityPlanningBaseRule.activityPlanningSuggestions, generatedSuggestions)
+        assertEquals(activityPlanningBaseRule.activityPlanningSuggestions, generatedSuggestions.text)
        // coVerify { activityPlanningBaseRule.generativeModel.generateContent(any<String>()) }
         assertTrue(forecast.forecast.all {
             it.temp.unit == fetchedWeatherUnits.first { it is WeatherUnit.Temperature }.unitName &&
