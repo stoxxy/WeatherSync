@@ -34,10 +34,11 @@ internal data class PlanQuery(
     val fixedDuration: Int?,
     val maxChoices: Int,
     val hasTimeline: Boolean,
-    val conditions: Map<Int, String> = emptyMap()
+    val conditions: Map<Int, String> = emptyMap(),
+    val events: Map<String, EventReference> = emptyMap()
 ) {
-    fun schema() = planSchema(labels, fixedDuration, maxChoices, hasTimeline, conditions.values.distinct())
-    fun parse(json: String) = planLines(json, labels, hasTimeline, conditions, maxChoices)
+    fun schema() = planSchema(labels, fixedDuration, maxChoices)
+    fun parse(json: String) = planLines(json, labels, events)
 }
 
 private fun ForecastValue.number() = (value as Number).toDouble().toString().removeSuffix(".0")
@@ -249,40 +250,59 @@ internal class ForecastPlanner(
         val entry = "$choices/$duration"
         val relation = if (events.isEmpty()) "" else "(/(before|after)@[0-9]+)?"
         val line = """$entry$relation: [^\r\n0-9:!?.。！？؟।]+[.!?。！？؟।]"""
-        // Tokens in a bare row number carry no weather information. Expose a
-        // human-readable key for every eligible start without reordering or ranking.
-        val labels = if (!final) emptyMap() else ids.associateBy { id ->
-            // Use the time itself when it is on the timeline. This removes the
-            // weather keyword from the front of the constrained label.
-            if (events.isNotEmpty()) return@associateBy times[id].toLocalTime().toString()
-            // The on-device grammar can reject a token beginning with a space
-            // inside a multi-word enum value. Keep the constrained key ASCII-only.
-            val profile = profiles[id]
-            val sky = profile[4].replace(labelSeparator, "_").trim('_')
-            val temp = profile[0].replace('.', 'p') + rows[id].temp.unit.last()
-            val clock = times[id].toLocalTime().format(keyTime)
-            val chance = profile[3].replace('.', 'p')
-            "P${chance}_${sky}_${temp}_${clock}_id$id"
-        }
         val conditions = if (events.isEmpty()) emptyMap() else
             context.associateWith { profiles[it][4].replace(labelSeparator, "_").trim('_') }
-        val goal = "Choose one complete window for the request. Prefer the requested conditions. " +
-            "For flexible outdoor plans prefer 07:00 to 20:00 with lowest precipitation risk. "
+        val labels = linkedMapOf<String, Int>()
+        val references = mutableMapOf<String, EventReference>()
+        if (final) for (id in ids) {
+            val clock = times[id].toLocalTime().format(keyTime)
+            val profile = profiles[id]
+            val sky = profile[4].replace(labelSeparator, "_").trim('_')
+            if (events.isNotEmpty()) {
+                // Bound the grammar by the number of weather transitions on the
+                // timeline. Never rank conditions, or infer the user's intended event.
+                val within = (id until id + length).map { conditions.getValue(it) }.toSet()
+                for (condition in within) labels["${condition}_during_$clock"] = id
+                for (direction in listOf(1, -1)) {
+                    var at = if (direction == 1) id + length else id - 1
+                    val relationName = if (direction == 1) "before" else "after"
+                    while (at in conditions && times[at] == times[id].plusHours((at - id).toLong())) {
+                        val condition = conditions.getValue(at)
+                        if (condition !in within) {
+                            val key = "${condition}_${relationName}_$clock"
+                            if (key !in labels) {
+                                labels[key] = id
+                                references[key] = EventReference(relationName, at)
+                            }
+                        }
+                        at += direction
+                    }
+                }
+            } else {
+                // Emit the observed condition first. Its continuation in the JSON grammar
+                // contains only times at which that condition actually occurs.
+                val temp = profile[0].replace('.', 'p') + rows[id].temp.unit.last()
+                val chance = profile[3].replace('.', 'p')
+                labels["${sky}_P${chance}_${temp}_${clock}_id$id"] = id
+            }
+        }
+        val goal = "Compare complete windows. Respect the request, place and time. " +
+            "For flexible outdoor plans prefer 07:00 to 20:00 with the lowest precipitation risk unless requested otherwise. "
         val instructions = when {
-            !final -> goal + "Return one ID/hours. INVALID for unrelated input, NONE if unsuitable."
+            !final -> goal + "Return just one ID/hours. INVALID for unrelated input, NONE if unsuitable."
             events.isNotEmpty() ->
-                "Choose one listed start matching the request. Hours is duration. Before means finish by onset. " +
-                "During means overlap. After means start when it ends. Cite the event condition from the timeline. " +
-                "In one short sentence in $outputLanguage explain the benefit to the activity. " +
-                "Keep the exact intensity. Omit times and numbers. Empty choices if unsuitable."
-            else -> goal + "Start=P (precipitation chance), condition, temperature, HHmm, id. Hours is duration. " +
-                "In one short sentence in $outputLanguage explain how the chosen forecast helps. " +
-                "Chance is uncertain. Omit amounts, times and numbers. Empty choices if unsuitable."
+                "Match the requested weather first. Select one start: event_during_HHmm for that weather, " +
+                "event_before_HHmm to finish before it starts, event_after_HHmm to start after it ends. " +
+                "Hours is duration. Write one sentence in $outputLanguage explaining how this fits the request. " +
+                "Omit intensity, times and numbers. Empty choices if unsuitable."
+            else -> goal + "Start with the matching sky condition, P (precipitation %), temperature, HHmm, id. " +
+                "Hours is duration. Explain how the selected weather helps in one sentence in $outputLanguage. " +
+                "Preserve uncertainty. Omit amounts, times and numbers. Empty choices if unsuitable."
         }
         val pattern = if (final) "INVALID|NONE|$line" else "INVALID|NONE|$entry"
         val budget = if (!final) 12 else if (events.isEmpty()) 112 else 136
         return PlanQuery(ids, instructions, input(ids, length, events), pattern, budget, final,
-            labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions)
+            labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions, references)
     }
 
     /** LiteRT 0.16 exposes counts after prefill. Estimate before calling it, reserving

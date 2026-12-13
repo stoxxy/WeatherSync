@@ -240,8 +240,8 @@ class ForecastPlannerTest {
             assertEquals(1, query.maxChoices)
             assertEquals((0..47).toList(), query.labels.values.toList())
             assertTrue(query.labels.keys.all { Regex("[A-Za-z0-9_-]+").matches(it) })
-            assertEquals(0, query.labels["P10_Snow_grains_12C_0000_id0"])
-            assertEquals(2, query.labels["P10_Overcast_12C_0200_id2"])
+            assertEquals(0, query.labels["Snow_grains_P10_12C_0000_id0"])
+            assertEquals(2, query.labels["Overcast_P10_12C_0200_id2"])
             assertTrue(query.prompt.contains("Snow grains"))
             assertTrue(query.prompt.contains("Overcast"))
             "2/1: The gentle breeze makes walking comfortable."
@@ -262,9 +262,9 @@ class ForecastPlannerTest {
                 }
                 val q = requests.single()
                 assertEquals((0..7).toList(), q.starts)
-                assertEquals(0, q.labels["08:00"])
-                assertEquals(4, q.labels["12:00"])
-                assertEquals(q.starts, q.labels.values.toList())
+                assertEquals(0, q.labels["Overcast_during_0800"])
+                assertEquals(4, q.labels["Moderate_snowfall_during_1200"])
+                assertEquals(q.starts, q.labels.values.distinct())
                 assertTrue(q.instructions.contains("Polish (polski)"))
                 assertTrue(q.prompt.contains("08:00-12:00 Overcast, 12:00-14:00 Moderate snowfall, 14:00-16:00 Overcast"))
                 assertTrue(q.prompt.endsWith(text))
@@ -292,7 +292,7 @@ class ForecastPlannerTest {
                            ids: List<Int> = rows.indices.toList()) =
             p.generate(listOf(ids), true, { now }) { q ->
                 assertTrue(q.hasTimeline)
-                q.parse("""{"choices":[{"start":"$clock","hours":1,"reason":"$reason","activity_relative_to_weather_event":"$relation","condition":"Moderate_snowfall"}]}""")
+                q.parse("""{"choices":[{"start":"Moderate_snowfall_${relation}_${clock.replace(":", "")}","hours":1,"reason":"$reason"}]}""")
             }
         val suggested = choose("11:00", "before")
         assertEquals(listOf(3), suggested.selectedIds)
@@ -313,10 +313,10 @@ class ForecastPlannerTest {
         val p = planner(rows, PlanConstraints(1, finishBy = start.plusHours(12)), "Finish photos before snowfall")
         val plan = p.generate(p.batches(), true, { now }) { q ->
             assertEquals(listOf(0, 1, 2, 3), q.starts)
-            assertFalse("12:00" in q.labels)
+            assertFalse(4 in q.labels.values)
             assertTrue(q.prompt.contains("12:00-13:00 Moderate snowfall"))
             assertTrue(q.prompt.contains("MON"))
-            q.parse("""{"choices":[{"start":"10:00","hours":1,"activity_relative_to_weather_event":"before","condition":"Moderate_snowfall","reason":"This leaves time before the snowfall."}]}""")
+            q.parse("""{"choices":[{"start":"Moderate_snowfall_before_1000","hours":1,"reason":"This leaves time before the snowfall."}]}""")
         }
         assertEquals(listOf(2), plan.selectedIds)
     }
@@ -326,7 +326,7 @@ class ForecastPlannerTest {
         val p = planner(rows, PlanConstraints(1), "Finish photos before snowfall")
         assertFailsWith<NoModelSuggestion> {
             p.generate(p.batches(), true, { now }) { q ->
-                q.parse("""{"choices":[{"start":"08:00","hours":1,"activity_relative_to_weather_event":"before","condition":"Moderate_snowfall","reason":"Finish safely before the forecast snowfall."}]}""")
+                q.parse("""{"choices":[{"start":"Moderate_snowfall_before_0800","hours":1,"reason":"Finish safely before the forecast snowfall."}]}""")
             }
         }
     }
@@ -335,7 +335,7 @@ class ForecastPlannerTest {
         val rows = List(4) { i -> row(i).copy(weatherCode = ForecastValue(if (i == 1) 45 else 3, "WMO")) }
         val p = planner(rows, PlanConstraints(1), "Take pictures after fog has lifted")
         val answer = p.generate(p.batches(), true, { now }) { q ->
-            q.parse("""{"choices":[{"start":"02:00","hours":1,"reason":"The fog has cleared for photography","activity_relative_to_weather_event":"after","condition":"Fog"}]}""")
+            q.parse("""{"choices":[{"start":"Fog_after_0200","hours":1,"reason":"The fog has cleared for photography"}]}""")
         }
         assertEquals(listOf(2), answer.selectedIds)
     }

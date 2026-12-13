@@ -17,20 +17,13 @@ class ModelResponseTest {
     }
 
     @Test fun onlyClosedJsonCanSupplyTheEndOfAnUnpunctuatedReason() {
-        val labels = mapOf("11:00" to 3)
-        val schema = Json.parseToJsonElement(planSchema(labels, 1, hasTimeline = true)).jsonObject
-        val choice = schema.getValue("properties").jsonObject.getValue("choices").jsonObject
-            .getValue("items").jsonObject
-        val field = "activity_relative_to_weather_event"
-        assertTrue(choice.getValue("required").jsonArray.contains(JsonPrimitive(field)))
-        assertEquals(listOf("before", "during", "after", "none"), choice.getValue("properties")
-            .jsonObject.getValue(field).jsonObject.getValue("enum").jsonArray.map { it.jsonPrimitive.content })
-        val raw = """{"choices":[{"start":"11:00","hours":1,"reason":"Ten czas pokrywa się z okresem opadania śniegu","$field":"during"}]}"""
-        assertEquals("3/1: Ten czas pokrywa się z okresem opadania śniegu.", planLines(raw, labels, true))
-        assertEquals("", planLines(raw.dropLast(1), labels, true))
-        assertEquals("", planLines(raw.replace("during", "maybe"), labels, true))
-        assertEquals("", planLines(raw.replace(field, "different_key"), labels, true))
-        assertTrue(planLines(raw.replace("śniegu", "śniegu,"), labels, true).endsWith(","))
+        val labels = mapOf("Moderate_snowfall_during_1200" to 4)
+        val raw = """{"choices":[{"start":"Moderate_snowfall_during_1200","hours":1,"reason":"Ten czas pokrywa się z okresem opadania śniegu"}]}"""
+        assertEquals("4/1: Ten czas pokrywa się z okresem opadania śniegu.", planLines(raw, labels))
+        assertEquals("", planLines(raw.dropLast(1), labels))
+        assertEquals("", planLines(raw.replace("during", "maybe"), labels))
+        assertEquals("", planLines(raw.replace("start", "different_key"), labels))
+        assertTrue(planLines(raw.replace("śniegu", "śniegu,"), labels).endsWith(","))
     }
 
     @Test fun limitsLabelsAndAcceptsOnlyMatchingStartsWithIntegerDurationsAndReasons() {
@@ -56,17 +49,18 @@ class ModelResponseTest {
     }
 
     @Test fun timelineCitationsComeFromTheEventSideOfTheBoundary() {
-        val labels = mapOf("11:00" to 3, "12:00" to 4, "13:00" to 5)
-        val facts = mapOf(3 to "Overcast", 4 to "Moderate_snowfall", 5 to "Overcast")
-        val response = """{"choices":[{"start":"11:00","hours":1,"activity_relative_to_weather_event":"before","condition":"Moderate_snowfall","reason":"The snow arrives after the photoshoot."}]}"""
-        fun parse(input: String) = planLines(input, labels, true, facts)
+        val key = "Moderate_snowfall_before_1100"
+        val labels = mapOf(key to 3, "Moderate_snowfall_during_1200" to 4)
+        val facts = mapOf(key to EventReference("before", 4))
+        val response = """{"choices":[{"start":"$key","hours":1,"reason":"The snow arrives after the photoshoot."}]}"""
+        fun parse(input: String) = planLines(input, labels, facts)
         assertTrue(parse(response).startsWith("3/1/before@4:"))
         assertEquals("", parse(response.replace("Moderate_snowfall", "Heavy_snowfall")))
         assertEquals("", parse(response.replace("Moderate_snowfall", "Overcast")))
         assertEquals("", parse(response.replace("before", "after")))
-        assertEquals("", parse(response.replace("11:00", "13:00")))
+        assertEquals("", parse(response.replace("1100", "1300")))
         assertEquals("", parse(response.replace("1,", "2147483647,")))
-        val schema = planSchema(labels, 1, 1, true, facts.values.distinct())
+        val schema = planSchema(labels, 1)
         assertTrue(schema.contains("Moderate_snowfall"))
         assertFalse(schema.contains("Heavy_snowfall"))
     }
