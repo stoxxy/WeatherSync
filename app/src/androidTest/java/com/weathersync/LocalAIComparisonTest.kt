@@ -80,8 +80,8 @@ class LocalAIComparisonTest {
         val answer = runBlocking {
             ai.plan(request, Forecast(rows, 2, "Wrocław, Poland"), true) { message ->
                 if (message.startsWith("Planner starts=")) calls++
-                if (message.startsWith("Planner raw JSON:")) generated += planReasons(message)
                 report(message)
+                if (message.startsWith("Planner raw JSON:")) generated += planReasons(message)
             }
         }.text
         InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
