@@ -25,6 +25,23 @@ class ModelResponseTest {
             planLines("""{"choices":[{"start":"10:00","hours":1,"reason":"A light breeze helps steady the camera."}]}""", labels))
     }
 
+    @Test fun onlyClosedJsonCanSupplyTheEndOfAnUnpunctuatedReason() {
+        val labels = mapOf("11:00" to 3)
+        val schema = Json.parseToJsonElement(planSchema(labels, 1, hasTimeline = true)).jsonObject
+        val choice = schema.getValue("properties").jsonObject.getValue("choices").jsonObject
+            .getValue("items").jsonObject
+        val field = "activity_relative_to_weather_event"
+        assertTrue(choice.getValue("required").jsonArray.contains(JsonPrimitive(field)))
+        assertEquals(listOf("before", "during", "after", "none"), choice.getValue("properties")
+            .jsonObject.getValue(field).jsonObject.getValue("enum").jsonArray.map { it.jsonPrimitive.content })
+        val raw = """{"choices":[{"start":"11:00","hours":1,"reason":"Ten czas pokrywa się z okresem opadania śniegu","$field":"during"}]}"""
+        assertEquals("3/1: Ten czas pokrywa się z okresem opadania śniegu.", planLines(raw, labels, true))
+        assertEquals("", planLines(raw.dropLast(1), labels, true))
+        assertEquals("", planLines(raw.replace("during", "maybe"), labels, true))
+        assertEquals("", planLines(raw.replace(field, "different_key"), labels, true))
+        assertTrue(planLines(raw.replace("śniegu", "śniegu,"), labels, true).endsWith(","))
+    }
+
     @Test fun limitsLabelsAndAcceptsOnlyMatchingStartsWithIntegerDurationsAndReasons() {
         val labels = mapOf("P25_Overcast_3C_1700_id2" to 2, "P43_Clouds_5C_2300_id8" to 8)
         val schema = Json.parseToJsonElement(planSchema(labels, 1)).jsonObject
