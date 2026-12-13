@@ -15,11 +15,20 @@ internal fun homeSchema(keys: List<String>): String {
     return """{"type":"object","properties":{$fields},"required":$required,"additionalProperties":false}"""
 }
 
-internal fun planSchema(starts: Map<String, Int>, hours: Int?, maxChoices: Int = 3): String {
+private val relations = listOf("before", "during", "after", "none")
+
+internal fun planSchema(
+    starts: Map<String, Int>, hours: Int?, maxChoices: Int = 3, hasTimeline: Boolean = false
+): String {
     require(maxChoices in 1..3)
     val labels = Json.encodeToString(starts.keys.toList())
     val duration = if (hours == null) """{"type":"integer"}""" else """{"type":"integer","enum":[$hours]}"""
-    return """{"type":"object","properties":{"choices":{"type":"array","maxItems":$maxChoices,"items":{"type":"object","properties":{"start":{"type":"string","enum":$labels},"hours":$duration,"reason":{"type":"string"}},"required":["start","hours","reason"],"additionalProperties":false}}},"required":["choices"],"additionalProperties":false}"""
+    // Ask which event the explanation refers to after the choice. This is
+    // part of the same model response and cannot introduce another start time.
+    val relation = if (hasTimeline)
+        ""","activity_relative_to_weather_event":{"type":"string","enum":${Json.encodeToString(relations)}}""" else ""
+    val required = if (hasTimeline) ",\"activity_relative_to_weather_event\"" else ""
+    return """{"type":"object","properties":{"choices":{"type":"array","maxItems":$maxChoices,"items":{"type":"object","properties":{"start":{"type":"string","enum":$labels},"hours":$duration,"reason":{"type":"string"}$relation},"required":["start","hours","reason"$required],"additionalProperties":false}}},"required":["choices"],"additionalProperties":false}"""
 }
 
 private fun response(raw: String) = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
@@ -36,7 +45,7 @@ internal fun homeLines(raw: String): String = response(raw)?.entries.orEmpty().m
     "$key: $action — $reason"
 }.joinToString("\n")
 
-internal fun planLines(raw: String, starts: Map<String, Int>): String {
+internal fun planLines(raw: String, starts: Map<String, Int>, hasTimeline: Boolean = false): String {
     val choices = response(raw)?.get("choices") as? JsonArray ?: return ""
     if (choices.isEmpty()) return "NONE"
     if (choices.size > 3) return ""
@@ -46,6 +55,14 @@ internal fun planLines(raw: String, starts: Map<String, Int>): String {
         val id = starts[label] ?: return@mapNotNull null
         val hours = (entry["hours"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return@mapNotNull null
         val reason = entry.prose("reason") ?: return@mapNotNull null
-        "$id/$hours: $reason"
+        val relation = if (hasTimeline) {
+            val value = entry.prose("activity_relative_to_weather_event") ?: return@mapNotNull null
+            if (value !in relations) return@mapNotNull null
+            if (value == "before" || value == "after") "/$value" else ""
+        } else ""
+        // Only a fully parsed JSON field has an explicit end. Do not repair
+        // incomplete JSON, bare text, dangling separators or numerical claims.
+        val end = if (reason.last().isLetter()) "." else ""
+        "$id/$hours$relation: $reason$end"
     }.joinToString("\n")
 }

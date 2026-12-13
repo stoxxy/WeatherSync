@@ -128,8 +128,8 @@ class ThesisPilotTest {
             val answer = store.withTextEngine { engine ->
                 planner.generate(listOf(ids), true, { now }) { q ->
                     check(q.final)
-                    val schema = planSchema(q.labels, q.fixedDuration, q.maxChoices)
-                    planLines(ai.ask(engine, q.instructions, q.prompt, q.outputTokens, schema), q.labels)
+                    val schema = q.schema()
+                    q.parse(ai.ask(engine, q.instructions, q.prompt, q.outputTokens, schema))
                 }
             }
             val selected = answer.selectedIds

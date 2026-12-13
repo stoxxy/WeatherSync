@@ -101,7 +101,7 @@ internal class PlannerConditions(window: List<SingleForecast>) {
     private val cold = known && weather.all { it.celsius < 10 }
     private val warm = known && weather.all { it.celsius >= 25 }
 
-    fun supports(reason: String): Boolean {
+    fun supports(reason: String, event: SingleForecast? = null): Boolean {
         val text = normalizedExplanation(reason)
         if (clearVisibility && obscured.containsMatchIn(text)) return false
         if (comparesRain.containsMatchIn(text)) return false
@@ -109,10 +109,17 @@ internal class PlannerConditions(window: List<SingleForecast>) {
         if (cold && hotWeather.containsMatchIn(text)) return false
         if (warm && coldWeather.containsMatchIn(text)) return false
         if (lowChance && weather.none { it.rain || it.icy || it.storm } && likelyRain.containsMatchIn(text)) return false
-        if (weather.none { it.code in setOf(65, 67, 82) || it.storm } && downpour.containsMatchIn(text)) return false
-        if (!foggy && fog.containsMatchIn(text)) return false
-        if (weather.none { it.snow } && snowfall.containsMatchIn(text)) return false
-        if (weather.none { it.storm } && storm.containsMatchIn(text)) return false
+        // Only event references may rely on a neighbouring row. Measurements
+        // such as wind, temperature and visibility still describe the window.
+        val boundary = event?.adviceWeather()
+        fun occurs(inWindow: Boolean, atBoundary: Boolean) =
+            if (event == null) inWindow else !inWindow && atBoundary
+        fun heavy(w: AdviceWeather) = w.code in setOf(65, 67, 82) || w.storm
+        if (downpour.containsMatchIn(text) && !occurs(weather.any(::heavy), boundary?.let(::heavy) == true)) return false
+        if (fog.containsMatchIn(text) && !occurs(foggy, boundary?.fog == true ||
+                event?.startSkyCode == 45 || event?.startSkyCode == 48)) return false
+        if (snowfall.containsMatchIn(text) && !occurs(weather.any { it.snow }, boundary?.snow == true)) return false
+        if (storm.containsMatchIn(text) && !occurs(weather.any { it.storm }, boundary?.storm == true)) return false
         if (lightWind && strongWind.containsMatchIn(text)) return false
         return true
     }

@@ -283,6 +283,39 @@ class ForecastPlannerTest {
         }
     }
 
+    @Test fun explanationMayReferToAConfirmedAdjacentEventButNotOneAcrossAGap() = runTest {
+        val rows = List(8) { i -> row(i + 8).copy(weatherCode = ForecastValue(if (i in 4..5) 73 else 3, "WMO")) }
+        val p = ForecastPlanner("Zdjęcia przed śniegiem", Forecast(rows, 1, "Wrocław, Poland"),
+            now, PlanConstraints(1), "pl")
+        val why = "Wybór tego czasu pozwala na wykonanie zdjęć przed rozpoczęciem opadów śniegu"
+        suspend fun choose(clock: String, relation: String, reason: String = why,
+                           ids: List<Int> = rows.indices.toList()) =
+            p.generate(listOf(ids), true, { now }) { q ->
+                assertTrue(q.hasTimeline)
+                q.parse("""{"choices":[{"start":"$clock","hours":1,"reason":"$reason","activity_relative_to_weather_event":"$relation"}]}""")
+            }
+        val suggested = choose("11:00", "before")
+        assertEquals(listOf(3), suggested.selectedIds)
+        assertTrue(suggested.text.endsWith("$why."))
+        assertFailsWith<NoModelSuggestion> { choose("11:00", "during") }
+        assertFailsWith<NoModelSuggestion> { choose("11:00", "none") }
+        assertFailsWith<NoModelSuggestion> { choose("12:00", "before") }
+        assertFailsWith<NoModelSuggestion> { choose("14:00", "before") }
+        assertFailsWith<NoModelSuggestion> { choose("14:00", "before", ids = listOf(0, 2, 4, 6)) }
+        assertFailsWith<NoModelSuggestion> { choose("11:00", "before", ids = listOf(1, 3, 5, 7)) }
+        assertFailsWith<NoModelSuggestion> { choose("11:00", "before", "Finish now before the thunderstorm") }
+        assertFailsWith<NoModelSuggestion> { choose("11:00", "before", "It will snow in 1 hour") }
+    }
+
+    @Test fun afterRequiresAnObservedChangeAtTheStartOfTheChosenHour() = runTest {
+        val rows = List(4) { i -> row(i).copy(weatherCode = ForecastValue(if (i == 1) 45 else 3, "WMO")) }
+        val p = planner(rows, PlanConstraints(1), "Take pictures after fog has lifted")
+        val answer = p.generate(p.batches(), true, { now }) { q ->
+            q.parse("""{"choices":[{"start":"02:00","hours":1,"reason":"The fog has cleared for photography","activity_relative_to_weather_event":"after"}]}""")
+        }
+        assertEquals(listOf(2), answer.selectedIds)
+    }
+
     @Test fun equalClockTimesOnDifferentDaysNeverShareALabel() = runTest {
         val rows = List(25) { i -> row(i).copy(weatherCode = ForecastValue(if (i == 12) 73 else 3, "WMO")) }
         val p = planner(rows, PlanConstraints(1), "Photos outdoors")
