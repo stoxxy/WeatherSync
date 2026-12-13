@@ -17,6 +17,9 @@ class ModelResponseTest {
     @Test fun limitsLabelsAndAcceptsOnlyMatchingStartsWithIntegerDurationsAndReasons() {
         val labels = mapOf("P25_Overcast_3C_1700_id2" to 2, "P43_Clouds_5C_2300_id8" to 8)
         val schema = Json.parseToJsonElement(planSchema(labels, 1)).jsonObject
+        val single = Json.parseToJsonElement(planSchema(labels, 1, 1)).jsonObject
+        assertEquals(1, single.getValue("properties").jsonObject.getValue("choices").jsonObject
+            .getValue("maxItems").jsonPrimitive.int)
         val properties = schema.getValue("properties").jsonObject.getValue("choices").jsonObject
             .getValue("items").jsonObject.getValue("properties").jsonObject
         assertEquals(labels.keys.toList(), properties.getValue("start").jsonObject

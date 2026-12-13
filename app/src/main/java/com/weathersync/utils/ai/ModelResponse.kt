@@ -15,10 +15,11 @@ internal fun homeSchema(keys: List<String>): String {
     return """{"type":"object","properties":{$fields},"required":$required,"additionalProperties":false}"""
 }
 
-internal fun planSchema(starts: Map<String, Int>, hours: Int?): String {
+internal fun planSchema(starts: Map<String, Int>, hours: Int?, maxChoices: Int = 3): String {
+    require(maxChoices in 1..3)
     val labels = Json.encodeToString(starts.keys.toList())
     val duration = if (hours == null) """{"type":"integer"}""" else """{"type":"integer","enum":[$hours]}"""
-    return """{"type":"object","properties":{"choices":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"start":{"type":"string","enum":$labels},"hours":$duration,"reason":{"type":"string"}},"required":["start","hours","reason"],"additionalProperties":false}}},"required":["choices"],"additionalProperties":false}"""
+    return """{"type":"object","properties":{"choices":{"type":"array","maxItems":$maxChoices,"items":{"type":"object","properties":{"start":{"type":"string","enum":$labels},"hours":$duration,"reason":{"type":"string"}},"required":["start","hours","reason"],"additionalProperties":false}}},"required":["choices"],"additionalProperties":false}"""
 }
 
 private fun response(raw: String) = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
