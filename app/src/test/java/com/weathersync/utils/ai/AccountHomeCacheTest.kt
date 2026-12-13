@@ -42,7 +42,14 @@ class AccountHomeCacheTest {
         first.saveObservation(changed)
         assertEquals(changed, first.getWeather())
         assertNull(first.getSuggestions())
+        first.saveSnapshot(weather, suggestions) // Earlier inference finishes too late.
+        assertEquals(changed, first.getWeather())
+        assertNull(first.getSuggestions())
         first.saveSnapshot(changed, suggestions)
+        assertEquals(suggestions, first.getSuggestions())
+        records["A"] = records.getValue("A").copy(suggestions = "{")
+        assertNull(first.getSuggestions())
+        assertEquals(changed, first.getWeather())
         assertNull(AccountHomeCache(dao, "B") { "B|pl|1|gemma3" }.getWeather())
         token = "A|en|2|gemma4"
         assertNull(first.getSuggestions())

@@ -12,9 +12,12 @@
     <string name="planner_snapshot_changed">The saved forecast changed or expired. Review the forecast source and try again.</string>
     <string name="planner_use_live">Get a new forecast for my current location</string>
     <string name="planner_saved_source">Saved forecast · %1$s</string>
-    <string name="planner_live_source">New forecast · %1$s</string>
+    <string name="planner_live_source">Forecast · %1$s</string>
     <string name="planner_quota_unavailable">Could not verify the plan limit. Check your connection and try again.</string>
     <string name="planner_retry_save">Retry saving this plan</string>
     <string name="planner_saving">Saving your plan…</string>
     <string name="planner_save_error">Could not confirm usage. Retry to keep this result without generating it again.</string>
+    <string name="planner_location_changed">Your location changed. Request a new forecast or explicitly select the saved one.</string>
+    <string name="planner_saved_basis">Based on the selected %1$d-day hourly forecast.</string>
+    <string name="planner_retry_expired">The pending plan has expired. Find new times using a recent forecast.</string>
 </resources>

@@ -9,7 +9,6 @@ import com.weathersync.utils.weather.weatherCodeToDescription
 import java.util.Locale
 
 private val explanationWords = Regex("\\p{L}[\\p{L}\\p{M}'’\\-]*")
-private val explanationCjk = Regex("[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}]")
 private val explanationSeparators = Regex("[^\\p{L}\\p{N}]+")
 private val forecastLabels = (0..99).map { normalizedExplanation(weatherCodeToDescription(it)) }.toSet()
 private val explanationInstructions = setOf(
@@ -18,7 +17,7 @@ private val explanationInstructions = setOf(
     "short explanation in the request language"
 )
 
-private fun normalizedExplanation(text: String): String =
+internal fun normalizedExplanation(text: String): String =
     explanationSeparators.replace(text.lowercase(Locale.ROOT), " ").trim()
 
 // This rejects incomplete output and metadata echoes. The model still has to explain
@@ -26,11 +25,11 @@ private fun normalizedExplanation(text: String): String =
 internal fun isCompletePlannerExplanation(reason: String, activity: String): Boolean {
     val sentence = reason.trim().trimEnd('"', '\'', '”', '»')
     if ('\n' in sentence || sentence.any(Char::isDigit)) return false
-    if (sentence.lastOrNull() !in setOf('.', '!', '?', '。', '！', '？')) return false
+    if (sentence.lastOrNull() !in setOf('.', '!', '?', '。', '！', '？', '؟', '।')) return false
     val normalized = normalizedExplanation(sentence)
     if (normalized == normalizedExplanation(activity) || normalized in forecastLabels ||
         normalized in explanationInstructions) return false
-    return explanationWords.findAll(sentence).count() >= 4 || explanationCjk.findAll(sentence).count() >= 12
+    return explanationWords.findAll(sentence).count() >= 4 || (sentence.count(Char::isLetter) >= 12 && sentence.count(Char::isWhitespace) <= 2)
 }
 
 internal fun SingleForecast.adviceWeather(): AdviceWeather? {
@@ -94,7 +93,8 @@ private val coldWeather = Regex(
 internal class PlannerConditions(window: List<SingleForecast>) {
     private val weather = window.mapNotNull { it.adviceWeather() }
     private val known = weather.size == window.size
-    private val foggy = weather.any { it.fog }
+    private val foggy = weather.any { it.fog } ||
+        window.any { it.startSkyCode == 45 || it.startSkyCode == 48 }
     private val clearVisibility = !foggy && window.all { (it.visibilityMetres() ?: 0.0) >= 10_000 }
     private val lowChance = window.all { (it.precipProb.value as Number).toDouble() < 50.0 }
     private val lightWind = known && weather.all { it.windKmh < 20.0 }
@@ -144,30 +144,4 @@ internal class PlannerConditions(window: List<SingleForecast>) {
         if (lightWind && strongWind.containsMatchIn(text)) return false
         return true
     }
-}
-
-internal suspend fun explainSelectedForecastHours(
-    selected: List<Int>,
-    activity: String,
-    supported: (id: Int, reason: String) -> Boolean = { _, _ -> true },
-    explain: suspend (id: Int, repairing: Boolean) -> String
-): List<ExplainedHour> {
-    val used = mutableSetOf<String>()
-    var repaired = false
-    val accepted = selected.distinct().mapNotNull { id ->
-        fun valid(text: String) = isCompletePlannerExplanation(text, activity) &&
-            normalizedExplanation(text) !in used && supported(id, text)
-
-        var reason = explain(id, false).trim()
-        if (!valid(reason)) {
-            if (repaired) return@mapNotNull null
-            repaired = true
-            reason = explain(id, true).trim()
-            if (!valid(reason)) return@mapNotNull null
-        }
-        used += normalizedExplanation(reason)
-        ExplainedHour(id, reason)
-    }
-    require(accepted.isNotEmpty()) { "No complete, supported planner explanation after repair" }
-    return accepted
 }

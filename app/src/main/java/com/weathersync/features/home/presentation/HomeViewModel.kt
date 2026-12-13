@@ -56,7 +56,7 @@ class HomeViewModel(
         .map { it?.not() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 
-    private val _uiEvent = MutableSharedFlow<HomeUIEvent>()
+    private val _uiEvent = MutableSharedFlow<HomeUIEvent>(extraBufferCapacity = 1)
     val uiEvent = _uiEvent.asSharedFlow()
 
     fun handleIntent(homeIntent: HomeIntent) {

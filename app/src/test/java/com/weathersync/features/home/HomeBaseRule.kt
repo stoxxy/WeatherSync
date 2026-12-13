@@ -1,6 +1,7 @@
 package com.weathersync.features.home
 
 import android.Manifest
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.firebase.Timestamp
@@ -50,6 +51,8 @@ import io.ktor.http.HttpStatusCode
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.unmockkAll
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -74,7 +77,27 @@ class HomeBaseRule: TestWatcher() {
     val exception = TestException("exception")
     lateinit var analyticsManager: AnalyticsManager
     lateinit var viewModel: HomeViewModel
-    fun advance(testScope: TestScope) = repeat(99999999) { testScope.advanceUntilIdle() }
+    private lateinit var observers: Set<Job>
+
+    // Room, DataStore and Ktor can resume work from outside the virtual scheduler.
+    // Wait for this request and its side effects, excluding permanent stateIn observers.
+    fun advance(testScope: TestScope, waitForAds: Boolean = false) {
+        val scope = checkNotNull(viewModel.viewModelScope.coroutineContext[Job])
+        advanceUntil(testScope) {
+            scope.children.none { it !in observers && !it.isCompleted } &&
+                (!waitForAds || viewModel.showBannerAds.value != null)
+        }
+    }
+
+    fun advanceUntil(testScope: TestScope, done: () -> Boolean) {
+        repeat(2_500) {
+            testScope.advanceUntilIdle()
+            if (done()) return
+            Thread.sleep(2)
+        }
+        error("Timed out waiting for Home. Fetch ${viewModel.uiState.value.currentWeatherFetchResult}, " +
+            "generation ${viewModel.uiState.value.suggestionsGenerationResult}")
+    }
 
     lateinit var weatherUpdater: WeatherUpdater
     private lateinit var currentWeatherRepository: CurrentWeatherRepository
@@ -94,6 +117,7 @@ class HomeBaseRule: TestWatcher() {
     }
 
     fun setupViewModel(locale: Locale = Locale.US) {
+        if (::viewModel.isInitialized) viewModel.viewModelScope.cancel()
         viewModel = HomeViewModel(
             weatherUpdater = weatherUpdater,
             homeRepository = homeRepository,
@@ -104,6 +128,7 @@ class HomeBaseRule: TestWatcher() {
             ),
             subscriptionInfoDatastore = subscriptionInfoDatastore
         )
+        observers = checkNotNull(viewModel.viewModelScope.coroutineContext[Job]).children.toSet()
     }
 
     fun setupWeatherRepository(
@@ -209,6 +234,8 @@ class HomeBaseRule: TestWatcher() {
     }
 
     override fun finished(description: Description?) {
+        if (::viewModel.isInitialized) viewModel.viewModelScope.cancel()
+        testDispatcher.scheduler.advanceUntilIdle()
         currentWeatherLocalDB.close()
     }
     val testSuggestions = Suggestions(

@@ -66,6 +66,7 @@ fun PlanYourActivityComposable(
     constraintInput: PlanConstraintInput? = null,
     canCancel: Boolean = false,
     retrySave: Boolean = false,
+    useSaved: Boolean = false,
     liveSource: String? = null,
     onIntent: (ActivityPlanningIntent) -> Unit
 ) {
@@ -154,7 +155,7 @@ fun PlanYourActivityComposable(
                         fontSize = 15.sp
                     ))
             }
-            if (forecastDays != null) RecommendationsWarning(forecastDays = forecastDays)
+            if (forecastDays != null) RecommendationsWarning(forecastDays, useSaved)
         } else {
             Text(text = stringResource(if (retrySave) R.string.planner_saving else R.string.planning_activities))
             Spacer(modifier = Modifier.height(12.dp))
@@ -218,7 +219,7 @@ private fun PlanConstraintFields(
 }
 
 @Composable
-fun RecommendationsWarning(forecastDays: Int) {
+fun RecommendationsWarning(forecastDays: Int, useSaved: Boolean = false) {
     Column(
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -233,7 +234,7 @@ fun RecommendationsWarning(forecastDays: Int) {
                 tint = MaterialTheme.colorScheme.outline,
                 modifier = Modifier.size(15.dp),
                 contentDescription = infoIcon.name)
-            Text(text = stringResource(id = R.string.based_on_forecast, forecastDays),
+            Text(text = stringResource(if (useSaved) R.string.planner_saved_basis else R.string.based_on_forecast, forecastDays),
                 style = TextStyle(
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onBackground.copy(0.5f)

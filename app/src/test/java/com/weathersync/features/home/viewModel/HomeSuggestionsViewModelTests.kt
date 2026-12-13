@@ -243,12 +243,16 @@ class HomeSuggestionsViewModelTests {
             pending.await()
         }
         homeBaseRule.viewModel.handleIntent(HomeIntent.RefreshCurrentWeather)
-        homeBaseRule.advance(this)
+        homeBaseRule.advanceUntil(this) {
+            homeBaseRule.viewModel.uiState.value.suggestionsGenerationResult == CustomResult.InProgress
+        }
 
         assertEquals(CustomResult.InProgress, homeBaseRule.viewModel.uiState.value.currentWeatherRefreshResult)
         assertEquals(CustomResult.InProgress, homeBaseRule.viewModel.uiState.value.suggestionsGenerationResult)
         homeBaseRule.viewModel.handleIntent(HomeIntent.RefreshCurrentWeather)
-        homeBaseRule.advance(this)
+        homeBaseRule.advanceUntil(this) {
+            homeBaseRule.viewModel.uiState.value.suggestionsGenerationResult == CustomResult.InProgress
+        }
 
         coVerify(exactly = 1) { homeBaseRule.homeRepository.generateSuggestions(any(), any(), any(), true) }
         coVerify(exactly = 0) { homeBaseRule.homeRepository.recordTimestamp() }
