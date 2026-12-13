@@ -118,7 +118,13 @@ class ForecastPlannerTest {
         assertEquals((0..46).toList(), p.batches().single())
         p.generate(p.batches(), true, { now }) {
             assertTrue(it.final)
-            assertTrue(it.prompt.contains("47: 4.7"))
+            val values = it.prompt.substringBefore("Allowed starts:").lines().filter { line -> line.firstOrNull()?.isDigit() == true }
+            val expected = (0..47).chunked(8).map { group ->
+                "${group.first()}-${group.last()}: " + group.joinToString(",") { id ->
+                    (id / 10.0).toString().removeSuffix(".0")
+                }
+            }
+            assertEquals(expected, values)
             assertTrue(it.prompt.contains("wind km/h=8"))
             "0/2: $reason"
         }
@@ -135,12 +141,13 @@ class ForecastPlannerTest {
             if (seen < batches.size) {
                 val last = batches[seen++].last()
                 val value = ((last + 1) / 10.0).toString().removeSuffix(".0")
-                val expected = if (query.starts.size + 1 >= 4) {
+                val finalRow = query.prompt.substringBefore("Allowed starts:").trimEnd().substringAfterLast('\n')
+                if (query.starts.size + 1 >= 4) {
                     assertTrue(query.prompt.contains("wind km/h=8"))
                     assertTrue(query.prompt.contains("condition=Overcast"))
-                    value
-                } else "12,$value,8,10,Overcast,60,10000,1010"
-                assertTrue(query.prompt.lines().contains("${last + 1}: $expected"))
+                    assertEquals(last + 1, finalRow.substringBefore(": ").substringAfterLast('-').toInt())
+                    assertEquals(value, finalRow.substringAfter(": ").substringAfterLast(','))
+                } else assertEquals("${last + 1}: 12,$value,8,10,Overcast,60,10000,1010", finalRow)
                 assertEquals(last, query.starts.last())
             }
             val id = query.starts.first()
