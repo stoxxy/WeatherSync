@@ -183,7 +183,18 @@ internal class ForecastPlanner(
         }
     }
 
-    private fun table(ids: List<Int>, length: Int, describeProfiles: Boolean): String {
+    private fun daytime(id: Int) = times[id].hour in 7..20
+
+    private fun periodKey(id: Int): String {
+        val period = if (daytime(id)) "Daytime" else "Nighttime"
+        val profile = profiles[id]
+        val chance = profile[3].replace('.', 'p')
+        val sky = profile[4].replace(labelSeparator, "_").trim('_')
+        val temp = profile[0].replace('.', 'p') + rows[id].temp.unit.last()
+        return "${period}_${chance}pct_${sky}_$temp"
+    }
+
+    private fun table(ids: List<Int>, length: Int, describeProfiles: Boolean, periodFirst: Boolean): String {
         val included = includedHours(ids, length)
         val byProfile = included.groupBy { profiles[it] }
         val unit = rows.first()
@@ -213,7 +224,7 @@ internal class ForecastPlanner(
             }
             // With a few recurring profiles the row-index lists can dwarf the
             // weather values. Keep each measurement adjacent to its meaning.
-            if (describeProfiles && byProfile.size in 2..3 && included.size > byProfile.size) {
+            if (periodFirst || (describeProfiles && byProfile.size in 2..3 && included.size > byProfile.size)) {
                 for ((profile, occurrences) in byProfile) {
                     append("\n").append(profile[4]).append(": ")
                     append(profile[3]).append("% precipitation chance, ")
@@ -221,7 +232,13 @@ internal class ForecastPlanner(
                     append(", wind ").append(profile[2]).append(" ").append(unit.windSpeed.unit)
                     append(", humidity ").append(profile[5]).append("%, visibility ").append(profile[6]).append(unit.visibility.unit)
                     append(", pressure ").append(profile[7]).append(unit.pressure.unit)
-                    append(". IDs ").append(ranges(occurrences))
+                    if (periodFirst) {
+                        // Show the exact legal key prefixes beside the measurements.
+                        // Both periods are available. No condition is ranked here.
+                        for ((prefix, group) in occurrences.groupBy(::periodKey)) {
+                            append("\n  ").append(prefix).append(" IDs ").append(ranges(group))
+                        }
+                    } else append(". IDs ").append(ranges(occurrences))
                 }
                 append("\n")
             } else {
@@ -242,21 +259,21 @@ internal class ForecastPlanner(
                 }
             }
             append("Allowed starts: ").append(ranges(ids))
-            val daytime = ids.filter { times[it].hour in 7..20 }
-            if (daytime.isNotEmpty() && daytime.size != ids.size) {
-                append("\n07:00 to 20:00 start IDs: ").append(ranges(daytime))
+            val daytimeIds = ids.filter(::daytime)
+            if (!periodFirst && daytimeIds.isNotEmpty() && daytimeIds.size != ids.size) {
+                append("\n07:00 to 20:00 start IDs: ").append(ranges(daytimeIds))
             }
         }
     }
 
-    private fun input(ids: List<Int>, length: Int, events: String, compact: Boolean): String = buildString {
+    private fun input(ids: List<Int>, length: Int, events: String, compact: Boolean, periodFirst: Boolean): String = buildString {
         append("Now $now. Place: $place. ")
         if (compact) append("Activity: $request\n")
         if (fixedHours != null || length > 1) append("Duration: $length h. ")
         else append("Infer whole hours from the activity, default 1. ")
         limits.windBelowKmh?.let { append("Wind strictly below $it km/h throughout. ") }
         limits.feelsAboveC?.let { append("Feels strictly above $it °C throughout. ") }
-        append('\n').append(table(ids, length, describeProfiles = !compact && events.isEmpty()))
+        append('\n').append(table(ids, length, describeProfiles = !compact && events.isEmpty(), periodFirst = periodFirst))
         if (events.isNotEmpty()) {
             append(events)
             append("\nStart times: ").append(ids.joinToString(", ") { times[it].toLocalTime().toString() })
@@ -285,7 +302,14 @@ internal class ForecastPlanner(
         // Beyond the short forecast horizon use a compact table with the goal
         // before the long date index. Only the presentation changes, never the rows.
         val compact = events.isEmpty() && ids.size > 2 * 24
-        val mixedTimes = ids.any { times[it].hour in 7..20 } && ids.any { times[it].hour !in 7..20 }
+        val mixedTimes = ids.any(::daytime) && !ids.all(::daytime)
+        // When weather alone cannot distinguish the two time bands, present
+        // the time band as the first choice in the same constrained response.
+        // Multi-hour starts need the full sequence instead of one profile.
+        val periodFirst = final && length == 1 && !compact && events.isEmpty() && mixedTimes &&
+            ids.groupBy { profiles[it] }.let { groups ->
+                groups.size <= 3 && groups.values.any { it.any(::daytime) && !it.all(::daytime) }
+            }
         val references = mutableMapOf<String, EventReference>()
         if (final) for (id in ids) {
             val clock = times[id].toLocalTime().format(keyTime)
@@ -311,6 +335,8 @@ internal class ForecastPlanner(
                         at += direction
                     }
                 }
+            } else if (periodFirst) {
+                labels["${periodKey(id)}_${clock}_id$id"] = id
             } else {
                 // Emit the observed condition first. Its continuation in the JSON grammar
                 // contains only times at which that condition actually occurs.
@@ -320,7 +346,7 @@ internal class ForecastPlanner(
                 // four-digit time. The bands are civil hours, not sunrise estimates.
                 val band = when {
                     !mixedTimes -> ""
-                    times[id].hour in 7..20 -> "daytime_"
+                    daytime(id) -> "daytime_"
                     else -> "nighttime_"
                 }
                 labels["${sky}_P${chance}_${temp}_$band${clock}_id$id"] = id
@@ -336,6 +362,11 @@ internal class ForecastPlanner(
                 "event_before_HHmm to finish before it starts, event_after_HHmm to start after it ends. " +
                 "Hours is duration. Write one sentence in $outputLanguage explaining how this fits the request. " +
                 "Omit intensity, times and numbers. Empty choices if unsuitable."
+            periodFirst ->
+                "Select one listed start. Begin with Nighttime for night requests, otherwise Daytime (07:00 to 20:00). " +
+                "Match any specific weather request. Otherwise choose the lowest precipitation percentage in that period. " +
+                "Hours is duration. Explain the practical benefit of the chosen conditions in one sentence in $outputLanguage. " +
+                "Omit numbers and times. Empty choices if unsuitable."
             compact -> goal + "Start with the matching sky condition, P (precipitation %), temperature, HHmm, id. " +
                 "Hours is duration. Explain how the selected weather helps in one sentence in $outputLanguage. " +
                 "Preserve uncertainty. Omit amounts, times and numbers. Empty choices if unsuitable."
@@ -350,7 +381,7 @@ internal class ForecastPlanner(
             events.isEmpty() -> 112
             else -> 136
         }
-        return PlanQuery(ids, instructions, input(ids, length, events, compact), pattern, budget, final,
+        return PlanQuery(ids, instructions, input(ids, length, events, compact, periodFirst), pattern, budget, final,
             labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions, references)
     }
 
