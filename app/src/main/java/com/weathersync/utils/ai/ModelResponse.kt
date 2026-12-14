@@ -16,7 +16,7 @@ internal fun planSchema(starts: Map<String, Int>, hours: Int?, maxChoices: Int =
     val labels = Json.encodeToString(starts.keys.toList())
     val allowedHours = hours?.toString() ?: (1..168).joinToString(",")
     val duration = """{"type":"integer","enum":[$allowedHours]}"""
-    return """{"type":"object","properties":{"choices":{"type":"array","maxItems":1,"items":{"type":"object","properties":{"start":{"type":"string","enum":$labels},"hours":$duration,"reason":{"type":"string"}},"required":["start","hours","reason"],"additionalProperties":false}}},"required":["choices"],"additionalProperties":false}"""
+    return """{"type":"object","properties":{"choices":{"type":"array","maxItems":1,"items":{"type":"object","properties":{"start":{"type":"string","enum":$labels},"hours":$duration,"weather_benefit":{"type":"string"}},"required":["start","hours","weather_benefit"],"additionalProperties":false}}},"required":["choices"],"additionalProperties":false}"""
 }
 
 private fun response(raw: String) = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
@@ -29,12 +29,12 @@ internal fun planLines(
     val choices = response(raw)?.get("choices") as? JsonArray ?: return ""
     if (choices.isEmpty()) return "NONE"
     val entry = choices.singleOrNull() as? JsonObject ?: return ""
-    if (entry.keys != setOf("start", "hours", "reason")) return ""
+    if (entry.keys != setOf("start", "hours", "weather_benefit")) return ""
     val label = (entry["start"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return ""
     val id = starts[label] ?: return ""
     val hours = (entry["hours"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return ""
     if (hours !in 1..168) return ""
-    val reason = entry.prose("reason") ?: return ""
+    val reason = entry.prose("weather_benefit") ?: return ""
     val ref = events[label]
     val relation = if (ref == null) "" else "/${ref.relation}@${ref.row}"
     val end = if (reason.last().isLetter()) "." else ""

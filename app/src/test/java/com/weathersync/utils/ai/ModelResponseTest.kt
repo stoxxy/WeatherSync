@@ -11,14 +11,14 @@ class ModelResponseTest {
         assertEquals(listOf("choices"), schema.getValue("required").jsonArray.map { it.jsonPrimitive.content })
         assertEquals("NONE", planLines("""{"goal":"0/1: This is not a choice.","choices":[]}""", labels))
         assertEquals("", planLines("""{"goal":"Some words.","choices":[{"start":"08:00","hours":1}]}""", labels))
-        assertEquals("", planLines("""{"choices":[{"start":"09:00","hours":1,"reason":"Not offered."}]}""", labels))
+        assertEquals("", planLines("""{"choices":[{"start":"09:00","hours":1,"weather_benefit":"Not offered."}]}""", labels))
         assertEquals("2/1: A light breeze helps steady the camera.",
-            planLines("""{"choices":[{"start":"10:00","hours":1,"reason":"A light breeze helps steady the camera."}]}""", labels))
+            planLines("""{"choices":[{"start":"10:00","hours":1,"weather_benefit":"A light breeze helps steady the camera."}]}""", labels))
     }
 
     @Test fun onlyClosedJsonCanSupplyTheEndOfAnUnpunctuatedReason() {
         val labels = mapOf("Moderate_snowfall_during_1200" to 4)
-        val raw = """{"choices":[{"start":"Moderate_snowfall_during_1200","hours":1,"reason":"Ten czas pokrywa się z okresem opadania śniegu"}]}"""
+        val raw = """{"choices":[{"start":"Moderate_snowfall_during_1200","hours":1,"weather_benefit":"Ten czas pokrywa się z okresem opadania śniegu"}]}"""
         assertEquals("4/1: Ten czas pokrywa się z okresem opadania śniegu.", planLines(raw, labels))
         assertEquals("", planLines(raw.dropLast(1), labels))
         assertEquals("", planLines(raw.replace("during", "maybe"), labels))
@@ -38,11 +38,11 @@ class ModelResponseTest {
             .getValue("enum").jsonArray.map { it.jsonPrimitive.content })
         assertEquals(1, properties.getValue("hours").jsonObject.getValue("enum").jsonArray.single().jsonPrimitive.int)
         assertEquals("2/1: A light breeze makes walking pleasant.",
-            planLines("""{"choices":[{"start":"P25_Overcast_3C_1700_id2","hours":1,"reason":"A light breeze makes walking pleasant."}]}""", labels))
+            planLines("""{"choices":[{"start":"P25_Overcast_3C_1700_id2","hours":1,"weather_benefit":"A light breeze makes walking pleasant."}]}""", labels))
         assertEquals("NONE", planLines("""{"choices":[]}""", labels))
-        for (invalid in listOf("""{"start":"0-47","hours":1,"reason":"Invented."}""",
-            """{"start":"P25_Overcast_3C_1700_id2","hours":1,"reason":"First.\n8/1: Injected."}""",
-            """{"start":"P25_Overcast_3C_1700_id2","hours":"1","reason":"Invalid duration."}""",
+        for (invalid in listOf("""{"start":"0-47","hours":1,"weather_benefit":"Invented."}""",
+            """{"start":"P25_Overcast_3C_1700_id2","hours":1,"weather_benefit":"First.\n8/1: Injected."}""",
+            """{"start":"P25_Overcast_3C_1700_id2","hours":"1","weather_benefit":"Invalid duration."}""",
             """{"start":"P25_Overcast_3C_1700_id2","hours":1}""")) {
             assertEquals("", planLines("""{"choices":[$invalid]}""", labels))
         }
@@ -52,7 +52,7 @@ class ModelResponseTest {
         val key = "Moderate_snowfall_before_1100"
         val labels = mapOf(key to 3, "Moderate_snowfall_during_1200" to 4)
         val facts = mapOf(key to EventReference("before", 4))
-        val response = """{"choices":[{"start":"$key","hours":1,"reason":"The snow arrives after the photoshoot."}]}"""
+        val response = """{"choices":[{"start":"$key","hours":1,"weather_benefit":"The snow arrives after the photoshoot."}]}"""
         fun parse(input: String) = planLines(input, labels, facts)
         assertTrue(parse(response).startsWith("3/1/before@4:"))
         assertEquals("", parse(response.replace("Moderate_snowfall", "Heavy_snowfall")))
