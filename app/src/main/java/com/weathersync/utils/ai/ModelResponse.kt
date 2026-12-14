@@ -23,19 +23,12 @@ internal fun planSchema(
     val reason = """{"type":"string"}"""
     // Read the user's intent before generating a weather key. The requested
     // duration belongs to the whole request, even when no start is returned.
-    val choice = when {
-        classifyDuration ->
-            """{"type":"object","properties":{"start":$start,"weather_benefit":$reason},"required":["start","weather_benefit"],"additionalProperties":false}"""
-        hours == null -> {
-            // With the full forecast in one context the model can infer an
-            // exact duration. Decode it before it sees its own selected ID.
-            val inferred = """{"type":"integer","enum":[${(1..168).joinToString(",")}]}"""
-            """{"type":"object","properties":{"hours":$inferred,"start":$start,"weather_benefit":$reason},"required":["hours","start","weather_benefit"],"additionalProperties":false}"""
-        }
-        else -> {
-            val fixed = """{"type":"integer","enum":[$hours]}"""
-            """{"type":"object","properties":{"start":$start,"hours":$fixed,"weather_benefit":$reason},"required":["start","hours","weather_benefit"],"additionalProperties":false}"""
-        }
+    val choice = if (classifyDuration) {
+        """{"type":"object","properties":{"start":$start,"weather_benefit":$reason},"required":["start","weather_benefit"],"additionalProperties":false}"""
+    } else {
+        val allowedHours = hours?.toString() ?: (1..168).joinToString(",")
+        val duration = """{"type":"integer","enum":[$allowedHours]}"""
+        """{"type":"object","properties":{"start":$start,"hours":$duration,"weather_benefit":$reason},"required":["start","hours","weather_benefit"],"additionalProperties":false}"""
     }
     val choices = """{"type":"array","maxItems":1,"items":$choice}"""
     if (!classifyDuration) {
