@@ -79,6 +79,7 @@ check_location() {
     grep -Fxq 'OK (1 test)' "$output"
 }
 
+if [[ "${1:-}" != study ]]; then
 "${adb[@]}" shell cmd location set-location-enabled false
 check_location reportsDisabledSystemLocation
 "${adb[@]}" shell cmd location set-location-enabled true
@@ -89,6 +90,7 @@ latitude=50.0647
 longitude=19.9450
 "${adb[@]}" emu geo fix "$longitude" "$latitude"
 check_location readsAndroidLocationWithApproximatePermission -e expectedLatitude "$latitude" -e expectedLongitude "$longitude"
+fi
 
 check_model_case() {
     local model_name=$1
@@ -151,6 +153,37 @@ replay_model() {
     device_sha=$("${adb[@]}" shell run-as com.weathersync.planner sha256sum no_backup/planner.litertlm | awk '{print $1}')
     [[ "$device_sha" == "$expected_sha" ]] || return 2
     rm "$model" || return 2
+
+    if [[ "$suite" == study ]]; then
+        local output="$replay_dir/instrumentation.txt" status=0
+        local report="study-${GITHUB_SHA}-$shard.jsonl"
+        "${adb[@]}" logcat -c || return 2
+        "${adb[@]}" logcat -s WeatherSyncStudy:I WeatherSyncAI:I '*:S' > "$replay_dir/timing.txt" &
+        local logging_pid=$!
+        timeout --signal=TERM --kill-after=15s 1150s "${adb[@]}" shell am instrument -w \
+            -e study "$GITHUB_SHA" -e shard "$shard" -e shards 6 -e repeats 2 \
+            -e class 'com.weathersync.PlannerStudyTest#replay' \
+            com.weathersync.planner.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$output" || status=$?
+        sleep 1
+        kill "$logging_pid" || true
+        wait "$logging_pid" || true
+        "${adb[@]}" exec-out run-as com.weathersync.planner cat "no_backup/$report" > "$replay_dir/$report" || return 2
+        (( status == 0 )) && grep -Fxq 'OK (1 test)' "$output" || return 2
+        python3 - "$replay_dir/$report" "$shard" <<'STUDY' || return 2
+import hashlib, json, os, pathlib, sys
+fixture = pathlib.Path('app/src/androidTest/assets/planner-study.json').read_bytes()
+ids = [r['id'] for r in json.loads(fixture)][int(sys.argv[2])::6]
+rows = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
+assert rows[0]['fixture_sha256'] == hashlib.sha256(fixture).hexdigest()
+assert rows[0]['app_revision'] == os.environ['GITHUB_SHA']
+for kind in ['start', 'result']:
+    assert sorted((r['id'],r['repeat']) for r in rows if r['kind']==kind) == sorted((i,n) for i in ids for n in (1,2))
+for r in rows:
+    if r['kind']=='result':
+        print(r['id'], r['repeat'], r['status'], r['elapsed_ms'], r.get('selected_ids'))
+STUDY
+        return 0
+    fi
 
     check_model_case "$model_name" replayWalkingExplanationsOnCpu plannerAdviceReplay || planner_status=$?
     "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
@@ -221,8 +254,10 @@ PYTHON
 # Gemma 4 uses the official LiteRT community export. SHA-256 pins both test fixtures.
 failed=0
 suite=${1:-all}
-[[ "$suite" == baseline || "$suite" == device || "$suite" == all ]] || exit 2
-if [[ "$suite" != device ]]; then
+shard=${2:-0}
+[[ "$suite" != study || "$shard" =~ ^[0-5]$ ]] || exit 2
+[[ "$suite" == study || "$suite" == baseline || "$suite" == device || "$suite" == all ]] || exit 2
+if [[ "$suite" != device && "$suite" != study ]]; then
     baseline_status=0
     replay_model gemma-3-1b-it \
         'https://huggingface.co/cuesetac/gemma-3-1b-it-litertlm/resolve/main/Gemma3-1B-IT_multi-prefill-seq_q4_ekv4096.litertlm' \
