@@ -44,7 +44,6 @@
     <string name="ap_model_missing">Najpierw zaimportuj model lokalny.</string>
     <string name="ap_memory">Za mało pamięci. Zamknij inne aplikacje lub użyj mniejszego modelu.</string>
     <string name="ap_runtime">Nie udało się uruchomić modelu na tym urządzeniu.</string>
-    <string name="ap_invalid">Opisz aktywność, którą chcesz zaplanować.</string>
     <string name="ap_confirm">W sekcji czasu i warunków podaj czas trwania w pełnych godzinach.</string>
     <string name="ap_none">W tej prognozie nie ma pełnego przedziału spełniającego podane warunki.</string>
     <string name="ap_detailed">Prognoza jest zbyt szczegółowa dla modelu. Wybierz krótszy zakres czasu.</string>

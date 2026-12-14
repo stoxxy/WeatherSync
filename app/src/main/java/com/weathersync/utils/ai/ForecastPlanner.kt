@@ -17,7 +17,6 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal class InvalidPlannerActivity : IllegalArgumentException()
 internal class ConfirmPlanDuration : IllegalArgumentException()
 internal class NoForecastWindow : IllegalArgumentException()
 internal class ForecastTooDetailed : IllegalArgumentException()
@@ -39,13 +38,6 @@ internal data class PlanQuery(
 ) {
     fun schema() = planSchema(labels, fixedDuration, maxChoices)
     fun parse(json: String) = planLines(json, labels, events)
-
-    fun selectedWindow(raw: String): String {
-        if (raw == "INVALID" || raw == "NONE") return raw
-        val id = labels[raw.substringBefore('/')] ?: return ""
-        val duration = raw.substringAfter('/', "").toIntOrNull() ?: return ""
-        return "$id/$duration"
-    }
 }
 
 private fun ForecastValue.number() = (value as Number).toDouble().toString().removeSuffix(".0")
@@ -285,11 +277,12 @@ internal class ForecastPlanner(
         }
     }
 
-    private fun input(ids: List<Int>, length: Int, events: String, compact: Boolean, keys: Map<Int, String>): String = buildString {
+    private fun input(ids: List<Int>, length: Int, events: String, compact: Boolean, keys: Map<Int, String>, final: Boolean): String = buildString {
         append("Now $now. Place: $place. ")
         if (compact) append("Activity: $request\n")
         if (fixedHours != null || length > 1) append("Duration: $length h. ")
-        else append("Infer whole hours from the activity, default 1. ")
+        else if (final) append("Infer whole hours from the activity, default 1. ")
+        else append("Compare hourly starts. ")
         limits.windBelowKmh?.let { append("Wind strictly below $it km/h throughout. ") }
         limits.feelsAboveC?.let { append("Feels strictly above $it °C throughout. ") }
         append('\n').append(table(ids, length, describeProfiles = !compact && events.isEmpty(), keys = keys))
@@ -375,8 +368,8 @@ internal class ForecastPlanner(
         val goal = "Compare complete windows. Respect the request, place and time. " +
             "For flexible outdoor plans prefer 07:00 to 20:00 with the lowest precipitation risk unless requested otherwise. "
         val instructions = when {
-            !final -> goal + "Return one " + (if (varied) "condition_id/hours" else "ID/hours") +
-                ". INVALID for unrelated input, NONE if unsuitable."
+            !final -> goal + "Allow typos and informal wording. Nominate the closest match in this group. " +
+                if (varied) "Return one condition_id." else "Return one ID."
             events.isNotEmpty() ->
                 "Match the requested weather first. Select one start: event_during_HHmm for that weather, " +
                 "event_before_HHmm to finish before it starts, event_after_HHmm to start after it ends. " +
@@ -395,14 +388,14 @@ internal class ForecastPlanner(
                 "Compare all hours of the activity. Hours is duration. In one sentence in $outputLanguage name a specific " +
                 "forecast factor and its practical benefit. Omit numbers and times. Empty choices if unsuitable."
         }
-        val pattern = if (final) "INVALID|NONE|$line" else "INVALID|NONE|$entry"
+        val pattern = if (final) "NONE|$line" else choices
         val budget = when {
             varied -> 48
             !final -> 12
             events.isEmpty() -> 112
             else -> 136
         }
-        return PlanQuery(ids, instructions, input(ids, length, events, compact, keys), pattern, budget, final,
+        return PlanQuery(ids, instructions, input(ids, length, events, compact, keys, final), pattern, budget, final,
             labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions, references)
     }
 
@@ -468,10 +461,9 @@ internal class ForecastPlanner(
 
     private data class Choice(val id: Int, val length: Int, val reason: String)
 
-    private fun read(raw: String, query: PlanQuery, length: Int): List<Choice> {
+    private fun readFinal(raw: String, query: PlanQuery, length: Int): List<Choice> {
         if (raw.trim() == "NONE") return emptyList()
         val allowed = query.starts
-        val final = query.final
         val used = mutableSetOf<String>()
         val supplied = includedHours(allowed, length)
         var needsDuration = false
@@ -486,27 +478,25 @@ internal class ForecastPlanner(
                 return@mapNotNull null
             }
             val reason = line.substringAfter(": ", "").trim()
-            if (final) {
-                // The model cites an event. Verify that every intervening hour
-                // was shown and that there is no discontinuity in local time.
-                if (pair.size == 3) {
-                    val event = pair[2].substringAfter('@', "").toIntOrNull() ?: return@mapNotNull null
-                    val path = when (pair[2].substringBefore('@')) {
-                        "before" -> if (event >= id + count) (id + count)..event else return@mapNotNull null
-                        "after" -> if (event < id) event until id else return@mapNotNull null
-                        else -> return@mapNotNull null
-                    }
-                    if (event !in query.conditions || path.any {
-                            it !in query.conditions || times[it] != times[id].plusHours((it - id).toLong())
-                        }) return@mapNotNull null
+            // The model cites an event. Verify that every intervening hour
+            // was shown and that there is no discontinuity in local time.
+            if (pair.size == 3) {
+                val event = pair[2].substringAfter('@', "").toIntOrNull() ?: return@mapNotNull null
+                val path = when (pair[2].substringBefore('@')) {
+                    "before" -> if (event >= id + count) (id + count)..event else return@mapNotNull null
+                    "after" -> if (event < id) event until id else return@mapNotNull null
+                    else -> return@mapNotNull null
                 }
-                if (!isCompletePlannerExplanation(reason, request) ||
-                    !used.add(normalizedExplanation(reason))) return@mapNotNull null
+                if (event !in query.conditions || path.any {
+                        it !in query.conditions || times[it] != times[id].plusHours((it - id).toLong())
+                    }) return@mapNotNull null
             }
+            if (!isCompletePlannerExplanation(reason, request) ||
+                !used.add(normalizedExplanation(reason))) return@mapNotNull null
             Choice(id, count, reason)
         }.distinctBy { it.id }
         if (needsDuration) throw ConfirmPlanDuration()
-        if (answers.isEmpty() || answers.size > (if (final) 3 else 1)) throw NoModelSuggestion()
+        if (answers.isEmpty() || answers.size > query.maxChoices) throw NoModelSuggestion()
         return answers
     }
 
@@ -518,9 +508,9 @@ internal class ForecastPlanner(
     ): PlanAnswer {
         val progress = currentCoroutineContext()[PlanProgressObserver]?.takeIf { initial.size > 1 }
         var batches = initial
-        var length = hours
+        val length = hours
         while (batches.size > 1) {
-            val finalists = mutableListOf<Choice>()
+            val finalists = mutableListOf<Int>()
             for ((index, batch) in batches.withIndex()) {
                 currentCoroutineContext().ensureActive()
                 progress?.report?.invoke(PlanProgress(index + 1, batches.size))
@@ -528,33 +518,29 @@ internal class ForecastPlanner(
                 val events = timeline(context)
                 val selection = if (events.isEmpty()) query(batch, length, false) else
                     query(batch, length, false, events, context).takeIf(::fits) ?: query(batch, length, false)
-                val raw = answer(selection)
-                if (raw.trim() == "INVALID") throw InvalidPlannerActivity()
-                val candidate = read(raw, selection, length).singleOrNull() ?: continue
-                // Unknown durations gave these groups no overlap. Stop as soon as a
-                // multi-hour request is detected, before any more expensive calls.
-                if (fixedHours == null && candidate.length > 1) throw ConfirmPlanDuration()
-                finalists += candidate
+                // A group sees only part of the forecast. Its only authority is to
+                // nominate one of its own starts. A missing or unrecognised key
+                // cannot reject the request or discard another group's choice.
+                val key = answer(selection).trim()
+                val id = selection.labels[key] ?: continue
+                if (covered(id, length)) finalists += id
             }
             if (finalists.isEmpty()) throw NoModelSuggestion()
-            val duration = finalists.map { it.length }.distinct().singleOrNull() ?: throw ConfirmPlanDuration()
-            val next = split(finalists.map { it.id }, duration, finalists.size)
+            val next = split(finalists, length, finalists.size)
             if (next.size >= batches.size) throw ForecastTooDetailed()
             batches = next
-            length = duration
         }
         currentCoroutineContext().ensureActive()
         progress?.report?.invoke(PlanProgress(1, 1))
         val ids = batches.single()
         val comparison = finalQuery(ids, length, grouped = initial.size > 1) ?: throw ForecastTooDetailed()
         val raw = answer(comparison)
-        if (raw.trim() == "INVALID") throw InvalidPlannerActivity()
         val current = clock()
-        val accepted = read(raw, comparison, length).filter { times[it.id] >= current }
-        if (accepted.isEmpty() || accepted.size > comparison.maxChoices) throw NoModelSuggestion()
-        if (accepted.map { it.length }.distinct().size > 1 ||
-            (initial.size > 1 && fixedHours == null && accepted.any { it.length > 1 })
-        ) throw ConfirmPlanDuration()
+        val accepted = readFinal(raw, comparison, length).filter { times[it.id] >= current }
+        if (accepted.isEmpty()) throw NoModelSuggestion()
+        // With no explicit duration the groups only compared one-hour windows.
+        // Do not present an inferred longer interval until it can be checked in full.
+        if (initial.size > 1 && fixedHours == null && accepted.any { it.length > 1 }) throw ConfirmPlanDuration()
         val formatter = DateTimeFormatter.ofPattern(if (use24h) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd hh:mm a")
         val text = accepted.joinToString("\n\n") { choice ->
             val start = times[choice.id]

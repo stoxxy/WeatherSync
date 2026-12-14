@@ -14,7 +14,6 @@ import com.weathersync.features.activityPlanning.local.MissingLocalModel
 import com.weathersync.features.activityPlanning.local.SavedForecast
 import com.weathersync.utils.ai.ConfirmPlanDuration
 import com.weathersync.utils.ai.ForecastTooDetailed
-import com.weathersync.utils.ai.InvalidPlannerActivity
 import com.weathersync.utils.ai.LocalWeatherAI
 import com.weathersync.utils.ai.NoForecastWindow
 import com.weathersync.utils.ai.NoModelSuggestion
@@ -43,7 +42,7 @@ internal const val maxActivityInputLength = 400
 internal enum class PlannerOperation { IMPORT, REFRESH, GENERATE }
 internal enum class PlannerError {
     IMPORT_FAILED, REFRESH_FAILED, LOCATION_DENIED, LOCATION_DISABLED, NO_FIX, MODEL_MISSING,
-    MEMORY, RUNTIME, FORECAST_EXPIRED, INVALID_ACTIVITY, CONFIRM_DURATION, NO_WINDOW,
+    MEMORY, RUNTIME, FORECAST_EXPIRED, CONFIRM_DURATION, NO_WINDOW,
     TOO_DETAILED, NO_SUGGESTION, GENERATION_FAILED
 }
 
@@ -205,7 +204,6 @@ internal class ActivityPlanningViewModel(
     private fun PlannerOperation.errorFor(error: Exception): PlannerError = when (error) {
         is InsufficientMemoryException -> PlannerError.MEMORY
         is MissingLocalModel -> PlannerError.MODEL_MISSING
-        is InvalidPlannerActivity -> PlannerError.INVALID_ACTIVITY
         is ConfirmPlanDuration -> PlannerError.CONFIRM_DURATION
         is NoForecastWindow -> PlannerError.NO_WINDOW
         is ForecastTooDetailed -> PlannerError.TOO_DETAILED

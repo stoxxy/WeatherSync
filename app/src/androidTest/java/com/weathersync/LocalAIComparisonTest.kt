@@ -168,7 +168,11 @@ class LocalAIComparisonTest {
     }
 
     /** Expected indices stay entirely in test code. Every hour is eligible, irrespective of the goal. */
-    private fun replayGoals(start: LocalDateTime, forecast: Forecast, goals: Map<String, IntRange>) {
+    private fun replayGoals(
+        start: LocalDateTime, forecast: Forecast, goals: Map<String, IntRange>,
+        constraints: PlanConstraints = PlanConstraints(durationHours = 1),
+        expectGroups: Boolean = false
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val ai = LocalWeatherAI(LocalPlannerStore(instrumentation.targetContext), { start.minusMinutes(30) })
         fun report(message: String) {
@@ -183,10 +187,15 @@ class LocalAIComparisonTest {
             val started = SystemClock.elapsedRealtime()
             try {
                 val answer = runBlocking {
-                    ai.plan(request, forecast, true, PlanConstraints(durationHours = 1)) {
+                    ai.plan(request, forecast, true, constraints) {
                         replies += it
                         report(it)
                     }
+                }
+                if (expectGroups) {
+                    val picks = replies.filter { it.startsWith("Planner group selection:") }
+                    check(picks.size > 1 && picks.none { it.substringAfter(": ").trim() in setOf("", "NONE", "INVALID") })
+                    check(replies.count { it.startsWith("Planner raw JSON:") } == 1)
                 }
                 val ids = answer.selectedIds
                 report("Selected source IDs=$ids\n${answer.text}")
@@ -247,10 +256,24 @@ class LocalAIComparisonTest {
     @Test fun replayChangingForecastOnCpu() {
         assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("changingReplay") == "true")
         val start = LocalDateTime.of(2027, 5, 10, 0, 0)
+        replayGoals(start, changingForecast(start), mapOf("I want to take photos while it is foggy." to 30..32))
+    }
+
+    /** Exercise the default form path with a typo and an abbreviation, not a one-batch forecast. */
+    @Test fun replayInformalActivityOnCpu() {
+        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("informalReplay") == "true")
+        val start = LocalDateTime.of(2027, 5, 10, 12, 0)
+        val forecast = changingForecast(start)
+        replayGoals(start, forecast, mapOf("Talking a walk with my gf" to forecast.forecast.indices),
+            constraints = PlanConstraints(), expectGroups = true)
+    }
+
+    private fun changingForecast(start: LocalDateTime): Forecast {
         val base = fixture(start, List(48) { Profile.CLOUDS })
-        val forecast = base.copy(forecast = base.forecast.mapIndexed { i, row ->
-            val fog = i in 30..32
-            val temp = (170 - 7 * kotlin.math.abs(i % 24 - 15) + i / 24) / 10.0
+        return base.copy(forecast = base.forecast.mapIndexed { i, row ->
+            val hour = start.plusHours(i.toLong()).hour
+            val fog = i >= 24 && hour in 6..8
+            val temp = (170 - 7 * kotlin.math.abs(hour - 15) + i / 24) / 10.0
             row.copy(
                 temp = ForecastValue(temp, "°C"),
                 apparentTemp = ForecastValue(kotlin.math.round((temp - 1.0) * 10) / 10.0, "°C"),
@@ -262,7 +285,6 @@ class LocalAIComparisonTest {
                 pressure = ForecastValue((10160 - i) / 10.0, "hPa")
             )
         })
-        replayGoals(start, forecast, mapOf("I want to take photos while it is foggy." to 30..32))
     }
 
     @Test fun replaySavedForecast() {

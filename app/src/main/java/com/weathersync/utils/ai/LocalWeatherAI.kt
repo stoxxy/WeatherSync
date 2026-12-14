@@ -48,7 +48,7 @@ internal class LocalWeatherAI(
                     val selection = engine.answer(query.instructions, query.prompt, query.outputTokens,
                         ResponseFormat.regex(query.pattern), allowEmpty = true)
                     replayOutput?.invoke("Planner group selection: $selection")
-                    query.selectedWindow(selection)
+                    selection
                 }
                 replayOutput?.invoke("Planner starts=${query.starts.size} final=${query.final} reply:\n$raw")
                 raw

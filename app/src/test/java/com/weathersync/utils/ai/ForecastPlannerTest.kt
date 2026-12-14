@@ -109,10 +109,12 @@ class ForecastPlannerTest {
         assertTrue(answer.text.contains("00:00 – 2026-12-14 02:00"))
     }
 
-    @Test fun incompleteDurationAndInvalidActivityAreDifferentFailures() = runTest {
+    @Test fun incompleteDurationAndNoSuggestionAreDifferentFailures() = runTest {
         val p = planner(List(3) { row(it) }, text = "Paseo en bicicleta durante 2 horas")
         assertFailsWith<ConfirmPlanDuration> { p.generate(p.batches(), true, { now }) { "2/2: $reason" } }
-        assertFailsWith<InvalidPlannerActivity> { p.generate(p.batches(), true, { now }) { "INVALID" } }
+        assertFailsWith<NoModelSuggestion> {
+            p.generate(p.batches(), true, { now }) { it.parse("""{"choices":[]}""") }
+        }
     }
 
     @Test fun rejectsInventedPastIncompleteAndUnverifiedChoices() = runTest {
@@ -164,7 +166,7 @@ class ForecastPlannerTest {
                 assertEquals(last, query.starts.last())
             }
             val id = query.starts.first()
-            if (query.final) "$id/2: $reason" else "$id/2"
+            if (query.final) "$id/2: $reason" else id.toString()
         }
         assertEquals(batches.size, seen)
         assertTrue(result.text.endsWith(reason))
@@ -178,14 +180,14 @@ class ForecastPlannerTest {
             p.generate(p.batches(), true, { now }) { "0/2: $reason" }
             assertTrue(reported.isEmpty())
             p.generate(p.batches(true), true, { now }) {
-                if (it.final) "0/2: $reason" else "${it.starts.first()}/2"
+                if (it.final) "0/2: $reason" else it.starts.first().toString()
             }
         }
         assertEquals(listOf(PlanProgress(1, 2), PlanProgress(2, 2), PlanProgress(1, 1)), reported)
         var calls = 0
         assertFailsWith<kotlinx.coroutines.CancellationException> {
             withContext(PlanProgressObserver { if (it.group == 2) throw kotlinx.coroutines.CancellationException() }) {
-                p.generate(p.batches(true), true, { now }) { calls++; "0/2" }
+                p.generate(p.batches(true), true, { now }) { calls++; "0" }
             }
         }
         assertEquals(1, calls)
@@ -285,10 +287,10 @@ class ForecastPlannerTest {
             else {
                 val key = q.labels.entries.first { it.value == start }.key
                 assertTrue(key.startsWith("Fog") || q.starts.size == 1)
-                assertTrue(Regex(q.pattern).matches("$key/1"))
-                assertEquals("", q.selectedWindow("Unobserved_id$start/1"))
-                assertEquals("NONE", q.selectedWindow("NONE"))
-                q.selectedWindow("$key/1")
+                assertTrue(Regex(q.pattern).matches(key))
+                assertFalse(Regex(q.pattern).matches("Unobserved_id$start"))
+                assertFalse(Regex(q.pattern).matches("INVALID"))
+                key
             }
         }
         assertEquals(listOf(0), plan.selectedIds)
@@ -438,17 +440,59 @@ class ForecastPlannerTest {
         }
     }
 
-    @Test fun splitWithInferredDurationRequiresConfirmationBeforeRankingIncompleteWindows() = runTest {
+    @Test fun onlyFinalComparisonCanRequestConfirmationOfALongerDuration() = runTest {
         val p = planner(List(26) { row(it) }, text = "Paseo durante 2 horas")
+        val batches = p.batches(true)
         var calls = 0
         assertFailsWith<ConfirmPlanDuration> {
-            p.generate(p.batches(true), true, { now }) { q ->
+            p.generate(batches, true, { now }) { q ->
                 calls++
-                assertFalse(q.final)
-                "${q.starts.first()}/2"
+                if (q.final) "0/2: $reason" else q.starts.first().toString()
             }
         }
-        assertEquals(1, calls)
+        assertEquals(batches.size + 1, calls)
+    }
+
+    @Test fun oneGroupCannotVetoAnInformalRequestOrNameAnotherGroupsStart() = runTest {
+        val input = "Talking a walk with my gf"
+        val p = planner(List(36) { row(it) }, text = input)
+        val batches = p.batches(forceSmallBatches = true)
+        assertEquals(3, batches.size)
+        for (missed in batches.indices) for (badKey in listOf("INVALID", "NONE", "", "200", "10/17")) {
+            val expected = batches.filterIndexed { i, _ -> i != missed }.map { it.first() }
+            var group = 0
+            val result = p.generate(batches, true, { now }) { q ->
+                assertTrue(q.prompt.contains(input))
+                if (!q.final) {
+                    assertFalse(q.instructions.contains("INVALID"))
+                    val grammar = Regex(q.pattern)
+                    assertFalse(grammar.matches(badKey))
+                    assertTrue(q.labels.keys.all { grammar.matches(it) })
+                    if (group++ == missed) badKey else q.starts.first().toString()
+                } else {
+                    assertEquals(expected, q.starts)
+                    "${expected.last()}/1: The light wind makes a stroll comfortable."
+                }
+            }
+            assertEquals(3, group)
+            assertEquals(listOf(expected.last()), result.selectedIds)
+        }
+    }
+
+    @Test fun exhaustedGroupsOrFinalAbstentionNeverCreateAFallback() = runTest {
+        val p = planner(List(24) { row(it) }, text = "A quick walk")
+        val batches = p.batches(true)
+        assertFailsWith<NoModelSuggestion> {
+            p.generate(batches, true, { now }) { q ->
+                assertFalse(q.final)
+                if (q.starts.first() == 0) "12" else "0" // Both IDs exist, each in the wrong group.
+            }
+        }
+        assertFailsWith<NoModelSuggestion> {
+            p.generate(batches, true, { now }) { q ->
+                if (q.final) q.parse("""{"choices":[]}""") else q.starts.first().toString()
+            }
+        }
     }
 
     @Test fun timeFieldsAndThresholdsCanBeParsedAndClearedIndependently() {
