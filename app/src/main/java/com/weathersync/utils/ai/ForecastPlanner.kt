@@ -373,7 +373,9 @@ internal class ForecastPlanner(
         // needs to distinguish an explicit longer request, never invent a count
         // from the IDs of the finalists.
         val durationHint = if (classifyDuration)
-            "Classify only the duration stated in the request. If absent use unspecified."
+            "First read the user's request alone. Set requested_duration to unspecified if absent, " +
+                "one_hour for one hour, multiple_hours for longer than one hour. " +
+                "For multiple_hours leave choices empty."
         else "Hours is duration."
         val instructions = when {
             !final -> goal + "Allow typos and informal wording. Nominate the closest match in this group. " +

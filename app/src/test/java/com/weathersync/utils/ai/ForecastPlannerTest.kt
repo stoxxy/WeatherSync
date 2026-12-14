@@ -448,8 +448,7 @@ class ForecastPlannerTest {
             p.generate(batches, true, { now }) { q ->
                 calls++
                 if (q.final) {
-                    val key = q.labels.keys.first()
-                    q.parse("""{"choices":[{"start":"$key","requested_duration":"multiple_hours","weather_benefit":"$reason"}]}""")
+                    q.parse("""{"requested_duration":"multiple_hours","choices":[]}""")
                 } else q.starts.first().toString()
             }
         }
@@ -466,7 +465,7 @@ class ForecastPlannerTest {
                 assertFalse(q.schema().contains("\"hours\""))
                 val key = q.labels.entries.first { it.value == 19 }.key
                 fun raw(duration: String) =
-                    """{"choices":[{"start":"$key",$duration,"weather_benefit":"$reason"}]}"""
+                    """{$duration,"choices":[{"start":"$key","weather_benefit":"$reason"}]}"""
                 assertEquals("", q.parse(raw("\"hours\":19")))
                 assertEquals("", q.parse(raw("\"requested_duration\":19")))
                 assertEquals("19/1: $reason", q.parse(raw("\"requested_duration\":\"one_hour\"")))
@@ -514,7 +513,7 @@ class ForecastPlannerTest {
         }
         assertFailsWith<NoModelSuggestion> {
             p.generate(batches, true, { now }) { q ->
-                if (q.final) q.parse("""{"choices":[]}""") else q.starts.first().toString()
+                if (q.final) q.parse("""{"requested_duration":"unspecified","choices":[]}""") else q.starts.first().toString()
             }
         }
     }
