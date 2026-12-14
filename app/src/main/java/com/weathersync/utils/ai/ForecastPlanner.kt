@@ -346,14 +346,18 @@ internal class ForecastPlanner(
                 // Bound the grammar by the number of weather transitions on the
                 // timeline. Never rank conditions, or infer the user's intended event.
                 val within = (id until id + length).map { conditions.getValue(it) }.toSet()
-                for (condition in within) labels["${condition}_during_$clock"] = id
+                // For an already resolved date, let the model select the
+                // clock first, then only relations supported at that clock.
+                fun eventKey(condition: String, relation: String) = if (startDay == null)
+                    "${condition}_${relation}_$clock" else "${clock}_${relation}_$condition"
+                for (condition in within) labels[eventKey(condition, "during")] = id
                 for (direction in listOf(1, -1)) {
                     var at = if (direction == 1) id + length else id - 1
                     val relationName = if (direction == 1) "before" else "after"
                     while (at in conditions && times[at] == times[id].plusHours((at - id).toLong())) {
                         val condition = conditions.getValue(at)
                         if (condition !in within) {
-                            val key = "${condition}_${relationName}_$clock"
+                            val key = eventKey(condition, relationName)
                             if (key !in labels) {
                                 labels[key] = id
                                 references[key] = EventReference(relationName, at)
@@ -398,15 +402,15 @@ internal class ForecastPlanner(
             !final && startDay != null -> clockGoal + "Return one listed HHmm start."
             !final -> goal + "Allow typos and informal wording. Nominate the closest match in this group. " +
                 if (varied) "Return one condition_id." else "Return one ID."
+            startDay != null -> clockGoal +
+                "Select one listed HHmm. Use the weather during that time unless the user asks for a time before or after an event. " +
+                "Hours is duration. In one sentence in $outputLanguage explain how a specific forecast condition " +
+                "helps the activity. Omit numbers and times. Empty choices if unsuitable."
             events.isNotEmpty() ->
-                (if (startDay == null) "" else clockGoal) +
                 "Match the requested weather first. Select one start: event_during_HHmm for that weather, " +
                 "event_before_HHmm to finish before it starts, event_after_HHmm to start after it ends. " +
                 "$durationHint Write one sentence in $outputLanguage explaining how this fits the request. " +
                 "Omit intensity, times and numbers. Empty choices if unsuitable."
-            startDay != null -> clockGoal +
-                "Select one listed HHmm. Hours is duration. In one sentence in $outputLanguage explain how " +
-                "a specific forecast condition helps the activity. Omit numbers and times. Empty choices if unsuitable."
             periodFirst ->
                 "Choose one start key. Percentages are the risk of precipitation, not suitability scores. " +
                 "Use these prefixes for ordinary outdoor activities: Daytime_lowest by default, " +

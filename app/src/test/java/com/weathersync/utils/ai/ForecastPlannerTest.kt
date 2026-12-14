@@ -131,6 +131,22 @@ class ForecastPlannerTest {
         assertEquals((48..71).toList(), confirmed.batches().flatten())
     }
 
+    @Test fun datedEventKeysBindClockAndObservedRelationWithoutCrossingGaps() = runTest {
+        val rows = List(48) { i -> row(i).copy(weatherCode = ForecastValue(if (i == 9) 45 else 3, "WMO")) }
+        val s = planner(rows, PlanConstraints(durationHours = 1, startFrom = start.plusHours(8),
+            finishBy = start.plusHours(11)), "Photos before fog on Monday")
+            .forRequest { "Monday_2026-12-14" }
+        val answer = s.generate(s.batches(), true, { now }) { q ->
+            assertTrue(q.hasTimeline)
+            assertEquals(8, q.labels["0800_before_Fog"])
+            assertEquals(9, q.labels["0900_during_Fog"])
+            assertEquals(10, q.labels["1000_after_Fog"])
+            assertNull(q.labels["1000_before_Fog"])
+            q.parse("""{"choices":[{"start":"0800_before_Fog","hours":1,"weather_benefit":"$reason"}]}""")
+        }
+        assertEquals(listOf(8), answer.selectedIds)
+    }
+
     @Test fun onlyFeasiblePairReachesModelAtAll214Offsets() = runTest {
         var count = 0
         for (size in listOf(48, 168)) for (k in 0 until size - 1) {
