@@ -156,12 +156,16 @@ replay_model() {
 
     if [[ "$suite" == study ]]; then
         local output="$replay_dir/instrumentation.txt" status=0
+        local horizon=false
+        if [[ "$(git log -1 --format=%s)" == *"[horizon]"* ]]; then
+            horizon=true
+        fi
         local report="study-${GITHUB_SHA}-$shard.jsonl"
         "${adb[@]}" logcat -c || return 2
         "${adb[@]}" logcat -s WeatherSyncStudy:I WeatherSyncAI:I '*:S' > "$replay_dir/timing.txt" &
         local logging_pid=$!
         timeout --signal=TERM --kill-after=15s 1150s "${adb[@]}" shell am instrument -w \
-            -e study "$GITHUB_SHA" -e shard "$shard" -e shards 6 -e repeats 2 \
+            -e study "$GITHUB_SHA" -e shard "$shard" -e shards 6 -e repeats 2 -e horizon "$horizon" \
             -e class 'com.weathersync.PlannerStudyTest#replay' \
             com.weathersync.planner.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$output" || status=$?
         sleep 1
@@ -169,9 +173,10 @@ replay_model() {
         wait "$logging_pid" || true
         "${adb[@]}" exec-out run-as com.weathersync.planner cat "no_backup/$report" > "$replay_dir/$report" || return 2
         (( status == 0 )) && grep -Fxq 'OK (1 test)' "$output" || return 2
-        python3 - "$replay_dir/$report" "$shard" <<'STUDY' || return 2
+        python3 - "$replay_dir/$report" "$shard" "$horizon" <<'STUDY' || return 2
 import hashlib, json, os, pathlib, sys
-fixture = pathlib.Path('app/src/androidTest/assets/planner-study.json').read_bytes()
+filename = 'planner-horizon.json' if sys.argv[3]=='true' else 'planner-study.json'
+fixture = (pathlib.Path('app/src/androidTest/assets') / filename).read_bytes()
 ids = [r['id'] for r in json.loads(fixture)][int(sys.argv[2])::6]
 rows = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
 assert rows[0]['fixture_sha256'] == hashlib.sha256(fixture).hexdigest()
