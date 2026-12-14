@@ -36,13 +36,12 @@ internal class LocalWeatherAI(
     ): PlanAnswer {
         val planner = ForecastPlanner(activity, forecast, nowAtRequest(), constraints)
         return store.withTextEngine { engine ->
-            val batches = planner.requestedBatches(multipass) { calendar ->
-                val key = engine.answer(calendar.instructions, calendar.prompt, calendar.outputTokens,
-                    ResponseFormat.regex(calendar.pattern), allowEmpty = true)
+            val resolved = planner.forRequest { calendar ->
+                val key = engine.readCalendar(calendar)
                 replayOutput?.invoke("Planner calendar: $key")
                 key
             }
-            planner.generate(batches, use24h, nowAtRequest) { query ->
+            resolved.generate(resolved.batches(multipass), use24h, nowAtRequest) { query ->
                 currentCoroutineContext().ensureActive()
                 val raw = if (query.final) {
                     val json = engine.answer(query.instructions, query.prompt, query.outputTokens,
@@ -60,6 +59,10 @@ internal class LocalWeatherAI(
             }
         }
     }
+
+    internal suspend fun Engine.readCalendar(calendar: CalendarQuery): String =
+        answer(calendar.instructions, calendar.prompt, calendar.outputTokens,
+            ResponseFormat.regex(calendar.pattern), allowEmpty = true)
 
     internal suspend fun Engine.answer(
         system: String, prompt: String, limit: Int, format: ResponseFormat? = null, allowEmpty: Boolean = false,

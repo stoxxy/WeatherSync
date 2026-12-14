@@ -13,6 +13,7 @@ import com.weathersync.utils.weather.canonicalWindUnit
 import java.math.BigDecimal
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -71,10 +72,11 @@ private fun SingleForecast.withinLimits(limits: PlanConstraints): Boolean {
  * A batch owns its starts and also sees every hour through the end of each window. */
 internal class ForecastPlanner(
     private val request: String,
-    forecast: Forecast,
+    private val forecast: Forecast,
     private val now: LocalDateTime,
     private val limits: PlanConstraints,
-    language: String = Locale.getDefault().toLanguageTag()
+    private val language: String = Locale.getDefault().toLanguageTag(),
+    private val startDay: LocalDate? = null
 ) {
     // When the app and instructions have the same language, preserve the
     // request language. For translated output name the locale explicitly.
@@ -109,7 +111,7 @@ internal class ForecastPlanner(
             it.precipProb.unit == unit.precipProb.unit && it.pressure.unit == unit.pressure.unit })
         // An expression in prose can refer to a time to avoid, a deadline or a duration.
         // Never exclude rows based on language-specific guesses about the request.
-        starts = times.indices.filter { covered(it, hours) }
+        starts = times.indices.filter { (startDay == null || times[it].toLocalDate() == startDay) && covered(it, hours) }
         if (starts.isEmpty()) throw NoForecastWindow()
         profiles = rows.mapIndexed { i, row ->
             if (!observed[i]) emptyList() else with(row) {
@@ -470,24 +472,22 @@ internal class ForecastPlanner(
 
     /** Bind the requested start date before any group can eliminate its hours.
      * Keep source IDs and the entire forecast for windows crossing midnight. */
-    suspend fun requestedBatches(
-        forceSmallBatches: Boolean = false,
-        resolveDay: suspend (CalendarQuery) -> String
-    ): List<List<Int>> {
-        if (times.first().toLocalDate() == times.last().toLocalDate()) return batches(forceSmallBatches)
-        val calendar = CalendarQuery(now.toLocalDate(), request)
+    suspend fun forRequest(resolveDay: suspend (CalendarQuery) -> String): ForecastPlanner {
+        // Consult the original horizon. Missing rows might leave a single usable
+        // date even though the user asked for a different day.
+        if (forecast.forecastDays == 1 || startDay != null) return this
+        val calendar = CalendarQuery(now.toLocalDate(), request, inferDuration = fixedHours == null)
         if (!fits(calendar.instructions + calendar.prompt, calendar.outputTokens)) throw ForecastTooDetailed()
-        val day = calendar.startDate(resolveDay(calendar)) ?: return batches(forceSmallBatches)
+        val day = calendar.startDate(resolveDay(calendar)) ?: return this
         currentCoroutineContext().ensureActive()
-        val eligible = starts.filter { times[it].toLocalDate() == day }
-        if (eligible.isEmpty()) throw NoForecastWindow()
-        return batches(eligible, forceSmallBatches)
+        // The dated response already resolved the duration. Never ask the
+        // weather comparison to infer it again from alternative clock times.
+        val resolved = if (fixedHours == null) limits.copy(durationHours = 1) else limits
+        return ForecastPlanner(request, forecast, now, resolved, language, day)
     }
 
-    fun batches(forceSmallBatches: Boolean = false) = batches(starts, forceSmallBatches)
-
-    private fun batches(pool: List<Int>, forceSmallBatches: Boolean) =
-        split(pool, hours, if (forceSmallBatches) 12 else pool.size)
+    fun batches(forceSmallBatches: Boolean = false): List<List<Int>> =
+        split(starts, hours, if (forceSmallBatches) 12 else starts.size)
 
     private data class Choice(val id: Int, val length: Int, val reason: String)
 
