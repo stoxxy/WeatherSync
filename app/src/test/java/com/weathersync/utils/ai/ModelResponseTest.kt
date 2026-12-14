@@ -48,6 +48,22 @@ class ModelResponseTest {
         }
     }
 
+    @Test fun groupedDurationIsDecodedBeforeAnyStartEvenWhenThereIsNoChoice() {
+        val labels = mapOf("Overcast_id19" to 19)
+        val schema = Json.parseToJsonElement(planSchema(labels, null, classifyDuration = true)).jsonObject
+        val root = schema.getValue("properties").jsonObject
+        assertEquals(listOf("requested_duration", "choices"), root.keys.toList())
+        val item = root.getValue("choices").jsonObject.getValue("items").jsonObject
+        assertEquals(setOf("start", "weather_benefit"), item.getValue("properties").jsonObject.keys)
+        fun parse(raw: String) = planLines(raw, labels, classifyDuration = true)
+        assertEquals("NONE", parse("""{"requested_duration":"unspecified","choices":[]}"""))
+        assertEquals("", parse("""{"choices":[]}"""))
+        assertEquals("", parse("""{"requested_duration":"one_hour","choices":[{"start":"Overcast_id19","hours":19,"weather_benefit":"Dry."}]}"""))
+        assertThrows(ConfirmPlanDuration::class.java) {
+            parse("""{"requested_duration":"multiple_hours","choices":[{"start":"Overcast_id19","weather_benefit":"Dry."}]}""")
+        }
+    }
+
     @Test fun timelineCitationsComeFromTheEventSideOfTheBoundary() {
         val key = "Moderate_snowfall_before_1100"
         val labels = mapOf(key to 3, "Moderate_snowfall_during_1200" to 4)
