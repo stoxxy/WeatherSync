@@ -128,6 +128,7 @@ replay_model() {
     local informal_status=0
     local longer_status=0
     local week_status=0
+    local calendar_status=0
     local changing_status=0
     local night_status=0
     local grains_status=0
@@ -159,6 +160,8 @@ replay_model() {
     check_model_case "$model_name" replayLongerActivityOnCpu longerReplay || longer_status=$?
     "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
     if [[ "$model_name" == gemma-4-e2b-it ]]; then
+        check_model_case "$model_name" replayCalendarOnCpu calendarReplay || calendar_status=$?
+        "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
         check_model_case "$model_name" replayOppositeGoalsOnCpu intentReplay || intent_status=$?
         "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
         check_model_case "$model_name" replayWeekOnCpu weekReplay || week_status=$?
@@ -204,8 +207,8 @@ for row in finished:
     print("PL pilot", row["scenario"], row["variant"], row["status"], row["end_ms"], row.get("selected_ids", "-"), row.get("all_starts_match_goal", "-"))
 PYTHON
     fi
-    (( longer_status < 2 && informal_status < 2 && grains_status < 2 && night_status < 2 && changing_status < 2 && intent_status < 2 && week_status < 2 && planner_status < 2 && split_status < 2 )) || return 2
-    (( longer_status == 0 && informal_status == 0 && intent_status == 0 && week_status == 0 && planner_status == 0 && split_status == 0 )) || return 1
+    (( calendar_status < 2 && longer_status < 2 && informal_status < 2 && grains_status < 2 && night_status < 2 && changing_status < 2 && intent_status < 2 && week_status < 2 && planner_status < 2 && split_status < 2 )) || return 2
+    (( calendar_status == 0 && longer_status == 0 && informal_status == 0 && intent_status == 0 && week_status == 0 && planner_status == 0 && split_status == 0 )) || return 1
 }
 
 # Gemma 3 is a public redistribution under the Gemma terms listed in its model card.

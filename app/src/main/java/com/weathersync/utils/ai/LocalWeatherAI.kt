@@ -35,8 +35,13 @@ internal class LocalWeatherAI(
         replayOutput: ((String) -> Unit)? = null
     ): PlanAnswer {
         val planner = ForecastPlanner(activity, forecast, nowAtRequest(), constraints)
-        val batches = planner.batches(multipass)
         return store.withTextEngine { engine ->
+            val batches = planner.requestedBatches(multipass) { calendar ->
+                val key = engine.answer(calendar.instructions, calendar.prompt, calendar.outputTokens,
+                    ResponseFormat.regex(calendar.pattern), allowEmpty = true)
+                replayOutput?.invoke("Planner calendar: $key")
+                key
+            }
             planner.generate(batches, use24h, nowAtRequest) { query ->
                 currentCoroutineContext().ensureActive()
                 val raw = if (query.final) {

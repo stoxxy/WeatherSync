@@ -24,8 +24,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.security.MessageDigest
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(AndroidJUnit4::class)
@@ -76,11 +79,13 @@ class LocalAIComparisonTest {
             })
         }
         val generated = mutableSetOf<String>()
+        val dates = mutableListOf<String>()
         var calls = 0
         val started = SystemClock.elapsedRealtime()
         val answer = runBlocking {
             ai.plan(request, Forecast(rows, 2, "Wrocław, Poland"), true) { message ->
                 if (message.startsWith("Planner starts=")) calls++
+                if (message.startsWith("Planner calendar:")) dates += message.substringAfter(": ")
                 report(message)
                 if (message.startsWith("Planner raw JSON:")) generated += planReasons(message)
             }
@@ -89,7 +94,8 @@ class LocalAIComparisonTest {
             putString(Instrumentation.REPORT_KEY_STREAMRESULT,
                 "\nRequest=$request elapsedMs=${SystemClock.elapsedRealtime() - started}\n$answer\n")
         })
-        assertEquals("The two recurring weather profiles should fit in one conversation", 1, calls)
+        assertEquals("Do not invent a date", listOf("ANY"), dates)
+        assertEquals("The two recurring weather profiles should fit in one weather comparison", 1, calls)
         // The prompt changes. The weather, possible starts, and decoding settings stay identical.
         val allowed = rows.filter { row ->
             (LocalDateTime.parse(row.time.value.toString()).hour in 7..20) == daytime &&
@@ -168,14 +174,16 @@ class LocalAIComparisonTest {
         return Forecast(rows, (rows.size + 23) / 24, "Poznań, Poland")
     }
 
-    /** Expected indices stay entirely in test code. Every hour is eligible, irrespective of the goal. */
+    /** Expected indices stay entirely in test code. The planner receives the full forecast. */
     private fun replayGoals(
         start: LocalDateTime, forecast: Forecast, goals: Map<String, IntRange>,
         constraints: PlanConstraints = PlanConstraints(durationHours = 1),
-        expectGroups: Boolean = false
+        expectGroups: Boolean = false,
+        now: LocalDateTime = start.minusMinutes(30),
+        expectCalendar: Boolean = false
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val ai = LocalWeatherAI(LocalPlannerStore(instrumentation.targetContext), { start.minusMinutes(30) })
+        val ai = LocalWeatherAI(LocalPlannerStore(instrumentation.targetContext), { now })
         fun report(message: String) {
             instrumentation.sendStatus(2, Bundle().apply {
                 putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$message\n")
@@ -194,9 +202,16 @@ class LocalAIComparisonTest {
                     }
                 }
                 if (expectGroups) {
+                    check(replies.single { it.startsWith("Planner calendar:") } == "Planner calendar: ANY")
                     val picks = replies.filter { it.startsWith("Planner group selection:") }
                     check(picks.size > 1 && picks.none { it.substringAfter(": ").trim() in setOf("", "NONE", "INVALID") })
                     check(replies.count { it.startsWith("Planner raw JSON:") } == 1)
+                }
+                if (expectCalendar) {
+                    val calendar = replies.single { it.startsWith("Planner calendar:") }
+                    val groups = replies.filter { it.startsWith("Planner group selection:") }
+                    check(groups.size in 1..4) { "Expected groups for one day, got ${groups.size}" }
+                    check(replies.indexOf(calendar) < replies.indexOf(groups.first())) { "Calendar must precede ranking" }
                 }
                 val ids = answer.selectedIds
                 report("Selected source IDs=$ids\n${answer.text}")
@@ -207,6 +222,8 @@ class LocalAIComparisonTest {
                 check(cards.size == ids.size)
                 cards.zip(ids).forEach { (card, id) ->
                     val row = forecast.forecast[id]
+                    val time = row.time.value.toString().replace('T', ' ')
+                    check(card.startsWith(time)) { "Displayed date or time disagrees with source" }
                     val reason = card.substringAfter('\n', "")
                     check(reason in reasons && isCompletePlannerExplanation(reason, request)) { "Untraceable explanation" }
                     val facts = "${row.temp.value} °C · ${row.windSpeed.value} km/h · ${row.precipProb.value}%"
@@ -253,6 +270,28 @@ class LocalAIComparisonTest {
         replayGoals(start, forecast, mapOf("I need a cloudless sky for landscape photography." to 156..159))
     }
 
+    /** The same 168 hours include a clear Sunday. Only the requested weekday changes. */
+    @Test fun replayCalendarOnCpu() {
+        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("calendarReplay") == "true")
+        val now = LocalDateTime.of(2026, 12, 14, 12, 23)
+        val start = now.withMinute(0).plusHours(1)
+        val week = changingForecast(start, hours = 168)
+        val clear = fixture(start, listOf(Profile.CLEAR)).forecast.single()
+        val forecast = week.copy(forecast = week.forecast.mapIndexed { i, row ->
+            if (start.plusHours(i.toLong()).dayOfWeek == DayOfWeek.SUNDAY) {
+                clear.copy(time = row.time, pressure = row.pressure)
+            } else row
+        })
+        fun idsOn(date: LocalDate): IntRange {
+            val first = ChronoUnit.HOURS.between(start, date.atStartOfDay()).toInt()
+            return first until first + 24
+        }
+        replayGoals(start, forecast, linkedMapOf(
+            "Going back home from the office this wednesday" to idsOn(LocalDate.of(2026, 12, 16)),
+            "Going back home from the office this friday" to idsOn(LocalDate.of(2026, 12, 18))
+        ), constraints = PlanConstraints(), now = now, expectCalendar = true)
+    }
+
     /** Vary all weather fields so the model has to rank across groups of different hours. */
     @Test fun replayChangingForecastOnCpu() {
         assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("changingReplay") == "true")
@@ -291,8 +330,8 @@ class LocalAIComparisonTest {
         assertTrue(replies.single { it.startsWith("Planner raw JSON:") }.contains("multiple_hours"))
     }
 
-    private fun changingForecast(start: LocalDateTime): Forecast {
-        val base = fixture(start, List(48) { Profile.CLOUDS })
+    private fun changingForecast(start: LocalDateTime, hours: Int = 48): Forecast {
+        val base = fixture(start, List(hours) { Profile.CLOUDS })
         return base.copy(forecast = base.forecast.mapIndexed { i, row ->
             val hour = start.plusHours(i.toLong()).hour
             val fog = i >= 24 && hour in 6..8
