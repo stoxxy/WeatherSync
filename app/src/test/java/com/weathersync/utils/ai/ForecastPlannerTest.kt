@@ -53,6 +53,12 @@ class ForecastPlannerTest {
             assertTrue(q.starts.all { it in 35..58 })
             assertEquals(1, q.fixedDuration)
             assertFalse(q.classifyDuration)
+            assertEquals(q.starts, q.labels.values.toList())
+            for ((key, id) in q.labels) {
+                val clock = start.plusHours(id + 13L).format(java.time.format.DateTimeFormatter.ofPattern("HHmm"))
+                assertEquals(clock, key)
+                assertTrue(q.prompt.contains("$clock=$id"))
+            }
             if (!q.final) q.labels.keys.first() else "${q.starts.first()}/1: $reason"
         }
         assertEquals(start.plusDays(2), result.firstStart)

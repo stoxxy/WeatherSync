@@ -291,7 +291,13 @@ internal class ForecastPlanner(
         append('\n').append(table(ids, length, describeProfiles = !compact && events.isEmpty(), keys = keys))
         if (events.isNotEmpty()) {
             append(events)
-            append("\nStart times: ").append(ids.joinToString(", ") { times[it].toLocalTime().toString() })
+            if (startDay == null) append("\nStart times: ").append(ids.joinToString(", ") { times[it].toLocalTime().toString() })
+        }
+        if (startDay != null) {
+            // A date makes the local start clock unambiguous. Expose it next
+            // to the row rather than asking the model to add an offset.
+            append("\nStart times (HHmm=ID): ")
+            append(ids.joinToString(", ") { "${times[it].format(keyTime)}=$it" })
         }
         if (!compact) append("\nRequest: ").append(request)
     }
@@ -304,7 +310,11 @@ internal class ForecastPlanner(
         // standalone digit previously carried no information about its row.
         val varied = !final && ids.any { profiles[it][4] != profiles[ids.first()][4] }
         val candidates = ids.associateBy { id ->
-            if (varied) profiles[id][4].replace(labelSeparator, "_").trim('_') + "_id$id" else id.toString()
+            when {
+                startDay != null -> times[id].format(keyTime)
+                varied -> profiles[id][4].replace(labelSeparator, "_").trim('_') + "_id$id"
+                else -> id.toString()
+            }
         }
         val choices = candidates.keys.joinToString("|", "(", ")")
         val duration = if (fixedHours != null || length > 1) length.toString() else "[1-9][0-9]{0,2}"
@@ -322,7 +332,7 @@ internal class ForecastPlanner(
         // When weather alone cannot distinguish the two time bands, present
         // the time band as the first choice in the same constrained response.
         // Multi-hour starts need the full sequence instead of one profile.
-        val periodFirst = final && length == 1 && !compact && events.isEmpty() && mixedTimes &&
+        val periodFirst = final && startDay == null && length == 1 && !compact && events.isEmpty() && mixedTimes &&
             ids.groupBy { profiles[it] }.let { groups ->
                 groups.size <= 3 && groups.values.any { it.any(::daytime) && !it.all(::daytime) }
             }
@@ -352,6 +362,8 @@ internal class ForecastPlanner(
                         at += direction
                     }
                 }
+            } else if (startDay != null) {
+                labels[clock] = id
             } else if (periodFirst) {
                 labels["${keys.getValue(id)}_${clock}_id$id"] = id
             } else {
@@ -379,14 +391,22 @@ internal class ForecastPlanner(
                 "one_hour for one hour, multiple_hours for longer than one hour. " +
                 "For multiple_hours leave choices empty."
         else "Hours is duration."
+        val clockGoal = "Choose a plausible local start time for the activity. " +
+            "Consider the purpose and usual timing of the activity, any stated time preferences and the weather. " +
+            "Prefer daytime unless the request suggests otherwise. "
         val instructions = when {
+            !final && startDay != null -> clockGoal + "Return one listed HHmm start."
             !final -> goal + "Allow typos and informal wording. Nominate the closest match in this group. " +
                 if (varied) "Return one condition_id." else "Return one ID."
             events.isNotEmpty() ->
+                (if (startDay == null) "" else clockGoal) +
                 "Match the requested weather first. Select one start: event_during_HHmm for that weather, " +
                 "event_before_HHmm to finish before it starts, event_after_HHmm to start after it ends. " +
                 "$durationHint Write one sentence in $outputLanguage explaining how this fits the request. " +
                 "Omit intensity, times and numbers. Empty choices if unsuitable."
+            startDay != null -> clockGoal +
+                "Select one listed HHmm. Hours is duration. In one sentence in $outputLanguage explain how " +
+                "a specific forecast condition helps the activity. Omit numbers and times. Empty choices if unsuitable."
             periodFirst ->
                 "Choose one start key. Percentages are the risk of precipitation, not suitability scores. " +
                 "Use these prefixes for ordinary outdoor activities: Daytime_lowest by default, " +
@@ -402,6 +422,7 @@ internal class ForecastPlanner(
         }
         val pattern = if (final) "NONE|$line" else choices
         val budget = when {
+            !final && startDay != null -> 12
             varied -> 48
             !final -> 12
             events.isEmpty() -> 112
