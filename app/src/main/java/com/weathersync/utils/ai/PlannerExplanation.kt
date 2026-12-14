@@ -20,7 +20,7 @@ internal fun normalizedExplanation(text: String): String =
 // the relationship between the supplied weather and the activity in its instructions.
 internal fun isCompletePlannerExplanation(reason: String, activity: String): Boolean {
     val sentence = reason.trim().trimEnd('"', '\'', '”', '»')
-    if ('\n' in sentence || sentence.any(Char::isDigit)) return false
+    if ('\n' in sentence || '_' in sentence || sentence.any(Char::isDigit)) return false
     if (sentence.lastOrNull() !in setOf('.', '!', '?', '。', '！', '？', '؟', '।')) return false
     val normalized = normalizedExplanation(sentence)
     if (normalized == normalizedExplanation(activity) || normalized in forecastLabels ||

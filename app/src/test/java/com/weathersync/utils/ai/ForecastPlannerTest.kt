@@ -272,7 +272,7 @@ class ForecastPlannerTest {
             assertEquals(9, q.labels["Daytime_lowest_55pct_Overcast_12C_0900_id9"])
             val key = "Daytime_highest_80pct_Overcast_12C_0800_id8"
             assertTrue(q.prompt.contains("Daytime_highest_80pct_Overcast_12C IDs"))
-            q.parse("""{"choices":[{"start":"$key","hours":1,"reason":"This period offers the greatest chance of precipitation."}]}""")
+            q.parse("""{"choices":[{"start":"$key","hours":1,"weather_benefit":"This period offers the greatest chance of precipitation."}]}""")
         }.also { assertEquals(listOf(8), it.selectedIds) }
     }
 
@@ -338,7 +338,7 @@ class ForecastPlannerTest {
                            ids: List<Int> = rows.indices.toList()) =
             p.generate(listOf(ids), true, { now }) { q ->
                 assertTrue(q.hasTimeline)
-                q.parse("""{"choices":[{"start":"Moderate_snowfall_${relation}_${clock.replace(":", "")}","hours":1,"reason":"$reason"}]}""")
+                q.parse("""{"choices":[{"start":"Moderate_snowfall_${relation}_${clock.replace(":", "")}","hours":1,"weather_benefit":"$reason"}]}""")
             }
         val suggested = choose("11:00", "before")
         assertEquals(listOf(3), suggested.selectedIds)
@@ -362,7 +362,7 @@ class ForecastPlannerTest {
             assertFalse(4 in q.labels.values)
             assertTrue(q.prompt.contains("12:00-13:00 Moderate snowfall"))
             assertTrue(q.prompt.contains("MON"))
-            q.parse("""{"choices":[{"start":"Moderate_snowfall_before_1000","hours":1,"reason":"This leaves time before the snowfall."}]}""")
+            q.parse("""{"choices":[{"start":"Moderate_snowfall_before_1000","hours":1,"weather_benefit":"This leaves time before the snowfall."}]}""")
         }
         assertEquals(listOf(2), plan.selectedIds)
     }
@@ -372,7 +372,7 @@ class ForecastPlannerTest {
         val p = planner(rows, PlanConstraints(1), "Finish photos before snowfall")
         assertFailsWith<NoModelSuggestion> {
             p.generate(p.batches(), true, { now }) { q ->
-                q.parse("""{"choices":[{"start":"Moderate_snowfall_before_0800","hours":1,"reason":"Finish safely before the forecast snowfall."}]}""")
+                q.parse("""{"choices":[{"start":"Moderate_snowfall_before_0800","hours":1,"weather_benefit":"Finish safely before the forecast snowfall."}]}""")
             }
         }
     }
@@ -381,7 +381,7 @@ class ForecastPlannerTest {
         val rows = List(4) { i -> row(i).copy(weatherCode = ForecastValue(if (i == 1) 45 else 3, "WMO")) }
         val p = planner(rows, PlanConstraints(1), "Take pictures after fog has lifted")
         val answer = p.generate(p.batches(), true, { now }) { q ->
-            q.parse("""{"choices":[{"start":"Fog_after_0200","hours":1,"reason":"The fog has cleared for photography"}]}""")
+            q.parse("""{"choices":[{"start":"Fog_after_0200","hours":1,"weather_benefit":"The fog has cleared for photography"}]}""")
         }
         assertEquals(listOf(2), answer.selectedIds)
     }

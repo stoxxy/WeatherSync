@@ -32,7 +32,7 @@ class LocalAIComparisonTest {
     private fun planReasons(message: String): List<String> =
         Json.parseToJsonElement(message.substringAfter("JSON:\n")).jsonObject.getValue("choices").jsonArray
             .map {
-                val reason = it.jsonObject.getValue("reason").jsonPrimitive.content.trim()
+                val reason = it.jsonObject.getValue("weather_benefit").jsonPrimitive.content.trim()
                 // The display parser can append only final punctuation to a closed JSON string.
                 if (reason.lastOrNull()?.isLetter() == true) "$reason." else reason
             }

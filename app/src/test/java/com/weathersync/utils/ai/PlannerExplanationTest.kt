@@ -17,6 +17,11 @@ class PlannerExplanationTest {
         assertFalse(isCompletePlannerExplanation("Walking outdoors in calm weather.", "Walking outdoors in calm weather"))
     }
 
+    @Test fun neverDisplayInternalSelectionKeysInProse() {
+        assertFalse(isCompletePlannerExplanation("Nighttime_lowest is the appropriate prefix.", "walking at night"))
+        assertFalse(isCompletePlannerExplanation("Wybierz Daytime_highest dla tej aktywności.", "zdjęcia"))
+    }
+
     @Test fun acceptsCompleteExplanationsInDifferentScripts() {
         for (reason in listOf(
             "Dry weather supports walking.",
@@ -49,7 +54,7 @@ class PlannerExplanationTest {
             "Из-за тумана на прогулке хуже видны ориентиры."
         )) {
             fun parse(condition: String, start: String, relation: String) = planLines(
-                """{"choices":[{"start":"${condition}_${relation}_${start.replace(":", "")}","hours":1,"reason":"$reason"}]}""",
+                """{"choices":[{"start":"${condition}_${relation}_${start.replace(":", "")}","hours":1,"weather_benefit":"$reason"}]}""",
                 starts
             )
             assertTrue(parse("Fog", "11:00", "during").endsWith(reason))
