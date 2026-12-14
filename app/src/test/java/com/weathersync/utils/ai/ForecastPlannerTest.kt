@@ -447,10 +447,34 @@ class ForecastPlannerTest {
         assertFailsWith<ConfirmPlanDuration> {
             p.generate(batches, true, { now }) { q ->
                 calls++
-                if (q.final) "0/2: $reason" else q.starts.first().toString()
+                if (q.final) {
+                    val key = q.labels.keys.first()
+                    q.parse("""{"choices":[{"start":"$key","requested_duration":"multiple_hours","weather_benefit":"$reason"}]}""")
+                } else q.starts.first().toString()
             }
         }
         assertEquals(batches.size + 1, calls)
+    }
+
+    @Test fun groupedRequestCannotCopyAnIdIntoTheDurationField() = runTest {
+        val p = planner(List(24) { row(it) }, text = "Taking a walk")
+        val result = p.generate(p.batches(true), true, { now }) { q ->
+            if (!q.final) {
+                if (19 in q.starts) "19" else "0"
+            } else {
+                assertTrue(q.schema().contains("requested_duration"))
+                assertFalse(q.schema().contains("\"hours\""))
+                val key = q.labels.entries.first { it.value == 19 }.key
+                fun raw(duration: String) =
+                    """{"choices":[{"start":"$key",$duration,"weather_benefit":"$reason"}]}"""
+                assertEquals("", q.parse(raw("\"hours\":19")))
+                assertEquals("", q.parse(raw("\"requested_duration\":19")))
+                assertEquals("19/1: $reason", q.parse(raw("\"requested_duration\":\"one_hour\"")))
+                q.parse(raw("\"requested_duration\":\"unspecified\""))
+            }
+        }
+        assertEquals(listOf(19), result.selectedIds)
+        assertFalse(result.text.contains(" – "))
     }
 
     @Test fun oneGroupCannotVetoAnInformalRequestOrNameAnotherGroupsStart() = runTest {

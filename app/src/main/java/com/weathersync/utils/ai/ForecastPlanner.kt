@@ -34,10 +34,11 @@ internal data class PlanQuery(
     val maxChoices: Int,
     val hasTimeline: Boolean,
     val conditions: Map<Int, String> = emptyMap(),
-    val events: Map<String, EventReference> = emptyMap()
+    val events: Map<String, EventReference> = emptyMap(),
+    val classifyDuration: Boolean = false
 ) {
-    fun schema() = planSchema(labels, fixedDuration, maxChoices)
-    fun parse(json: String) = planLines(json, labels, events)
+    fun schema() = planSchema(labels, fixedDuration, maxChoices, classifyDuration)
+    fun parse(json: String) = planLines(json, labels, events, classifyDuration)
 }
 
 private fun ForecastValue.number() = (value as Number).toDouble().toString().removeSuffix(".0")
@@ -277,11 +278,11 @@ internal class ForecastPlanner(
         }
     }
 
-    private fun input(ids: List<Int>, length: Int, events: String, compact: Boolean, keys: Map<Int, String>, final: Boolean): String = buildString {
+    private fun input(ids: List<Int>, length: Int, events: String, compact: Boolean, keys: Map<Int, String>, inferHours: Boolean): String = buildString {
         append("Now $now. Place: $place. ")
         if (compact) append("Activity: $request\n")
         if (fixedHours != null || length > 1) append("Duration: $length h. ")
-        else if (final) append("Infer whole hours from the activity, default 1. ")
+        else if (inferHours) append("Infer whole hours from the activity, default 1. ")
         else append("Compare hourly starts. ")
         limits.windBelowKmh?.let { append("Wind strictly below $it km/h throughout. ") }
         limits.feelsAboveC?.let { append("Feels strictly above $it °C throughout. ") }
@@ -294,7 +295,8 @@ internal class ForecastPlanner(
     }
 
     private fun query(
-        ids: List<Int>, length: Int, final: Boolean, events: String = "", context: Set<Int> = emptySet()
+        ids: List<Int>, length: Int, final: Boolean, events: String = "", context: Set<Int> = emptySet(),
+        classifyDuration: Boolean = false
     ): PlanQuery {
         // Preserve the weather name in intermediate comparisons as well. A
         // standalone digit previously carried no information about its row.
@@ -367,25 +369,31 @@ internal class ForecastPlanner(
         }
         val goal = "Compare complete windows. Respect the request, place and time. " +
             "For flexible outdoor plans prefer 07:00 to 20:00 with the lowest precipitation risk unless requested otherwise. "
+        // Unconstrained groups compared one-hour starts. The final model only
+        // needs to distinguish an explicit longer request, never invent a count
+        // from the IDs of the finalists.
+        val durationHint = if (classifyDuration)
+            "Classify only the duration stated in the request. If absent use unspecified."
+        else "Hours is duration."
         val instructions = when {
             !final -> goal + "Allow typos and informal wording. Nominate the closest match in this group. " +
                 if (varied) "Return one condition_id." else "Return one ID."
             events.isNotEmpty() ->
                 "Match the requested weather first. Select one start: event_during_HHmm for that weather, " +
                 "event_before_HHmm to finish before it starts, event_after_HHmm to start after it ends. " +
-                "Hours is duration. Write one sentence in $outputLanguage explaining how this fits the request. " +
+                "$durationHint Write one sentence in $outputLanguage explaining how this fits the request. " +
                 "Omit intensity, times and numbers. Empty choices if unsuitable."
             periodFirst ->
                 "Choose one start key. Percentages are the risk of precipitation, not suitability scores. " +
                 "Use these prefixes for ordinary outdoor activities: Daytime_lowest by default, " +
                 "Nighttime_lowest if requested at night. If all risks are equal, use the period alone. " +
                 "Requested weather takes priority. To observe precipitation, use Daytime_highest or Nighttime_highest when it matches the forecast. " +
-                "Hours is duration. Explain one benefit in $outputLanguage, without numbers or times. Empty choices if unsuitable."
+                "$durationHint Explain one benefit in $outputLanguage, without numbers or times. Empty choices if unsuitable."
             compact -> goal + "Start with the matching sky condition, P (precipitation %), temperature, HHmm, id. " +
-                "Hours is duration. Explain how the selected weather helps in one sentence in $outputLanguage. " +
+                "$durationHint Explain how the selected weather helps in one sentence in $outputLanguage. " +
                 "Preserve uncertainty. Omit amounts, times and numbers. Empty choices if unsuitable."
             else -> "Match the requested weather. Otherwise choose a daytime start (07:00 to 20:00) with minimum precipitation chance. " +
-                "Compare all hours of the activity. Hours is duration. In one sentence in $outputLanguage name a specific " +
+                "Compare all hours of the activity. $durationHint In one sentence in $outputLanguage name a specific " +
                 "forecast factor and its practical benefit. Omit numbers and times. Empty choices if unsuitable."
         }
         val pattern = if (final) "NONE|$line" else choices
@@ -395,8 +403,8 @@ internal class ForecastPlanner(
             events.isEmpty() -> 112
             else -> 136
         }
-        return PlanQuery(ids, instructions, input(ids, length, events, compact, keys, final), pattern, budget, final,
-            labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions, references)
+        return PlanQuery(ids, instructions, input(ids, length, events, compact, keys, final && !classifyDuration), pattern, budget, final,
+            labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions, references, classifyDuration)
     }
 
     /** LiteRT 0.16 exposes counts after prefill. Estimate before calling it, reserving
@@ -426,25 +434,26 @@ internal class ForecastPlanner(
     // One ranked result keeps the explanation and its evidence in one context.
     // The optional timeline cannot force an extra call or remove a start.
     private fun finalQuery(ids: List<Int>, length: Int, grouped: Boolean = false): PlanQuery? {
-        val compact = query(ids, length, true).takeIf(::fits) ?: return null
+        val classifyDuration = grouped && fixedHours == null && length == 1
+        val compact = query(ids, length, true, classifyDuration = classifyDuration).takeIf(::fits) ?: return null
         val context = eventHours(ids, length, grouped)
         val events = timeline(context)
         if (events.isEmpty()) return compact
-        return query(ids, length, true, events, context).takeIf(::fits) ?: compact
+        return query(ids, length, true, events, context, classifyDuration).takeIf(::fits) ?: compact
     }
 
     // Find a fitting prefix. More than one call is needed only for a long input or
     // when the comparison benchmark explicitly forces small batches.
-    private fun split(pool: List<Int>, length: Int, cap: Int): List<List<Int>> {
+    private fun split(pool: List<Int>, length: Int, cap: Int, grouped: Boolean = false): List<List<Int>> {
         val batches = mutableListOf<List<Int>>()
         var from = 0
         while (from < pool.size) {
             var hi = minOf(pool.size, from + cap)
             var lo = from
-            if (finalQuery(pool.subList(from, hi), length) != null) lo = hi
+            if (finalQuery(pool.subList(from, hi), length, grouped) != null) lo = hi
             while (lo < hi) {
                 val mid = (lo + hi + 1) / 2
-                if (finalQuery(pool.subList(from, mid), length) != null) lo = mid else hi = mid - 1
+                if (finalQuery(pool.subList(from, mid), length, grouped) != null) lo = mid else hi = mid - 1
             }
             if (lo == from) throw ForecastTooDetailed()
             batches += pool.subList(from, lo)
@@ -526,7 +535,7 @@ internal class ForecastPlanner(
                 if (covered(id, length)) finalists += id
             }
             if (finalists.isEmpty()) throw NoModelSuggestion()
-            val next = split(finalists, length, finalists.size)
+            val next = split(finalists, length, finalists.size, grouped = true)
             if (next.size >= batches.size) throw ForecastTooDetailed()
             batches = next
         }

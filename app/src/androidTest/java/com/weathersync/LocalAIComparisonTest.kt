@@ -12,6 +12,7 @@ import com.weathersync.features.activityPlanning.data.SingleForecast
 import com.weathersync.features.activityPlanning.data.toForecast
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
+import com.weathersync.utils.ai.ConfirmPlanDuration
 import com.weathersync.utils.ai.LocalWeatherAI
 import com.weathersync.utils.ai.isCompletePlannerExplanation
 import kotlinx.coroutines.*
@@ -266,6 +267,28 @@ class LocalAIComparisonTest {
         val forecast = changingForecast(start)
         replayGoals(start, forecast, mapOf("Talking a walk with my gf" to forecast.forecast.indices),
             constraints = PlanConstraints(), expectGroups = true)
+    }
+
+    @Test fun replayLongerActivityOnCpu() {
+        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("longerReplay") == "true")
+        val start = LocalDateTime.of(2027, 5, 10, 12, 0)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ai = LocalWeatherAI(LocalPlannerStore(instrumentation.targetContext), { start.minusMinutes(30) })
+        val replies = mutableListOf<String>()
+        val confirmed = try {
+            runBlocking {
+                ai.plan("I want to take a walk for two hours.", changingForecast(start), true) { message ->
+                    replies += message
+                    instrumentation.sendStatus(2, Bundle().apply {
+                        putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$message\n")
+                    })
+                }
+            }
+            false
+        } catch (_: ConfirmPlanDuration) { true }
+        assertTrue("Do not shorten a multi-hour activity", confirmed)
+        assertTrue(replies.count { it.startsWith("Planner group selection:") } > 1)
+        assertTrue(replies.single { it.startsWith("Planner raw JSON:") }.contains("multiple_hours"))
     }
 
     private fun changingForecast(start: LocalDateTime): Forecast {
