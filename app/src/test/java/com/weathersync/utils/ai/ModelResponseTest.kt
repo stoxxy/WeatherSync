@@ -48,6 +48,15 @@ class ModelResponseTest {
         }
     }
 
+    @Test fun singleComparisonInfersHoursBeforeTheStartAndRetainsMultiHourRequests() {
+        val labels = mapOf("Overcast_id17" to 17)
+        val schema = Json.parseToJsonElement(planSchema(labels, null)).jsonObject
+        val choice = schema.getValue("properties").jsonObject.getValue("choices").jsonObject.getValue("items").jsonObject
+        assertEquals(listOf("hours", "start", "weather_benefit"), choice.getValue("properties").jsonObject.keys.toList())
+        val raw = """{"choices":[{"hours":2,"start":"Overcast_id17","weather_benefit":"A gentle wind makes walking pleasant."}]}"""
+        assertEquals("17/2: A gentle wind makes walking pleasant.", planLines(raw, labels))
+    }
+
     @Test fun groupedDurationIsDecodedBeforeAnyStartEvenWhenThereIsNoChoice() {
         val labels = mapOf("Overcast_id19" to 19)
         val schema = Json.parseToJsonElement(planSchema(labels, null, classifyDuration = true)).jsonObject

@@ -15,7 +15,7 @@ Skrypt `.github/scripts/test-device-location.sh` tworzy na maszynie CI własny e
 | replayInformalActivityOnCpu | Potoczny opis z literówką i skrótem, bez podanego czasu trwania. Model porównuje kilka grup w prognozie obejmującej 48 różnych godzin. Test sprawdza uzyskanie odpowiedzi zgodnej z wierszem źródłowym, bez oceny optymalności. |
 | replayLongerActivityOnCpu | Ta sama prognoza i wyraźna prośba o dwugodzinny spacer w samym opisie. Aplikacja powinna poprosić o potwierdzenie czasu trwania przed porównaniem pełnych przedziałów. |
 
-W czterech ostatnich testach sprawdzamy E2B. Wariant 1B jest punktem odniesienia. Zielone zadanie pomiarowe 1B może zawierać negatywny wynik generowania. Należy odczytać status i treść odpowiedzi z raportu. Wynik testu tygodniowego dotyczy prognozy o małej liczbie profili. Nie wyznacza czasu działania dla 168 różnych wierszy.
+Dla obu modeli wykonujemy próby spaceru, podziału prognozy, potocznego opisu i dłuższej aktywności. Próby przeciwnych celów i tygodnia dotyczą tylko E2B. Wariant 1B jest punktem odniesienia. Zielone zadanie pomiarowe 1B może zawierać negatywny wynik generowania. Należy odczytać status i treść odpowiedzi z raportu. Wynik testu tygodniowego dotyczy prognozy o małej liczbie profili. Nie wyznacza czasu działania dla 168 różnych wierszy.
 
 Eksperyment `replayNightWalkOnCpu` powtarza próbę spaceru, zmieniając wyłącznie zapytanie z „walking” na „walking at night”. Oczekiwany jest ten sam łagodniejszy profil, tym razem poza godzinami 07–20. Skrypt zgłasza ostrzeżenie w przypadku nietrafnego wyboru w dodatkowej próbie nocnej.
 
