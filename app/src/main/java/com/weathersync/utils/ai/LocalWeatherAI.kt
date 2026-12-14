@@ -40,10 +40,8 @@ internal class LocalWeatherAI(
             planner.generate(batches, use24h, nowAtRequest) { query ->
                 currentCoroutineContext().ensureActive()
                 val raw = if (query.final) {
-                    val format = query.sentencePattern()?.let { ResponseFormat.regex(it) }
-                        ?: ResponseFormat.json(query.schema())
                     val json = engine.answer(query.instructions, query.prompt, query.outputTokens,
-                        format, allowEmpty = true)
+                        ResponseFormat.json(query.schema()), allowEmpty = true)
                     replayOutput?.invoke("Planner raw JSON:\n$json")
                     query.parse(json)
                 } else {

@@ -35,26 +35,10 @@ internal data class PlanQuery(
     val maxChoices: Int,
     val hasTimeline: Boolean,
     val conditions: Map<Int, String> = emptyMap(),
-    val events: Map<String, EventReference> = emptyMap(),
-    val conditionStarts: Map<String, Int> = emptyMap()
+    val events: Map<String, EventReference> = emptyMap()
 ) {
-    private val allowedLabels get() = if (conditionStarts.isEmpty()) labels else labels + conditionStarts
-    fun schema() = planSchema(allowedLabels, fixedDuration, maxChoices)
-    // When the same start can be cited by two kinds of keys, the model may
-    // enumerate matching IDs in its reason. Restrict generation to the same
-    // JSON structure with one sentence, keeping the language unconstrained.
-    fun sentencePattern(): String? {
-        if (conditionStarts.isEmpty()) return null
-        val names = allowedLabels.keys
-        require(names.all { it.matches(Regex("[A-Za-z0-9_-]+")) })
-        val label = names.joinToString("|", "(", ")")
-        val duration = fixedDuration?.toString() ?: "([1-9]|[1-9][0-9]|1[0-5][0-9]|16[0-8])"
-        val reason = """[^"\\0-9\r\n.!?。！？؟।]+[.!?。！？؟।]"""
-        val entry = """\{\n?"start":\n?"$label",\n?"hours":\n?$duration\n?,\n?"reason":\n?"$reason"\n?\}"""
-        return """\{\n?"choices":\n?\[\n?($entry)?\n?\]\n?\}"""
-    }
-
-    fun parse(json: String) = planLines(json, allowedLabels, events)
+    fun schema() = planSchema(labels, fixedDuration, maxChoices)
+    fun parse(json: String) = planLines(json, labels, events)
 
     fun selectedWindow(raw: String): String {
         if (raw == "INVALID" || raw == "NONE") return raw
@@ -346,11 +330,6 @@ internal class ForecastPlanner(
                 groups.size <= 3 && groups.values.any { it.any(::daytime) && !it.all(::daytime) }
             }
         val keys = if (periodFirst) periodKeys(ids) else emptyMap()
-        // The model can also ask for an observed phenomenon directly, without
-        // first having to infer which risk percentile it belongs to.
-        val conditionStarts = linkedMapOf<String, Int>()
-        val phenomena = if (periodFirst) ids.map { profiles[it][4].replace(labelSeparator, "_").trim('_') }
-            .distinct().takeIf { it.size > 1 }.orEmpty() else emptyList()
         val references = mutableMapOf<String, EventReference>()
         if (final) for (id in ids) {
             val clock = times[id].toLocalTime().format(keyTime)
@@ -377,12 +356,7 @@ internal class ForecastPlanner(
                     }
                 }
             } else if (periodFirst) {
-                val prefix = keys.getValue(id)
-                labels["${prefix}_${clock}_id$id"] = id
-                if (phenomena.isNotEmpty()) {
-                    val period = prefix.substringBefore('_')
-                    conditionStarts["${sky}_${period}_${clock}_id$id"] = id
-                }
+                labels["${keys.getValue(id)}_${clock}_id$id"] = id
             } else {
                 // Emit the observed condition first. Its continuation in the JSON grammar
                 // contains only times at which that condition actually occurs.
@@ -409,12 +383,11 @@ internal class ForecastPlanner(
                 "Hours is duration. Write one sentence in $outputLanguage explaining how this fits the request. " +
                 "Omit intensity, times and numbers. Empty choices if unsuitable."
             periodFirst ->
-                (if (phenomena.isEmpty()) "" else
-                    "For a requested weather phenomenon start directly with its name (${phenomena.joinToString(" or ")}), then the period. ") +
-                "For ordinary activities use Daytime_lowest by default or Nighttime_lowest at night. " +
-                "Percentages are precipitation risks. If equal, use the period alone. " +
-                "Hours is duration. In $outputLanguage give one practical benefit of the weather. " +
-                "Omit codes, IDs, numbers and times. Empty choices if unsuitable."
+                "Choose one start key. Percentages are the risk of precipitation, not suitability scores. " +
+                "Use these prefixes for ordinary outdoor activities: Daytime_lowest by default, " +
+                "Nighttime_lowest if requested at night. If all risks are equal, use the period alone. " +
+                "Requested weather takes priority. To observe precipitation, use Daytime_highest or Nighttime_highest when it matches the forecast. " +
+                "Hours is duration. Explain one benefit in $outputLanguage, without numbers or times. Empty choices if unsuitable."
             compact -> goal + "Start with the matching sky condition, P (precipitation %), temperature, HHmm, id. " +
                 "Hours is duration. Explain how the selected weather helps in one sentence in $outputLanguage. " +
                 "Preserve uncertainty. Omit amounts, times and numbers. Empty choices if unsuitable."
@@ -430,7 +403,7 @@ internal class ForecastPlanner(
             else -> 136
         }
         return PlanQuery(ids, instructions, input(ids, length, events, compact, keys), pattern, budget, final,
-            labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions, references, conditionStarts)
+            labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions, references)
     }
 
     /** LiteRT 0.16 exposes counts after prefill. Estimate before calling it, reserving
