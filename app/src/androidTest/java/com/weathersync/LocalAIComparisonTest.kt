@@ -12,6 +12,7 @@ import com.weathersync.features.activityPlanning.data.SingleForecast
 import com.weathersync.features.activityPlanning.data.toForecast
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
+import com.weathersync.utils.ai.CalendarQuery
 import com.weathersync.utils.ai.ConfirmPlanDuration
 import com.weathersync.utils.ai.LocalWeatherAI
 import com.weathersync.utils.ai.isCompletePlannerExplanation
@@ -290,6 +291,40 @@ class LocalAIComparisonTest {
             "Going back home from the office this wednesday" to idsOn(LocalDate.of(2026, 12, 16)),
             "Going back home from the office this friday" to idsOn(LocalDate.of(2026, 12, 18))
         ), constraints = PlanConstraints(), now = now, expectCalendar = true)
+    }
+
+    /** Isolate day interpretation from ranking. Keep all outcomes, including failures. */
+    @OptIn(com.google.ai.edge.litertlm.ExperimentalApi::class)
+    @Test fun replayDayInterpretationOnCpu() {
+        assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("dayReplay") == "true")
+        val today = LocalDate.of(2026, 12, 14)
+        val cases = linkedMapOf(
+            "Taking a walk with my dog" to "ANY",
+            "Going back home from the office tomorrow" to "Tuesday_2026-12-15/unspecified",
+            "Wracam z biura do domu w tę środę" to "Wednesday_2026-12-16/unspecified",
+            "В эту среду поеду домой из офиса" to "Wednesday_2026-12-16/unspecified",
+            "I want to take a walk for two hours this Wednesday" to "Wednesday_2026-12-16/multiple_hours"
+        )
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val store = LocalPlannerStore(instrumentation.targetContext)
+        val ai = LocalWeatherAI(store)
+        val errors = mutableListOf<String>()
+        runBlocking {
+            store.withTextEngine { engine ->
+                for ((request, expected) in cases) {
+                    val q = CalendarQuery(today, request, inferDuration = true)
+                    val started = SystemClock.elapsedRealtime()
+                    val actual = with(ai) { engine.readCalendar(q) }
+                    val ms = SystemClock.elapsedRealtime() - started
+                    val line = "Day request=$request expected=$expected actual=$actual elapsedMs=$ms"
+                    instrumentation.sendStatus(2, Bundle().apply {
+                        putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$line\n")
+                    })
+                    if (actual != expected) errors += line
+                }
+            }
+        }
+        assertTrue(errors.joinToString("\n"), errors.isEmpty())
     }
 
     /** Vary all weather fields so the model has to rank across groups of different hours. */

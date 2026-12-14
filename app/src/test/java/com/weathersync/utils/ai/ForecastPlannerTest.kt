@@ -37,29 +37,32 @@ class ForecastPlannerTest {
         val p = ForecastPlanner("Going back home from the office this wednesday",
             Forecast(rows, 7, "Wrocław"), today, PlanConstraints())
         var calls = 0
-        val wednesday = p.requestedBatches(true) { q ->
+        val resolved = p.forRequest { q ->
             calls++
             assertTrue(q.prompt.contains("Monday_2026-12-14"))
             assertTrue(q.prompt.contains("Monday_2026-12-21"))
             assertTrue(q.prompt.contains("this wednesday"))
             assertFalse(q.prompt.contains("Wrocław"))
-            assertTrue(Regex(q.pattern).matches("Wednesday_2026-12-16"))
-            "Wednesday_2026-12-16"
+            assertTrue(Regex(q.pattern).matches("Wednesday_2026-12-16/unspecified"))
+            "Wednesday_2026-12-16/unspecified"
         }
+        val wednesday = resolved.batches(true)
         assertEquals(1, calls)
         assertEquals((35..58).toList(), wednesday.flatten())
-        val result = p.generate(wednesday, true, { today }) { q ->
+        val result = resolved.generate(wednesday, true, { today }) { q ->
             assertTrue(q.starts.all { it in 35..58 })
+            assertEquals(1, q.fixedDuration)
+            assertFalse(q.classifyDuration)
             if (!q.final) q.labels.keys.first() else "${q.starts.first()}/1: $reason"
         }
         assertEquals(start.plusDays(2), result.firstStart)
         assertFailsWith<NoModelSuggestion> {
-            p.generate(wednesday, true, { today }) { q ->
+            resolved.generate(wednesday, true, { today }) { q ->
                 if (!q.final) q.labels.keys.first() else "138/1: $reason"
             }
         }
-        assertEquals((155..167).toList(), p.requestedBatches { "Monday_2026-12-21" }.flatten())
-        assertEquals((0..10).toList(), p.requestedBatches { "Monday_2026-12-14" }.flatten())
+        assertEquals((155..167).toList(), p.forRequest { "Monday_2026-12-21/one_hour" }.batches().flatten())
+        assertEquals((0..10).toList(), p.forRequest { "Monday_2026-12-14/unspecified" }.batches().flatten())
     }
 
     @Test fun blockedMissingOrInvalidCalendarDayNeverWidensTheSearch() = runTest {
@@ -68,39 +71,58 @@ class ForecastPlannerTest {
             Forecast(rows, 7, "Test"), start.plusHours(12), limits)
         for (limit in listOf(PlanConstraints(windBelowKmh = 10.0), PlanConstraints(startFrom = start.plusDays(3)))) {
             val p = weekly(limit)
-            assertFailsWith<NoForecastWindow> { p.requestedBatches { "Wednesday_2026-12-16" } }
-            assertEquals(p.batches(), p.requestedBatches { "ANY" })
+            assertFailsWith<NoForecastWindow> { p.forRequest { "Wednesday_2026-12-16/unspecified" } }
+            assertEquals(p.batches(), p.forRequest { "ANY" }.batches())
         }
         val p = weekly(PlanConstraints())
         for (key in listOf("", "Sunday_2026-12-16", "Wednesday", "ANY extra")) {
-            assertFailsWith<NoModelSuggestion> { p.requestedBatches { key } }
+            assertFailsWith<NoModelSuggestion> { p.forRequest { key } }
         }
-        assertFailsWith<NoForecastWindow> { p.requestedBatches { "OUTSIDE" } }
+        assertFailsWith<NoForecastWindow> { p.forRequest { "OUTSIDE" } }
         val short = planner(List(48) { row(it) })
-        assertFailsWith<NoForecastWindow> { short.requestedBatches { "Wednesday_2026-12-16" } }
+        assertFailsWith<NoForecastWindow> { short.forRequest { "Wednesday_2026-12-16/unspecified" } }
     }
 
     @Test fun dateRestrictsStartWithoutCuttingAnOvernightWindowOrBridgingGaps() = runTest {
         val onWednesday = "Wednesday_2026-12-16"
         val rows = List(96) { row(it) }
         val p = planner(rows, PlanConstraints(durationHours = 2))
-        val days = p.requestedBatches { onWednesday }
+        val bounded = p.forRequest { onWednesday }
+        val days = bounded.batches()
         assertEquals((48..71).toList(), days.flatten())
-        val result = p.generate(days, true, { now }) { q ->
+        val result = bounded.generate(days, true, { now }) { q ->
             assertTrue(q.final)
             "71/2: $reason"
         }
         assertTrue(result.text.contains("2026-12-16 23:00 – 2026-12-17 01:00"))
         val gap = planner(rows.filterIndexed { i, _ -> i != 72 }, PlanConstraints(durationHours = 2))
-        assertEquals((48..70).toList(), gap.requestedBatches { onWednesday }.flatten())
+        assertEquals((48..70).toList(), gap.forRequest { onWednesday }.batches().flatten())
     }
 
     @Test fun singleDaySkipsCalendarAndWeekAcrossYearBoundaryUsesLocalRequestDate() = runTest {
-        val short = planner(List(12) { row(it) })
-        assertEquals(short.batches(), short.requestedBatches { error("Single day") })
-        val q = CalendarQuery(java.time.LocalDate.of(2026, 12, 31), "tomorrow")
+        val short = ForecastPlanner("Photos", Forecast(List(12) { row(it) }, 1, "Test"), now, PlanConstraints())
+        assertSame(short, short.forRequest { error("Single day") })
+        val q = CalendarQuery(java.time.LocalDate.of(2026, 12, 31), "tomorrow", inferDuration = false)
         assertEquals(java.time.LocalDate.of(2027, 1, 1), q.startDate("Friday_2027-01-01"))
         assertNull(q.startDate("ANY"))
+    }
+
+    @Test fun datedDurationIsResolvedWithoutUsingForecastClockTimes() = runTest {
+        val p = planner(List(96) { row(it) }, text = "This Wednesday for two hours")
+        assertFailsWith<ConfirmPlanDuration> {
+            p.forRequest { q ->
+                assertTrue(Regex(q.pattern).matches("Wednesday_2026-12-16/multiple_hours"))
+                "Wednesday_2026-12-16/multiple_hours"
+            }
+        }
+        assertFailsWith<NoModelSuggestion> { p.forRequest { "Wednesday_2026-12-16" } }
+        val short = planner(List(12) { row(it) })
+        assertFailsWith<NoForecastWindow> { short.forRequest { "Wednesday_2026-12-16/unspecified" } }
+        val confirmed = planner(List(96) { row(it) }, PlanConstraints(2)).forRequest { q ->
+            assertFalse(Regex(q.pattern).matches("Wednesday_2026-12-16/one_hour"))
+            "Wednesday_2026-12-16"
+        }
+        assertEquals((48..71).toList(), confirmed.batches().flatten())
     }
 
     @Test fun onlyFeasiblePairReachesModelAtAll214Offsets() = runTest {
