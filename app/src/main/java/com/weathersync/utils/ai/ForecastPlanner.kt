@@ -411,8 +411,9 @@ internal class ForecastPlanner(
 
     /** LiteRT 0.16 exposes counts after prefill. Estimate before calling it, reserving
      * room for the conversation template and answer. The engine is the final bound. */
-    private fun fits(q: PlanQuery): Boolean {
-        val text = q.instructions + q.prompt
+    private fun fits(q: PlanQuery) = fits(q.instructions + q.prompt, q.outputTokens)
+
+    private fun fits(text: String, outputTokens: Int): Boolean {
         var cost = 0
         var letters = 0
         for (c in text) {
@@ -430,7 +431,7 @@ internal class ForecastPlanner(
                 }
             }
         }
-        return cost + q.outputTokens + 112 <= LocalPlannerStore.MODEL_CONTEXT_TOKENS
+        return cost + outputTokens + 112 <= LocalPlannerStore.MODEL_CONTEXT_TOKENS
     }
 
     // One ranked result keeps the explanation and its evidence in one context.
@@ -467,8 +468,26 @@ internal class ForecastPlanner(
         return batches
     }
 
-    fun batches(forceSmallBatches: Boolean = false): List<List<Int>> =
-        split(starts, hours, if (forceSmallBatches) 12 else starts.size)
+    /** Bind the requested start date before any group can eliminate its hours.
+     * Keep source IDs and the entire forecast for windows crossing midnight. */
+    suspend fun requestedBatches(
+        forceSmallBatches: Boolean = false,
+        resolveDay: suspend (CalendarQuery) -> String
+    ): List<List<Int>> {
+        if (times.first().toLocalDate() == times.last().toLocalDate()) return batches(forceSmallBatches)
+        val calendar = CalendarQuery(now.toLocalDate(), request)
+        if (!fits(calendar.instructions + calendar.prompt, calendar.outputTokens)) throw ForecastTooDetailed()
+        val day = calendar.startDate(resolveDay(calendar)) ?: return batches(forceSmallBatches)
+        currentCoroutineContext().ensureActive()
+        val eligible = starts.filter { times[it].toLocalDate() == day }
+        if (eligible.isEmpty()) throw NoForecastWindow()
+        return batches(eligible, forceSmallBatches)
+    }
+
+    fun batches(forceSmallBatches: Boolean = false) = batches(starts, forceSmallBatches)
+
+    private fun batches(pool: List<Int>, forceSmallBatches: Boolean) =
+        split(pool, hours, if (forceSmallBatches) 12 else pool.size)
 
     private data class Choice(val id: Int, val length: Int, val reason: String)
 

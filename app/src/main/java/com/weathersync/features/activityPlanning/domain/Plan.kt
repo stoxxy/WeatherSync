@@ -10,7 +10,7 @@ data class PlanAnswer(
     val selectedIds: List<Int> = emptyList()
 )
 
-/** Only limits explicitly confirmed on the form may remove starts.
+/** Explicit form limits apply independently of any start day identified by the model.
  * Times are local to the forecast. An activity may end exactly at finishBy. */
 data class PlanConstraints(
     val durationHours: Int? = null,

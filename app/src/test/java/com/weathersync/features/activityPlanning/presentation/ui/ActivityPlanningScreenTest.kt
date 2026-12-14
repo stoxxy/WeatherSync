@@ -94,6 +94,15 @@ class ActivityPlanningScreenTest {
         compose.runOnIdle { assertTrue(cancelled) }
     }
 
+    @Test fun resultDisplaysTheLocalWeekdayOfTheSelectedStart() {
+        val start = java.time.LocalDateTime.of(2026, 12, 16, 17, 0)
+        val weekday = start.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL,
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .targetContext.resources.configuration.locales[0])
+        render(ActivityPlanningUIState(firstStart = start, result = "2026-12-16 17:00 · 3.0 °C · 8.0 km/h · 5.0%\nLight wind."))
+        compose.onNodeWithText(weekday, substring = true).performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun resultPreservesMeasurementsAndModelExplanation() {
         render(ActivityPlanningUIState(
             result = "2026-12-14 08:00 · 3.0 °C · 8.0 km/h · 5.0%\nSłaby wiatr sprzyja spacerowi."

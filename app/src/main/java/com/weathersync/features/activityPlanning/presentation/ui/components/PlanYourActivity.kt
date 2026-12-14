@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -55,6 +56,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.format.TextStyle
 
 @Composable
 internal fun PlanYourActivity(
@@ -116,7 +118,7 @@ internal fun PlanYourActivity(
             }
         }
     }
-    state.result?.takeIf { it.isNotBlank() }?.let { Result(it) }
+    state.result?.takeIf { it.isNotBlank() }?.let { Result(it, state.firstStart) }
 }
 
 @Composable
@@ -143,7 +145,7 @@ internal fun Progress(state: ActivityPlanningUIState) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Result(answer: String) {
+private fun Result(answer: String, firstStart: LocalDateTime?) {
     val request = remember { BringIntoViewRequester() }
     LaunchedEffect(answer) {
         withFrameNanos { }
@@ -156,7 +158,9 @@ private fun Result(answer: String) {
         color = MaterialTheme.colorScheme.primaryContainer
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.ap_result), style = MaterialTheme.typography.titleSmall)
+            val heading = stringResource(R.string.ap_result)
+            val weekday = firstStart?.dayOfWeek?.getDisplayName(TextStyle.FULL, LocalConfiguration.current.locales[0])
+            Text(if (weekday == null) heading else "$heading · $weekday", style = MaterialTheme.typography.titleSmall)
             for (window in answer.split("\n\n")) {
                 val header = window.substringBefore('\n')
                 val timing = header.substringBefore(" · ")
