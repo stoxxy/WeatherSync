@@ -154,11 +154,11 @@ replay_model() {
     "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
     check_model_case "$model_name" replaySplitForecastOnCpu splitReplay || split_status=$?
     "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
+    check_model_case "$model_name" replayInformalActivityOnCpu informalReplay || informal_status=$?
+    "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
+    check_model_case "$model_name" replayLongerActivityOnCpu longerReplay || longer_status=$?
+    "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
     if [[ "$model_name" == gemma-4-e2b-it ]]; then
-        check_model_case "$model_name" replayInformalActivityOnCpu informalReplay || informal_status=$?
-        "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
-        check_model_case "$model_name" replayLongerActivityOnCpu longerReplay || longer_status=$?
-        "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
         check_model_case "$model_name" replayOppositeGoalsOnCpu intentReplay || intent_status=$?
         "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
         check_model_case "$model_name" replayWeekOnCpu weekReplay || week_status=$?
