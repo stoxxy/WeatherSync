@@ -44,7 +44,6 @@
     <string name="ap_model_missing">Import a local model first.</string>
     <string name="ap_memory">Not enough memory. Close other apps or try a smaller model.</string>
     <string name="ap_runtime">This device could not run the local model.</string>
-    <string name="ap_invalid">Describe the activity you want to plan.</string>
     <string name="ap_confirm">Set the duration in whole hours under time and weather limits.</string>
     <string name="ap_none">No complete time slot meets your limits in this forecast.</string>
     <string name="ap_detailed">The forecast is too detailed for the model. Select a shorter time range.</string>

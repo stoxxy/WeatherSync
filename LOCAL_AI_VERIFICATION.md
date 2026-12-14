@@ -12,14 +12,15 @@ Skrypt `.github/scripts/test-device-location.sh` tworzy na maszynie CI własny e
 | replaySplitForecastOnCpu | Przejście dwóch grup i finału przy identycznej pogodzie, bez oceny jakości rankingu |
 | replayOppositeGoalsOnCpu | Dwa różne cele fotograficzne w tej samej lokalizacji i tych samych dziewięciu godzinach |
 | replayWeekOnCpu | Znalezienie jedynego pogodnego okresu na siódmy dzień przy trzech powtarzających się profilach |
+| replayInformalActivityOnCpu | Potoczny opis z literówką i skrótem, bez podanego czasu trwania. Model porównuje kilka grup w prognozie obejmującej 48 różnych godzin. Test sprawdza uzyskanie odpowiedzi zgodnej z wierszem źródłowym, bez oceny optymalności. |
 
-Testy przeciwnych celów i tygodnia dotyczą E2B. Wariant 1B jest punktem odniesienia. Zielone zadanie pomiarowe 1B może zawierać negatywny wynik generowania. Należy odczytać status i treść odpowiedzi z raportu. Wynik testu tygodniowego dotyczy prognozy o małej liczbie profili. Nie wyznacza czasu działania dla 168 różnych wierszy.
+Testy przeciwnych celów, tygodnia i potocznego opisu dotyczą E2B. Wariant 1B jest punktem odniesienia. Zielone zadanie pomiarowe 1B może zawierać negatywny wynik generowania. Należy odczytać status i treść odpowiedzi z raportu. Wynik testu tygodniowego dotyczy prognozy o małej liczbie profili. Nie wyznacza czasu działania dla 168 różnych wierszy.
 
 Eksperyment `replayNightWalkOnCpu` powtarza próbę spaceru, zmieniając wyłącznie zapytanie z „walking” na „walking at night”. Oczekiwany jest ten sam łagodniejszy profil, tym razem poza godzinami 07–20. Skrypt zgłasza ostrzeżenie w przypadku nietrafnego wyboru w dodatkowej próbie nocnej.
 
 Próba kontrolna `replaySnowGrainsOnCpu` korzysta z tych samych 48 godzin. Polecenie dotyczy fotografowania śniegu ziarnistego w dzień. Powinien zostać wybrany drugi profil z wyższym prawdopodobieństwem opadów. Błędny wybór generuje ostrzeżenie. Dla powtarzających się profili etykiety `lowest`, `intermediate` i `highest` opisują wyłącznie położenie względem minimum i maksimum prawdopodobieństwa opadów w danej porze. Jeżeli wartości są równe, etykiety te są pomijane.
 
-Dodatkowy eksperyment `replayChangingForecastOnCpu` sprawdza wybór pory na zdjęcia we mgle. Każdy z 48 wierszy różni się od pozostałych. Mgła występuje tylko przez trzy godziny drugiego dnia. W raporcie E2B widać wybory pośrednie oraz odpowiedź końcową. Błędna rekomendacja w tym eksperymencie generuje ostrzeżenie i pozostaje w raporcie. Cztery testy z tabeli muszą przejść dla E2B.
+Dodatkowy eksperyment `replayChangingForecastOnCpu` sprawdza wybór pory na zdjęcia we mgle. Każdy z 48 wierszy różni się od pozostałych. Mgła występuje tylko przez trzy godziny drugiego dnia. W raporcie E2B widać wybory pośrednie oraz odpowiedź końcową. Błędna rekomendacja w tym eksperymencie generuje ostrzeżenie i pozostaje w raporcie. Wszystkie pięć testów z tabeli muszą przejść dla E2B.
 
 ## Pomiar na telefonie
 

@@ -183,7 +183,6 @@ internal fun ErrorMessage(error: PlannerError) {
         PlannerError.MEMORY -> R.string.ap_memory
         PlannerError.RUNTIME -> R.string.ap_runtime
         PlannerError.FORECAST_EXPIRED -> R.string.ap_expired
-        PlannerError.INVALID_ACTIVITY -> R.string.ap_invalid
         PlannerError.CONFIRM_DURATION -> R.string.ap_confirm
         PlannerError.NO_WINDOW -> R.string.ap_none
         PlannerError.TOO_DETAILED -> R.string.ap_detailed
