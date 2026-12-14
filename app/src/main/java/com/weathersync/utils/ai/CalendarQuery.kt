@@ -12,7 +12,8 @@ internal class CalendarQuery(today: LocalDate, request: String, private val infe
         "${weekday}_$date"
     }
     val instructions = "Extract the required start day from the request. " +
-        "Return ANY if no single day is specified. A duration or time of day alone means ANY. " +
+        "Default to ANY unless the user explicitly specifies one calendar day. " +
+        "Never assume today. Weather, duration and time of day alone always mean ANY. " +
         "For a weekday or date return its calendar key. Return OUTSIDE for dates outside the calendar." +
         if (inferDuration) " Only for a calendar key append /unspecified unless the user states a duration. " +
             "Use /one_hour for one hour or /multiple_hours for longer. A date is not a duration." else ""
