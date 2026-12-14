@@ -68,7 +68,8 @@ class PlannerStudyTest {
 
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val bytes = instrumentation.context.assets.open("planner-study.json").use { it.readBytes() }
+        val file = if (args.getString("horizon") == "true") "planner-horizon.json" else "planner-study.json"
+        val bytes = instrumentation.context.assets.open(file).use { it.readBytes() }
         val entries = JSONArray(bytes.toString(Charsets.UTF_8))
         val cases = (0 until entries.length()).map { entries.getJSONObject(it) }
         val ids = cases.map { it.getString("id") }

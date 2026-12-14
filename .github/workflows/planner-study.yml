@@ -74,7 +74,7 @@ jobs:
         with:
           name: WeatherSync-planner-androidTest
           path: app/build/outputs/apk/androidTest/debug
-      - name: Run 7 frozen cases twice on Android 35 CPU
+      - name: Run the selected study twice per shard on Android 35 CPU
         timeout-minutes: 25
         run: bash .github/scripts/test-device-location.sh study ${{ matrix.shard }}
       - uses: actions/upload-artifact@v4
