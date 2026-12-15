@@ -1,7 +1,7 @@
 name: Frozen Activity Planning study
 on:
   push:
-    branches: ['thesis/planner-study-42']
+    branches: ['thesis/planner-study-a-replication']
 permissions:
   contents: read
 
@@ -60,6 +60,7 @@ jobs:
     needs: build
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         shard: [0, 1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
