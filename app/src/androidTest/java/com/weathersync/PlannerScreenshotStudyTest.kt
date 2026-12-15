@@ -111,6 +111,7 @@ class PlannerScreenshotStudyTest {
 
         val previousTimeZone = TimeZone.getDefault()
         TimeZone.setDefault(TimeZone.getTimeZone("Europe/Warsaw"))
+        check(ZoneId.systemDefault().id == "Europe/Warsaw")
 
         compose.setContent {
             WeatherSyncTheme {

@@ -60,6 +60,7 @@ done
 
 "${adb[@]}" shell input keyevent KEYCODE_WAKEUP
 "${adb[@]}" shell wm dismiss-keyguard
+"${adb[@]}" shell cmd uimode night no
 "${adb[@]}" shell wm size 1080x2400
 "${adb[@]}" shell wm density 420
 "${adb[@]}" shell wm size | grep -Fq 'Override size: 1080x2400'
