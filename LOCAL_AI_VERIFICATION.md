@@ -40,7 +40,7 @@ adb shell am instrument -w -e weatherBenchmark true -e repeats 3 \
 adb exec-out run-as com.weathersync.planner cat no_backup/local-ai-comparison.csv > local-ai-comparison.csv
 ```
 
-Test przywraca czas pobrania, aby kolejne próby korzystały z tych samych godzin. Porównuje domyślny podział z limitem 12 propozycji w grupie. Plik CSV zawiera identyfikator modelu, czas, próbkowaną pamięć PSS i status każdej próby. Próbkowanie co 200 ms może przeoczyć szczyt użycia pamięci. Raport nie zawiera współrzędnych ani tekstu zapytania. Nie publikuj plików urządzenia bez ich wcześniejszego sprawdzenia.
+Test przywraca czas pobrania, aby kolejne próby korzystały z tych samych godzin. Porównuje adaptacyjny podział używany przez aplikację z historycznym wariantem benchmarkowym, który ogranicza grupę do 12 propozycji. Wariant benchmarkowy nie jest dostępny w zwykłej kompilacji aplikacji. Plik CSV zawiera identyfikator modelu, czas, próbkowaną pamięć PSS i status każdej próby. Próbkowanie co 200 ms może przeoczyć szczyt użycia pamięci. Raport nie zawiera współrzędnych ani tekstu zapytania. Nie publikuj plików urządzenia bez ich wcześniejszego sprawdzenia.
 
 Weryfikację ręczną przeprowadź także po odłączeniu sieci. Sprawdź widoczność lokalizacji, anulowanie generowania i usunięcie poprzedniej odpowiedzi po zmianie zapytania. Dla każdej rekomendacji oceń oddzielnie termin, zgodność każdego twierdzenia z danymi i poprawność językową.
 

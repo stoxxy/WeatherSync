@@ -25,7 +25,9 @@ import java.time.LocalDateTime
 internal class LocalWeatherAI(
     private val store: LocalPlannerStore,
     private val nowAtRequest: () -> LocalDateTime = LocalDateTime::now,
-    private val multipass: Boolean = com.weathersync.BuildConfig.MULTIPASS_PLANNER
+    // The application uses adaptive batches. Tests can opt into the historical
+    // fixed-size variant only to reproduce benchmark results.
+    private val multipass: Boolean = false
 ) {
     suspend fun plan(
         activity: String,
