@@ -114,7 +114,7 @@ class PlannerScreenshotStudyTest {
         check(ZoneId.systemDefault().id == "Europe/Warsaw")
 
         compose.setContent {
-            WeatherSyncTheme {
+            WeatherSyncTheme(darkTheme = false) {
                 Surface(Modifier.fillMaxSize()) {
                     ActivityPlanningScreenContent(
                         state = screenState.value,
@@ -236,6 +236,11 @@ class PlannerScreenshotStudyTest {
     private fun capture(tag: String, name: String) {
         compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
         compose.waitForIdle()
+        // The semantics tree may already expose the new node while RenderThread still
+        // presents the preceding frame to UiAutomation. Wait for several display frames
+        // so the system screenshot corresponds to the state asserted above.
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        SystemClock.sleep(500)
         val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, name)
             .outputStream().use { output -> check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) }
