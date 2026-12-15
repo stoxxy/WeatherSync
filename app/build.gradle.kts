@@ -18,7 +18,6 @@ android {
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk.abiFilters += setOf("arm64-v8a", "x86_64")
-        buildConfigField("boolean", "MULTIPASS_PLANNER", providers.gradleProperty("benchmarkMultipass").orNull.toBoolean().toString())
     }
 
     testOptions.unitTests.isIncludeAndroidResources = true

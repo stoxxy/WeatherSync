@@ -43,7 +43,7 @@ class LocalAIComparisonTest {
             }
 
     @Test fun replayWalkingExplanationsOnCpu() {
-        assumeTrue("Device replay is opt-in", InstrumentationRegistry.getArguments().getString("plannerAdviceReplay") == "true")
+        assumeTrue("Device replay is opt-in", InstrumentationRegistry.getArguments().getString("walkingReplay") == "true")
         walk("walking", daytime = true)
     }
 

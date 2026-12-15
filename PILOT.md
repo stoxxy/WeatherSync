@@ -1,6 +1,6 @@
 # Pilotaż planowania aktywności
 
-Test `ThesisPilotTest` zachowuje identyfikatory 17–32 z eksperymentu obejmującego wcześniej dwa ekrany. Każda para zawiera te same dane i ten sam cel w dwóch wariantach. Wariant `full` pokazuje wszystkie dopuszczalne początki przedziałów. Wariant `reduced` pozostawia co drugi dopuszczalny początek wyłącznie na potrzeby eksperymentu. Aplikacja nie stosuje tej redukcji. Kolejność wariantów jest naprzemienna.
+Test `ThesisPilotTest` zachowuje historyczne identyfikatory 17–32, aby wyniki dało się porównać z wcześniejszym protokołem. Każda para zawiera te same dane i ten sam cel w dwóch wariantach. Wariant `full` pokazuje wszystkie dopuszczalne początki przedziałów. Wariant `reduced` pozostawia co drugi dopuszczalny początek wyłącznie na potrzeby eksperymentu. Aplikacja nie stosuje tej redukcji. Kolejność wariantów jest naprzemienna.
 
 | Scenariusz | PL | EN | RU | ES | Znaczenie |
 | --- | --- | --- | --- | --- | --- |
