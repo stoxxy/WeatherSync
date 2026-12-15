@@ -40,8 +40,8 @@ import com.weathersync.utils.ai.NoForecastWindow
 import com.weathersync.utils.ai.NoModelSuggestion
 import java.io.File
 import java.security.MessageDigest
-import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicLong
@@ -69,7 +69,7 @@ import org.junit.runner.RunWith
 class PlannerScreenshotStudyTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val now = LocalDateTime.of(2026, 12, 14, 0, 0)
+    private val defaultNow = LocalDateTime.of(2026, 12, 14, 0, 0)
     private val modelSha = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
     private val screenState = mutableStateOf(ActivityPlanningUIState())
 
@@ -109,6 +109,9 @@ class PlannerScreenshotStudyTest {
         check(digest.digest().hex() == modelSha) { "Unexpected E2B model hash" }
         runBlocking { check(VerifiedModelFile(model).isRecognized()) }
 
+        val previousTimeZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("Europe/Warsaw"))
+
         compose.setContent {
             WeatherSyncTheme {
                 Surface(Modifier.fillMaxSize()) {
@@ -139,14 +142,14 @@ class PlannerScreenshotStudyTest {
                 .put("density_dpi", metrics.densityDpi)
                 .put("ui_locale", context.resources.configuration.locales[0].toLanguageTag())
                 .put("system_time_zone", TimeZone.getDefault().id).put("forecast_zone", "Europe/Warsaw")
-                .put("test_clock", now.toString())
+                .put("default_test_clock", defaultNow.toString())
                 .put("model_sha256", modelSha).put("fixture_sha256", fixtureSha)
                 .put("scenario_count", selected.size)
                 .put("rendering", "Actual planner outcome rendered by ActivityPlanningScreenContent; ViewModel bypassed")
                 .toString() + "\n"
         )
 
-        val ai = LocalWeatherAI(LocalPlannerStore(context), { now })
+        val store = LocalPlannerStore(context)
         val previous = Locale.getDefault()
         var infrastructureFailed = false
         try {
@@ -156,18 +159,26 @@ class PlannerScreenshotStudyTest {
                     val language = item.getString("lang")
                     require(language in setOf("en", "pl", "ru"))
                     Locale.setDefault(Locale.forLanguageTag(language))
+                    val scenarioNow = item.optString("now").takeIf { it.isNotBlank() }
+                        ?.let { LocalDateTime.parse(it) } ?: defaultNow
+                    val ai = LocalWeatherAI(store, { scenarioNow })
                     val input = constraints(item)
                     val base = ActivityPlanningUIState(
                         activity = item.getString("request"),
                         constraints = input,
                         hasModel = true,
-                        forecast = snapshot(item)
+                        forecast = snapshot(item, scenarioNow)
                     )
                     show(base.copy(operation = PlannerOperation.GENERATE))
-                    val pending = async(Dispatchers.Default) { measure(item, ai) }
+                    val pending = async(Dispatchers.Default) { measure(item, ai, scenarioNow) }
                     delay(250)
                     val generating = if (!pending.isCompleted) {
-                        "$runId-$id-generating.png".also { capture("ActivityPlannerProgress", it) }
+                        val name = "$runId-$id-generating.png"
+                        capture("ActivityPlannerProgress", name)
+                        if (pending.isCompleted) {
+                            check(File(context.noBackupFilesDir, name).delete())
+                            null
+                        } else name
                     } else null
                     val outcome = pending.await()
                     val finalState = if (outcome.answer != null) {
@@ -179,17 +190,29 @@ class PlannerScreenshotStudyTest {
                     val suffix = if (outcome.answer == null) "error" else "result"
                     val result = "$runId-$id-$suffix.png"
                     capture(if (outcome.answer == null) "PlannerError" else "PlanResult", result)
+                    val expectedIds = (0 until item.getJSONArray("expected").length())
+                        .map { item.getJSONArray("expected").getInt(it) }.toSet()
+                    val selectedIds = outcome.answer?.selectedIds.orEmpty()
+                    val selectionCriterionMet = if (expectedIds.isEmpty()) {
+                        outcome.status == "no_window"
+                    } else {
+                        selectedIds.isNotEmpty() && selectedIds.all { it in expectedIds }
+                    }
                     val row = JSONObject().put("kind", "result").put("id", id)
-                        .put("locale", Locale.getDefault().toLanguageTag())
+                        .put("request_locale", Locale.getDefault().toLanguageTag())
                         .put("request", item.getString("request"))
+                        .put("test_clock", scenarioNow.toString())
+                        .put("forecast_start", forecastStart(item, scenarioNow).toString())
                         .put("days", item.getInt("days")).put("form", item.getJSONObject("form"))
+                        .put("calendar_expectation", item.getString("calendar"))
                         .put("criterion", item.getString("criterion"))
                         .put("expected_ids", item.getJSONArray("expected"))
                         .put("status", outcome.status).put("elapsed_ms", outcome.elapsedMs)
+                        .put("selection_criterion_met", selectionCriterionMet)
                         .put("baseline_pss_kib", outcome.baselinePssKib)
                         .put("peak_sampled_pss_kib", outcome.peakPssKib)
                         .put("response", outcome.answer?.text ?: JSONObject.NULL)
-                        .put("selected_ids", JSONArray(outcome.answer?.selectedIds.orEmpty()))
+                        .put("selected_ids", JSONArray(selectedIds))
                         .put("generating_screenshot", generating ?: JSONObject.NULL)
                         .put("result_screenshot", result)
                     outcome.exception?.let { row.put("exception", it) }
@@ -199,6 +222,7 @@ class PlannerScreenshotStudyTest {
             }
         } finally {
             Locale.setDefault(previous)
+            TimeZone.setDefault(previousTimeZone)
         }
         check(!infrastructureFailed) { "At least one scenario ended with an unexpected infrastructure error" }
     }
@@ -228,7 +252,7 @@ class PlannerScreenshotStudyTest {
         )
     }
 
-    private fun snapshot(item: JSONObject): SavedForecast {
+    private fun snapshot(item: JSONObject, scenarioNow: LocalDateTime): SavedForecast {
         val units = ForecastUnits("iso8601", "°C", "%", "°C", "km/h", "%", "WMO", "m", "hPa")
         val hourly = Hourly(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
             emptyList(), emptyList(), emptyList())
@@ -236,19 +260,23 @@ class PlannerScreenshotStudyTest {
             data = OpenMeteoForecast(units, hourly, displayZone = "Europe/Warsaw"),
             locality = "Wrocław, Poland",
             zone = "Europe/Warsaw",
-            fetchedAt = Instant.parse("2026-12-13T23:00:00Z"),
+            fetchedAt = scenarioNow.atZone(ZoneId.of("Europe/Warsaw")).toInstant(),
             days = item.getInt("days")
         )
     }
 
-    private fun forecast(item: JSONObject): Forecast {
+    private fun forecastStart(item: JSONObject, scenarioNow: LocalDateTime): LocalDateTime =
+        item.optString("start").takeIf { it.isNotBlank() }?.let { LocalDateTime.parse(it) } ?: scenarioNow
+
+    private fun forecast(item: JSONObject, scenarioNow: LocalDateTime): Forecast {
         val days = item.getInt("days")
         val rows = item.getJSONArray("rows")
+        val start = forecastStart(item, scenarioNow)
         require(days in setOf(2, 7) && rows.length() == days * 24)
         return Forecast(List(rows.length()) { index ->
             val values = rows.getJSONObject(index)
             SingleForecast(
-                ForecastValue(now.plusHours(index.toLong()).toString(), "iso8601"),
+                ForecastValue(start.plusHours(index.toLong()).toString(), "iso8601"),
                 ForecastValue(values.getDouble("temp"), "°C"),
                 ForecastValue(values.getDouble("humidity"), "%"),
                 ForecastValue(values.getDouble("feels"), "°C"),
@@ -261,10 +289,14 @@ class PlannerScreenshotStudyTest {
         }, days, "Wrocław, Poland")
     }
 
-    private suspend fun measure(item: JSONObject, ai: LocalWeatherAI): Outcome = coroutineScope {
+    private suspend fun measure(
+        item: JSONObject,
+        ai: LocalWeatherAI,
+        scenarioNow: LocalDateTime
+    ): Outcome = coroutineScope {
         val request = item.getString("request")
         require(request.isNotBlank() && request.length <= maxActivityInputLength)
-        val forecast = forecast(item)
+        val forecast = forecast(item, scenarioNow)
         val limits = requireNotNull(constraints(item).parse(forecast.forecastDays))
         val baseline = Debug.getPss()
         val peak = AtomicLong(baseline)
@@ -276,7 +308,7 @@ class PlannerScreenshotStudyTest {
         }
         var answer: PlanAnswer? = null
         var error: PlannerError? = null
-        var status = "accepted"
+        var status = "answer"
         var exception: String? = null
         val started = SystemClock.elapsedRealtime()
         try {

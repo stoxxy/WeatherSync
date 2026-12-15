@@ -44,7 +44,7 @@ if [[ ! -s "$ANDROID_AVD_HOME/$name.ini" ]]; then
     printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd_dir" > "$ANDROID_AVD_HOME/$name.ini"
 fi
 
-emulator_log="$output/emulator.log"
+emulator_log="$output/emulator-$suite-$shard.log"
 "$sdk/emulator/emulator" -avd "$name" -port 5580 -no-window -no-audio -no-snapshot \
     -no-boot-anim -gpu swiftshader_indirect -memory "$emulator_memory_mb" >"$emulator_log" 2>&1 &
 emulator_pid=$!
@@ -77,7 +77,7 @@ rm "$model"
 run_id="screens-${suite,,}-${shard}"
 horizon=false
 [[ "$suite" == H ]] && horizon=true
-instrumentation="$output/instrumentation.txt"
+instrumentation="$output/instrumentation-$suite-$shard.txt"
 failed=0
 timeout --signal=TERM --kill-after=20s 1500s "${adb[@]}" shell am instrument -w \
     -e study "$GITHUB_SHA" -e runId "$run_id" -e shards "$shards" -e shard "$shard" \
@@ -100,7 +100,7 @@ reports = list(root.glob("screens-*.jsonl"))
 assert len(reports) == 1, f"expected one report, found {len(reports)}"
 rows = [json.loads(line) for line in reports[0].read_text().splitlines()]
 results = [row for row in rows if row.get("kind") == "result"]
-expected = 6 if sys.argv[2] == "H" else 42 // int(sys.argv[3])
+expected = 7 if sys.argv[2] == "H" else 42 // int(sys.argv[3])
 assert len(results) == expected, (len(results), expected)
 result_files = {row["result_screenshot"] for row in results}
 generating_files = {row["generating_screenshot"] for row in results if row.get("generating_screenshot")}
@@ -118,7 +118,8 @@ summary = {
     "generating_png_count": len(generating_files), "sha256": checksums,
 }
 summary["scenario_ids"] = [row["id"] for row in results]
-(root / "artifact-summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
+(root / f"artifact-summary-{sys.argv[2]}-{sys.argv[4]}.json").write_text(
+    json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
 print(json.dumps(summary, ensure_ascii=False))
 PY
 
