@@ -60,6 +60,9 @@ done
 
 "${adb[@]}" shell input keyevent KEYCODE_WAKEUP
 "${adb[@]}" shell wm dismiss-keyguard
+"${adb[@]}" shell wm size 1080x2400
+"${adb[@]}" shell wm density 420
+"${adb[@]}" shell wm size | grep -Fq 'Override size: 1080x2400'
 "${adb[@]}" install -r -t app/build/outputs/apk/debug/app-debug.apk
 "${adb[@]}" install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 "${adb[@]}" shell run-as com.weathersync.planner mkdir -p no_backup
