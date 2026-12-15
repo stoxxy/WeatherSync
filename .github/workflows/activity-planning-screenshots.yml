@@ -69,7 +69,11 @@ jobs:
           pattern: activity-planning-screens-*
           path: downloaded
           merge-multiple: true
-      - name: Verify and index the 48-scenario gallery
+      - uses: actions/download-artifact@v4
+        with:
+          name: planner-screenshot-apks
+          path: apks
+      - name: Verify and index the 49-scenario gallery
         env:
           STUDY_COMMIT: ${{ github.sha }}
           STUDY_RUN_ID: ${{ github.run_id }}
@@ -81,13 +85,17 @@ jobs:
           gallery = pathlib.Path('gallery')
           gallery.mkdir()
           reports = sorted(source.glob('screens-*.jsonl'))
+          summaries = sorted(source.glob('artifact-summary-*.json'))
+          instrumentation = sorted(source.glob('instrumentation-*.txt'))
           assert len(reports) == 4, [p.name for p in reports]
+          assert len(summaries) == 4, [p.name for p in summaries]
+          assert len(instrumentation) == 4, [p.name for p in instrumentation]
           expected = []
           for fixture in ('app/src/androidTest/assets/planner-study.json',
                           'app/src/androidTest/assets/planner-horizon.json'):
               expected.extend(json.loads(pathlib.Path(fixture).read_text()))
           expected_ids = {row['id'] for row in expected}
-          assert len(expected_ids) == 48
+          assert len(expected_ids) == 49
 
           metas, rows = [], []
           for report in reports:
@@ -96,9 +104,49 @@ jobs:
               rows.extend(row for row in entries if row.get('kind') == 'result')
               shutil.copy2(report, gallery / report.name)
           assert len(metas) == 4
-          assert len(rows) == 48
+          assert len(rows) == 49
           assert {row['id'] for row in rows} == expected_ids
-          assert len({row['id'] for row in rows}) == 48
+          assert len({row['id'] for row in rows}) == 49
+
+          expected_meta = {
+              ('planner-study.json', 3, 0), ('planner-study.json', 3, 1),
+              ('planner-study.json', 3, 2), ('planner-horizon.json', 1, 0),
+          }
+          assert {(meta['fixture'], meta['shards'], meta['shard']) for meta in metas} == expected_meta
+          assert all(meta['app_revision'] == os.environ['STUDY_COMMIT'] for meta in metas)
+          assert all(str(meta['workflow_run_id']) == os.environ['STUDY_RUN_ID'] for meta in metas)
+          assert len({meta['model_sha256'] for meta in metas}) == 1
+          assert metas[0]['model_sha256'] == '181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c'
+
+          for fixture in ('app/src/androidTest/assets/planner-study.json',
+                          'app/src/androidTest/assets/planner-horizon.json'):
+              fixture_path = pathlib.Path(fixture)
+              fixture_sha = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
+              matching_meta = [meta for meta in metas if meta['fixture'] == fixture_path.name]
+              assert matching_meta and all(meta['fixture_sha256'] == fixture_sha for meta in matching_meta)
+              shutil.copy2(fixture_path, gallery / fixture_path.name)
+
+          for row in rows:
+              expected_row_ids = set(row['expected_ids'])
+              selected_row_ids = set(row['selected_ids'])
+              computed = (row['status'] == 'no_window') if not expected_row_ids else (
+                  bool(selected_row_ids) and selected_row_ids <= expected_row_ids)
+              assert row['selection_criterion_met'] == computed, row['id']
+
+          summary_ids = set()
+          for summary_file in summaries:
+              summary = json.loads(summary_file.read_text())
+              summary_ids.update(summary['scenario_ids'])
+              assert summary['scenario_count'] == len(summary['scenario_ids'])
+              for name, expected_sha in summary['sha256'].items():
+                  evidence = source / name
+                  assert evidence.is_file(), evidence
+                  assert hashlib.sha256(evidence.read_bytes()).hexdigest() == expected_sha, name
+              shutil.copy2(summary_file, gallery / summary_file.name)
+          assert summary_ids == expected_ids
+          for log in instrumentation:
+              assert 'OK (1 test)' in log.read_text()
+              shutil.copy2(log, gallery / log.name)
 
           for row in rows:
               result = source / row['result_screenshot']
@@ -116,6 +164,8 @@ jobs:
               'study_commit': os.environ['STUDY_COMMIT'],
               'workflow_run_id': os.environ['STUDY_RUN_ID'],
               'scenario_count': len(rows),
+              'selection_pass_count': sum(
+                  bool(row['selection_criterion_met']) for row in rows),
               'method': ('The real local planner produced each outcome from a synthetic fixture. '
                          'The outcome was then rendered by the production ActivityPlanningScreenContent '
                          'Composable. ActivityPlanningViewModel, location, cache freshness and network '
@@ -128,8 +178,9 @@ jobs:
               json.dumps(index, ensure_ascii=False, indent=2) + '\n')
           with (gallery / 'index.csv').open('w', newline='') as handle:
               writer = csv.DictWriter(handle, fieldnames=[
-                  'id', 'locale', 'days', 'request', 'status', 'elapsed_ms',
-                  'selected_ids', 'expected_ids', 'generating_screenshot', 'result_screenshot'])
+                  'id', 'request_locale', 'days', 'request', 'status', 'selection_criterion_met',
+                  'elapsed_ms', 'selected_ids', 'expected_ids', 'generating_screenshot',
+                  'result_screenshot'])
               writer.writeheader()
               for row in rows:
                   writer.writerow({
@@ -139,16 +190,29 @@ jobs:
                   })
           method = '''# WeatherSync Activity Planning screenshot gallery
 
-          This gallery contains one new run of each of the 42 A scenarios and six H scenarios.
-          The pinned Gemma 4 E2B model and the real local planner produced every recorded outcome.
+          This gallery contains one new run of each of the 42 A scenarios, six H scenarios,
+          and the R01 calendar regression.
+          The real local planner handled every scenario with the pinned Gemma 4 E2B model available.
+          Strict form limits can reject a scenario before model inference.
           The test then rendered that outcome with the production ActivityPlanningScreenContent
           Composable and captured the emulator display. It did not pass through ActivityPlanningViewModel,
           location, forecast persistence, cache freshness or the network. The fixtures use a fixed synthetic
-          clock of 2026-12-14T00:00 and a Europe/Warsaw forecast label. The emulator UI locale is recorded
-          in each shard metadata record. These images are a separate single-pass series and must not be used
+          clock of 2026-12-14T00:00; R01 uses 2026-12-14T12:23 and a forecast beginning at 13:00.
+          All cases use Europe/Warsaw. The emulator UI locale is recorded in each shard metadata record.
+          The recorded selection criterion passes when all selected source IDs are inside the permitted set;
+          an empty permitted set requires the planner to return no forecast window. This count does not
+          independently assess the factual quality of generated explanations; the responses are retained
+          for a separate qualitative review. These images are a separate single-pass series and must not be used
           as visual proof of the numerical results measured on 14 December 2026.
           '''
           (gallery / 'METHOD.md').write_text('\n'.join(line.strip() for line in method.splitlines()).strip() + '\n')
+          apk_sums = {
+              file.name: hashlib.sha256(file.read_bytes()).hexdigest()
+              for file in sorted(pathlib.Path('apks').rglob('*.apk'))
+          }
+          assert len(apk_sums) == 2, apk_sums
+          (gallery / 'APK-SHA256SUMS').write_text(
+              '\n'.join(f"{sha}  {name}" for name, sha in apk_sums.items()) + '\n')
           sums = []
           for file in sorted(gallery.iterdir()):
               if file.name == 'SHA256SUMS':
