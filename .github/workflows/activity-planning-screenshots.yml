@@ -1,0 +1,167 @@
+name: Capture Activity Planning Scenarios
+
+on:
+  push:
+    branches: ['thesis/activity-planning-screenshots']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile app and screenshot study
+        run: bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: planner-screenshot-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+
+  capture:
+    needs: build
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { name: A-0, suite: A, shards: 3, shard: 0 }
+          - { name: A-1, suite: A, shards: 3, shard: 1 }
+          - { name: A-2, suite: A, shards: 3, shard: 2 }
+          - { name: H-0, suite: H, shards: 1, shard: 0 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: planner-screenshot-apks
+          path: app/build/outputs/apk
+      - name: Capture real result screens for ${{ matrix.name }}
+        run: bash .github/scripts/capture-planner-study.sh '${{ matrix.suite }}' '${{ matrix.shards }}' '${{ matrix.shard }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: activity-planning-screens-${{ matrix.name }}
+          path: ${{ runner.temp }}/planner-screenshot-study/${{ matrix.suite }}-${{ matrix.shard }}/
+          if-no-files-found: warn
+
+  aggregate:
+    needs: capture
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: activity-planning-screens-*
+          path: downloaded
+          merge-multiple: true
+      - name: Verify and index the 48-scenario gallery
+        env:
+          STUDY_COMMIT: ${{ github.sha }}
+          STUDY_RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import csv, hashlib, json, os, pathlib, shutil
+
+          source = pathlib.Path('downloaded')
+          gallery = pathlib.Path('gallery')
+          gallery.mkdir()
+          reports = sorted(source.glob('screens-*.jsonl'))
+          assert len(reports) == 4, [p.name for p in reports]
+          expected = []
+          for fixture in ('app/src/androidTest/assets/planner-study.json',
+                          'app/src/androidTest/assets/planner-horizon.json'):
+              expected.extend(json.loads(pathlib.Path(fixture).read_text()))
+          expected_ids = {row['id'] for row in expected}
+          assert len(expected_ids) == 48
+
+          metas, rows = [], []
+          for report in reports:
+              entries = [json.loads(line) for line in report.read_text().splitlines()]
+              metas.extend(row for row in entries if row.get('kind') == 'meta')
+              rows.extend(row for row in entries if row.get('kind') == 'result')
+              shutil.copy2(report, gallery / report.name)
+          assert len(metas) == 4
+          assert len(rows) == 48
+          assert {row['id'] for row in rows} == expected_ids
+          assert len({row['id'] for row in rows}) == 48
+
+          for row in rows:
+              result = source / row['result_screenshot']
+              assert result.is_file() and result.stat().st_size > 0, result
+              shutil.copy2(result, gallery / result.name)
+              generating = row.get('generating_screenshot')
+              if generating:
+                  progress = source / generating
+                  assert progress.is_file() and progress.stat().st_size > 0, progress
+                  shutil.copy2(progress, gallery / progress.name)
+
+          rows.sort(key=lambda row: row['id'])
+          index = {
+              'kind': 'WeatherSync Activity Planning screenshot gallery',
+              'study_commit': os.environ['STUDY_COMMIT'],
+              'workflow_run_id': os.environ['STUDY_RUN_ID'],
+              'scenario_count': len(rows),
+              'method': ('The real local planner produced each outcome from a synthetic fixture. '
+                         'The outcome was then rendered by the production ActivityPlanningScreenContent '
+                         'Composable. ActivityPlanningViewModel, location, cache freshness and network '
+                         'were intentionally bypassed. This is a new single-pass screenshot series, not '
+                         'a visual record of the 14 December study runs.'),
+              'shard_metadata': metas,
+              'scenarios': rows,
+          }
+          (gallery / 'index.json').write_text(
+              json.dumps(index, ensure_ascii=False, indent=2) + '\n')
+          with (gallery / 'index.csv').open('w', newline='') as handle:
+              writer = csv.DictWriter(handle, fieldnames=[
+                  'id', 'locale', 'days', 'request', 'status', 'elapsed_ms',
+                  'selected_ids', 'expected_ids', 'generating_screenshot', 'result_screenshot'])
+              writer.writeheader()
+              for row in rows:
+                  writer.writerow({
+                      key: json.dumps(row[key], ensure_ascii=False)
+                      if key in {'selected_ids', 'expected_ids'} else row.get(key)
+                      for key in writer.fieldnames
+                  })
+          method = '''# WeatherSync Activity Planning screenshot gallery
+
+          This gallery contains one new run of each of the 42 A scenarios and six H scenarios.
+          The pinned Gemma 4 E2B model and the real local planner produced every recorded outcome.
+          The test then rendered that outcome with the production ActivityPlanningScreenContent
+          Composable and captured the emulator display. It did not pass through ActivityPlanningViewModel,
+          location, forecast persistence, cache freshness or the network. The fixtures use a fixed synthetic
+          clock of 2026-12-14T00:00 and a Europe/Warsaw forecast label. The emulator UI locale is recorded
+          in each shard metadata record. These images are a separate single-pass series and must not be used
+          as visual proof of the numerical results measured on 14 December 2026.
+          '''
+          (gallery / 'METHOD.md').write_text('\n'.join(line.strip() for line in method.splitlines()).strip() + '\n')
+          sums = []
+          for file in sorted(gallery.iterdir()):
+              if file.name == 'SHA256SUMS':
+                  continue
+              sums.append(f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}")
+          (gallery / 'SHA256SUMS').write_text('\n'.join(sums) + '\n')
+          print(json.dumps({'scenarios': len(rows),
+                            'result_pngs': len(list(gallery.glob('*-result.png'))) +
+                                           len(list(gallery.glob('*-error.png'))),
+                            'generating_pngs': len(list(gallery.glob('*-generating.png')))}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: activity-planning-screenshot-gallery
+          path: gallery/
+          if-no-files-found: error
