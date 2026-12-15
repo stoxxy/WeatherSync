@@ -92,8 +92,8 @@ private fun modelStamp(file: File): String? = runCatching {
 /** The model and receipt live in the app's private no-backup directory. Caller holds the engine lock. */
 internal class VerifiedModelFile(
     private val file: File,
-    private val expectedSize: Long = 2_588_147_712L,
-    private val expectedSha256: String = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c",
+    private val expectedSize: Long = 2_481_831_936L,
+    private val expectedSha256: String = "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415",
     private val stamp: (File) -> String? = ::modelStamp
 ) {
     private val receipt = File(file.parentFile, "${file.name}.verified")
