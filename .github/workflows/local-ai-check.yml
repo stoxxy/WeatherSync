@@ -1,9 +1,9 @@
 name: Verify Activity Planning
 on:
   push:
-    branches: ['thesis/activity-planning-only']
+    branches: ['thesis/activity-planning-e2b-2026-12-14']
   pull_request:
-    branches: ['thesis/activity-planning-only']
+    branches: ['thesis/activity-planning-e2b-2026-12-14']
   workflow_dispatch:
 permissions:
   contents: read

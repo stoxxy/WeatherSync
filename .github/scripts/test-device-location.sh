@@ -137,10 +137,23 @@ replay_model() {
     local split_status=0
 
     # These are published model exports. Model weights stay on the disposable runner.
-    curl --fail --location --silent --show-error --retry 2 --retry-delay 2 \
-        --connect-timeout 15 --max-time 240 "$model_url" --output "$model" || return 2
-    printf '%s  %s\n' "$expected_sha" "$model" | sha256sum --check --status || return 2
-    [[ "$(stat -c '%s' "$model")" == "$expected_bytes" ]] || return 2
+    echo "Downloading model: $model_name"
+    if ! curl --fail --location --silent --show-error --retry 3 --retry-delay 5 \
+        --connect-timeout 30 --max-time 600 "$model_url" --output "$model"; then
+        echo "::error title=Model download failed::$model_name"
+        return 2
+    fi
+    local actual_sha actual_bytes
+    actual_sha=$(sha256sum "$model" | awk '{print $1}') || return 2
+    actual_bytes=$(stat -c '%s' "$model") || return 2
+    if [[ "$actual_sha" != "$expected_sha" ]]; then
+        echo "::error title=Model SHA-256 mismatch::$model_name expected $expected_sha, got $actual_sha"
+        return 2
+    fi
+    if [[ "$actual_bytes" != "$expected_bytes" ]]; then
+        echo "::error title=Model size mismatch::$model_name expected $expected_bytes bytes, got $actual_bytes"
+        return 2
+    fi
     printf '\nVerified model: %s; bytes: %s; SHA-256: %s; AVD RAM: %s MB\n' \
         "$model_name" "$expected_bytes" "$expected_sha" "$emulator_memory_mb" | tee "$replay_dir/$model_name-model.txt" || return 2
 
@@ -239,8 +252,8 @@ fi
 if [[ "$suite" != baseline ]]; then
     recommended_status=0
     replay_model gemma-4-e2b-it \
-        'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm' \
-        181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c 2588147712 || recommended_status=$?
+        'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/ee5aff3ceb300961612fa38b314dd4ff8dfabea0/gemma-4-E2B-it.litertlm' \
+        3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415 2481831936 || recommended_status=$?
     printf 'E2B gating exit status: %s (0 passed, 1 generation failed, 2 infrastructure failed)\n' \
         "$recommended_status" | tee -a "$replay_dir/gemma-4-e2b-it-model.txt"
     if (( recommended_status != 0 )); then
