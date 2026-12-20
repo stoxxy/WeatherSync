@@ -61,8 +61,16 @@ class PlannerStudyTest {
         val shards = args.getString("shards")?.toInt() ?: 1
         val shard = args.getString("shard")?.toInt() ?: 0
         val repeats = args.getString("repeats")?.toInt() ?: 1
+        val contextTokens = args.getString("contextTokens")?.toInt()
+            ?: LocalPlannerStore.MODEL_CONTEXT_TOKENS
+        val contextOrder = args.getString("contextOrder").orEmpty()
+        val avdRamMiB = args.getString("avdRamMiB")?.toInt()
         val requested = args.getString("cases")?.split(',')
         require(shard in 0 until shards && repeats in 1..10)
+        require(contextTokens in setOf(1024, 2048, 4096))
+        require(contextOrder.split(',').filter { it.isNotBlank() }.map { it.toInt() }.toSet() ==
+            setOf(1024, 2048, 4096))
+        require(avdRamMiB != null && avdRamMiB > 0)
         require(requested == null || (shards == 1 && requested.distinct().size == requested.size))
         require(!BuildConfig.MULTIPASS_PLANNER) { "Use the default planner settings" }
 
@@ -93,14 +101,15 @@ class PlannerStudyTest {
         runBlocking { check(VerifiedModelFile(model).isRecognized()) }
         val report = File(context.noBackupFilesDir, "study-$runId-$shard.jsonl")
         check(report.createNewFile()) { "Report already exists. Pick a new runId" }
-        val store = LocalPlannerStore(context)
+        val store = LocalPlannerStore(context, contextTokens)
         val ai = LocalWeatherAI(store, { now })
         val meta = JSONObject().put("kind", "meta").put("app_revision", revision)
             .put("run_id", runId).put("shard", shard).put("shards", shards)
             .put("app_package", context.packageName).put("device", Build.MODEL)
             .put("sdk", Build.VERSION.SDK_INT).put("abi", Build.SUPPORTED_ABIS.first())
             .put("model_sha256", modelSha).put("fixture_sha256", digest.digest(bytes).hex())
-            .put("backend", "CPU").put("context_tokens", LocalPlannerStore.MODEL_CONTEXT_TOKENS)
+            .put("backend", "CPU").put("context_tokens", contextTokens)
+            .put("context_order", contextOrder).put("avd_ram_mib", avdRamMiB)
             .put("now", now.toString()).put("case_ids", JSONArray(selected))
             .put("target_count", selected.size * repeats).put("repeats", repeats)
         report.appendText("$meta\n")
@@ -116,7 +125,7 @@ class PlannerStudyTest {
                         .put("locale", Locale.getDefault().toLanguageTag())
                     report.appendText("$row\n")
                     Log.i("WeatherSyncStudy", "begin id=$id repeat=$iteration")
-                    measure(item, ai, row)
+                    measure(item, ai, row, contextTokens)
                     row.put("kind", "result")
                     report.appendText("$row\n")
                     Log.i("WeatherSyncStudy", "end id=$id repeat=$iteration status=${row.getString("status")}")
@@ -150,7 +159,12 @@ class PlannerStudyTest {
         if (times.size == 1) 1L else Duration.between(times.first(), times.last()).toHours()
     }
 
-    private suspend fun measure(item: JSONObject, ai: LocalWeatherAI, row: JSONObject) = coroutineScope {
+    private suspend fun measure(
+        item: JSONObject,
+        ai: LocalWeatherAI,
+        row: JSONObject,
+        contextTokens: Int
+    ) = coroutineScope {
         val request = item.getString("request")
         require(request.isNotBlank() && request.length <= maxActivityInputLength)
         val forecast = forecast(item)
@@ -209,7 +223,7 @@ class PlannerStudyTest {
         // Recreate candidate sets AFTER the timed call. Reuse its exact calendar
         // reply, without extra inference or any access to expected outcomes.
         try {
-            val planner = ForecastPlanner(request, forecast, now, limits)
+            val planner = ForecastPlanner(request, forecast, now, limits, contextTokens = contextTokens)
             row.put("eligible_ids", JSONArray(planner.batches().flatten()))
             if (day != null) {
                 val resolved = planner.forRequest { day }
