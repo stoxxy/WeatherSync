@@ -1,0 +1,2 @@
+Independent replication 2 for the controlled 1024/2048/4096-token H01-H06 comparison.
+The workflow keeps the model, fixture, planner settings, emulator profile and balanced context order unchanged.
