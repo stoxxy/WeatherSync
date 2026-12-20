@@ -34,7 +34,13 @@ internal class LocalWeatherAI(
         constraints: PlanConstraints = PlanConstraints(),
         replayOutput: ((String) -> Unit)? = null
     ): PlanAnswer {
-        val planner = ForecastPlanner(activity, forecast, nowAtRequest(), constraints)
+        val planner = ForecastPlanner(
+            activity,
+            forecast,
+            nowAtRequest(),
+            constraints,
+            contextTokens = store.modelContextTokens
+        )
         return store.withTextEngine { engine ->
             val resolved = planner.forRequest { calendar ->
                 val key = engine.readCalendar(calendar)
