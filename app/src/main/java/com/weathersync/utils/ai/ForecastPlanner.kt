@@ -76,7 +76,8 @@ internal class ForecastPlanner(
     private val now: LocalDateTime,
     private val limits: PlanConstraints,
     private val language: String = Locale.getDefault().toLanguageTag(),
-    private val startDay: LocalDate? = null
+    private val startDay: LocalDate? = null,
+    private val contextTokens: Int = LocalPlannerStore.MODEL_CONTEXT_TOKENS
 ) {
     // When the app and instructions have the same language, preserve the
     // request language. For translated output name the locale explicitly.
@@ -101,6 +102,7 @@ internal class ForecastPlanner(
     private val profiles: List<List<String>>
 
     init {
+        require(contextTokens in 256..32_768)
         require(request.isNotBlank())
         if (rows.isEmpty()) throw NoForecastWindow()
         // The API normalizes clocks before this step. Never bridge a missing or repeated hour.
@@ -458,7 +460,7 @@ internal class ForecastPlanner(
                 }
             }
         }
-        return cost + outputTokens + 112 <= LocalPlannerStore.MODEL_CONTEXT_TOKENS
+        return cost + outputTokens + 112 <= contextTokens
     }
 
     // One ranked result keeps the explanation and its evidence in one context.
@@ -508,7 +510,7 @@ internal class ForecastPlanner(
         // The dated response already resolved the duration. Never ask the
         // weather comparison to infer it again from alternative clock times.
         val resolved = if (fixedHours == null) limits.copy(durationHours = 1) else limits
-        return ForecastPlanner(request, forecast, now, resolved, language, day)
+        return ForecastPlanner(request, forecast, now, resolved, language, day, contextTokens)
     }
 
     fun batches(forceSmallBatches: Boolean = false): List<List<Int>> =
