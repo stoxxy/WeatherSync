@@ -1,7 +1,7 @@
-name: Frozen Activity Planning study
+name: Activity Planning context-window ablation
 on:
   push:
-    branches: ['thesis/planner-study-42']
+    branches: ['thesis/context-window-ablation-2026-12-20']
 permissions:
   contents: read
 
@@ -64,7 +64,7 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -75,12 +75,12 @@ jobs:
         with:
           name: WeatherSync-planner-androidTest
           path: app/build/outputs/apk/androidTest/debug
-      - name: Run the selected study twice per shard on Android 35 CPU
-        timeout-minutes: 25
+      - name: Run H01-H06 twice at 1024, 2048 and 4096 tokens on Android 35 CPU
+        timeout-minutes: 50
         run: bash .github/scripts/test-device-location.sh study ${{ matrix.shard }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: study-${{ matrix.shard }}
+          name: context-window-study-${{ matrix.shard }}
           path: ${{ runner.temp }}/weather-native-model-replays/
           if-no-files-found: error
