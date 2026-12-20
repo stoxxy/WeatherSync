@@ -168,25 +168,48 @@ replay_model() {
     rm "$model" || return 2
 
     if [[ "$suite" == study ]]; then
-        local output="$replay_dir/instrumentation.txt" status=0
         local horizon=false
         if [[ "$(git log -1 --format=%s)" == *"[horizon]"* ]]; then
             horizon=true
         fi
-        local report="study-${GITHUB_SHA}-$shard.jsonl"
-        "${adb[@]}" logcat -c || return 2
-        "${adb[@]}" logcat -s WeatherSyncStudy:I WeatherSyncAI:I '*:S' > "$replay_dir/timing.txt" &
-        local logging_pid=$!
-        timeout --signal=TERM --kill-after=15s 1150s "${adb[@]}" shell am instrument -w \
-            -e study "$GITHUB_SHA" -e shard "$shard" -e shards 6 -e repeats 2 -e horizon "$horizon" \
-            -e class 'com.weathersync.PlannerStudyTest#replay' \
-            com.weathersync.planner.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$output" || status=$?
-        sleep 1
-        kill "$logging_pid" || true
-        wait "$logging_pid" || true
-        "${adb[@]}" exec-out run-as com.weathersync.planner cat "no_backup/$report" > "$replay_dir/$report" || return 2
-        (( status == 0 )) && grep -Fxq 'OK (1 test)' "$output" || return 2
-        python3 - "$replay_dir/$report" "$shard" "$horizon" <<'STUDY' || return 2
+        local context_order
+        local -a contexts
+        case $((shard % 3)) in
+            0) contexts=(1024 2048 4096); context_order='1024,2048,4096' ;;
+            1) contexts=(2048 4096 1024); context_order='2048,4096,1024' ;;
+            2) contexts=(4096 1024 2048); context_order='4096,1024,2048' ;;
+        esac
+        local study_failed=0
+        local context_tokens
+        for context_tokens in "${contexts[@]}"; do
+            local output="$replay_dir/instrumentation-ctx${context_tokens}.txt" status=0
+            local run_id="${GITHUB_SHA}-ctx${context_tokens}"
+            local report="study-${run_id}-$shard.jsonl"
+            "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
+            "${adb[@]}" logcat -c || return 2
+            "${adb[@]}" logcat -s WeatherSyncStudy:I WeatherSyncAI:I '*:S' > \
+                "$replay_dir/timing-ctx${context_tokens}.txt" &
+            local logging_pid=$!
+            timeout --signal=TERM --kill-after=15s 1050s "${adb[@]}" shell am instrument -w \
+                -e study "$GITHUB_SHA" -e runId "$run_id" -e shard "$shard" -e shards 6 \
+                -e repeats 2 -e horizon "$horizon" -e contextTokens "$context_tokens" \
+                -e contextOrder "$context_order" -e avdRamMiB "$emulator_memory_mb" \
+                -e class 'com.weathersync.PlannerStudyTest#replay' \
+                com.weathersync.planner.test/androidx.test.runner.AndroidJUnitRunner | \
+                tr -d '\r' | tee "$output" || status=$?
+            sleep 1
+            kill "$logging_pid" || true
+            wait "$logging_pid" || true
+            if ! "${adb[@]}" exec-out run-as com.weathersync.planner cat "no_backup/$report" > \
+                "$replay_dir/$report"; then
+                study_failed=1
+                continue
+            fi
+            if (( status != 0 )) || ! grep -Fxq 'OK (1 test)' "$output"; then
+                study_failed=1
+            fi
+            if ! python3 - "$replay_dir/$report" "$shard" "$horizon" "$context_tokens" \
+                "$context_order" "$emulator_memory_mb" <<'STUDY'
 import hashlib, json, os, pathlib, sys
 filename = 'planner-horizon.json' if sys.argv[3]=='true' else 'planner-study.json'
 fixture = (pathlib.Path('app/src/androidTest/assets') / filename).read_bytes()
@@ -194,13 +217,20 @@ ids = [r['id'] for r in json.loads(fixture)][int(sys.argv[2])::6]
 rows = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
 assert rows[0]['fixture_sha256'] == hashlib.sha256(fixture).hexdigest()
 assert rows[0]['app_revision'] == os.environ['GITHUB_SHA']
+assert rows[0]['context_tokens'] == int(sys.argv[4])
+assert rows[0]['context_order'] == sys.argv[5]
+assert rows[0]['avd_ram_mib'] == int(sys.argv[6])
 for kind in ['start', 'result']:
     assert sorted((r['id'],r['repeat']) for r in rows if r['kind']==kind) == sorted((i,n) for i in ids for n in (1,2))
 for r in rows:
     if r['kind']=='result':
-        print(r['id'], r['repeat'], r['status'], r['elapsed_ms'], r.get('selected_ids'))
+        print(rows[0]['context_tokens'], r['id'], r['repeat'], r['status'], r['elapsed_ms'], r.get('selected_ids'))
 STUDY
-        return 0
+            then
+                study_failed=1
+            fi
+        done
+        return "$study_failed"
     fi
 
     check_model_case "$model_name" replayWalkingExplanationsOnCpu plannerAdviceReplay || planner_status=$?
