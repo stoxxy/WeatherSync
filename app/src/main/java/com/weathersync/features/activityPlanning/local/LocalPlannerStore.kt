@@ -147,7 +147,13 @@ internal class VerifiedModelFile(
     }
 }
 
-internal class LocalPlannerStore(private val context: Context) {
+internal class LocalPlannerStore(
+    private val context: Context,
+    internal val modelContextTokens: Int = MODEL_CONTEXT_TOKENS
+) {
+    init {
+        require(modelContextTokens in 256..32_768)
+    }
     private val lock = Mutex()
     private val forecastLock = Mutex()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -214,7 +220,7 @@ internal class LocalPlannerStore(private val context: Context) {
             val engine = Engine(EngineConfig(
                 modelPath = file.absolutePath,
                 backend = Backend.CPU(),
-                maxNumTokens = MODEL_CONTEXT_TOKENS,
+                maxNumTokens = modelContextTokens,
                 cacheDir = modelCacheDirectory(file).absolutePath
             ))
             try {
@@ -263,7 +269,7 @@ internal class LocalPlannerStore(private val context: Context) {
         val directory = File(
             context.cacheDir,
             "planner-engine-${file.length()}-${file.lastModified()}-$inode-" +
-                "cpu-$MODEL_CONTEXT_TOKENS"
+                "cpu-$modelContextTokens"
         )
         require(directory.isDirectory || directory.mkdirs()) {
             "The local inference cache cannot be created"
