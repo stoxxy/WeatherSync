@@ -132,13 +132,13 @@ class ActivityPlanningScreenTest {
         render(initial)
 
         compose.onNodeWithText(context.getString(R.string.ap_stale)).assertIsDisplayed()
-        compose.onNodeWithTag("GeneratePlan").assertIsEnabled()
+        compose.onNodeWithTag("GeneratePlan").assertIsEnabled().assertIsDisplayed()
         saveRootScreenshot("freshness-stale-after-6h.png")
 
         compose.runOnIdle { state.value = initial.copy(stale = false, expired = true) }
         compose.waitForIdle()
         compose.onNodeWithText(context.getString(R.string.ap_expired)).assertIsDisplayed()
-        compose.onNodeWithTag("GeneratePlan").assertIsNotEnabled()
+        compose.onNodeWithTag("GeneratePlan").assertIsNotEnabled().assertIsDisplayed()
         saveRootScreenshot("freshness-expired-after-24h.png")
     }
 
