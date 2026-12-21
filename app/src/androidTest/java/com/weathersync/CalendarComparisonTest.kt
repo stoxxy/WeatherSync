@@ -29,20 +29,31 @@ class CalendarComparisonTest {
     @Test fun compareDaysOnCpu() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("calendarStudy") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val cases = instrumentation.context.assets.open("calendar-cases.tsv").bufferedReader().useLines { lines ->
-            lines.map { it.split('\t') }.toList()
+        fun readCases(file: String) = instrumentation.context.assets.open(file).bufferedReader().useLines { lines ->
+            lines.map { it.split('\t') }.toList().also { rows ->
+                check(rows.size == 30 && rows.all { it.size == 7 } && rows.distinctBy { it.first() }.size == rows.size)
+            }
         }
-        check(cases.size == 30 && cases.all { it.size == 7 } && cases.distinctBy { it.first() }.size == cases.size)
+        // Score the unseen set first. Replay earlier development inputs separately
+        // without repeating their reference run or pooling the two measurements.
+        val evaluation = readCases("calendar-evaluation.tsv")
+        val development = readCases("calendar-cases.tsv")
         val store = LocalPlannerStore(instrumentation.targetContext)
         val ai = LocalWeatherAI(store)
         runBlocking {
             store.withTextEngine { engine ->
-                for ((i, row) in cases.withIndex()) {
+                for ((i, row) in (evaluation + development).withIndex()) {
+                    val paired = i < evaluation.size
+                    val tag = if (paired) "CALPAIR" else "CALCHECK"
                     val today = LocalDate.parse(row[2])
                     val dates = (0L until row[3].toLong()).mapTo(linkedSetOf(), today::plusDays)
                     val previous = PreviousCalendar(today, dates, row[6])
                     val current = CalendarQuery(today, dates, row[6], inferDuration = false)
-                    val order = if (i % 2 == 0) listOf("old", "new") else listOf("new", "old")
+                    val order = when {
+                        !paired -> listOf("new")
+                        i % 2 == 0 -> listOf("old", "new")
+                        else -> listOf("new", "old")
+                    }
                     val result = JSONObject().put("id", row[0]).put("language", row[1])
                         .put("category", row[4]).put("expected", row[5]).put("first", order.first())
                     for (variant in order) {
@@ -66,7 +77,7 @@ class CalendarComparisonTest {
                             .put(variant + "Ms", SystemClock.elapsedRealtime() - start)
                     }
                     instrumentation.sendStatus(2, Bundle().apply {
-                        putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\nCALPAIR $result\n")
+                        putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$tag $result\n")
                     })
                 }
             }

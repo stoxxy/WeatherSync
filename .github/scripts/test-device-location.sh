@@ -215,6 +215,9 @@ rows = [json.loads(line.split("CALPAIR ", 1)[1]) for line in lines if "CALPAIR "
 assert len(rows) == len({row["id"] for row in rows}) == 30
 for key in ("old", "new"):
     print("Calendar", key, sum(r[key] == r["expected"] for r in rows), "of", len(rows))
+checks = [json.loads(line.split("CALCHECK ", 1)[1]) for line in lines if "CALCHECK " in line]
+assert len(checks) == len({row["id"] for row in checks}) == 30
+print("Development replay", sum(r["new"] == r["expected"] for r in checks), "of", len(checks))
 PYTHON
     fi
     # Opt-in thesis smoke test on synthetic data. Keep negative model results

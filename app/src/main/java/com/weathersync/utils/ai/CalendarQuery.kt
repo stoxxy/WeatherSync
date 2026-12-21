@@ -21,23 +21,22 @@ internal class CalendarQuery(
     // Coverage is a constraint on the result, never a hint about the user's intent.
     private val dates = forecastDates.associateBy(::dayKey)
     private val weekdays = DayOfWeek.values().associateBy(::weekday)
-    val instructions = "Extract the start day from an activity written in any language. " +
-        "Return None if no day is stated. Time of day, duration and weather alone do not specify a day. " +
-        "Translate a stated day to Today, Tomorrow, DayAfterTomorrow, Yesterday, In_N_days, " +
+    val instructions = "Extract the start day from the user's text in any language. " +
+        "If the text contains no day, return None. A clock time, time of day, duration or weather alone is not a day. " +
+        "Translate the stated day to Today, Tomorrow, DayAfterTomorrow, Yesterday, In_N_days, " +
         "an English weekday or Next_weekday for a strictly future occurrence. " +
-        "Use YYYY-MM-DD or MM-DD for a calendar date. Do not invent a year or calculate dates. " +
-        "Use Unclear for an ambiguous date." +
+        "Use YYYY-MM-DD or MM-DD for a calendar date. Do not invent a year or calculate dates." +
         if (inferDuration) {
-            " Only for a day append /unspecified unless a duration is stated. " +
-                "Use /one_hour for one hour or /multiple_hours for longer."
+            " If a day is present, also extract the activity length. Append /multiple_hours for more than " +
+                "one hour, /one_hour for exactly one hour, or /unspecified only if no duration is given."
         } else ""
-    val prompt = "Activity: $request\nStart day:"
+    val prompt = "Activity: $request\n" + if (inferDuration) "Start day and duration:" else "Start day:"
     private val suffix = if (inferDuration) "/(unspecified|one_hour|multiple_hours)" else ""
     private val weekdayNames = weekdays.keys.joinToString("|", "(", ")")
     private val twoDigits = "[0-9][0-9]"
     private val dayPattern = "(Today|Tomorrow|DayAfterTomorrow|Yesterday|In_([0-9]|$twoDigits)_days|" +
         "$weekdayNames|Next_$weekdayNames|$twoDigits-$twoDigits|$twoDigits$twoDigits-$twoDigits-$twoDigits)"
-    val pattern = "(None|Unclear|$dayPattern$suffix)"
+    val pattern = "(None|$dayPattern$suffix)"
     val outputTokens = 32
 
     // Resolve against local request time, even if the first observed interval is tomorrow.
@@ -62,7 +61,7 @@ internal class CalendarQuery(
     // Preserve the planner's ANY / OUTSIDE / calendar-key protocol in traces and replays.
     fun decode(raw: String): String {
         val answer = raw.trim()
-        if (!Regex(pattern).matches(answer) || answer == "Unclear") return ""
+        if (!Regex(pattern).matches(answer)) return ""
         if (answer == "None") return "ANY"
         val day = answer.substringBefore('/')
         val key = try {
