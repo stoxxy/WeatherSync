@@ -124,7 +124,7 @@ class ActivityPlanningScreenTest {
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Config(qualifiers = "pl-rPL-w412dp-h892dp-xxhdpi")
+    @Config(qualifiers = "en-rUS-w412dp-h892dp-xxhdpi")
     @Test fun freshnessWarningsAreCapturedForDocumentation() {
         val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
         val initial = ActivityPlanningUIState(
