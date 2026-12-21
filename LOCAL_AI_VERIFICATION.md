@@ -20,7 +20,7 @@ Dla obu modeli wykonujemy próby spaceru, podziału prognozy, potocznego opisu i
 
 W próbie `replayCalendarOnCpu` aplikacja otrzymuje 168 różnych prognoz godzinowych od poniedziałku o 13:00. Pola ograniczeń czasowych pozostają puste. Dla każdego zapytania test wymaga jednego rozpoznania daty przed porównaniem od jednej do czterech grup. Sprawdza datę, godzinę i parametry pogody w nagłówku względem oryginalnego wiersza. Nie ocenia, czy wybrana godzina odpowiada porze zakończenia pracy.
 
-Próba dodatkowa `replayDayInterpretationOnCpu` sprawdza samo rozpoznawanie dnia przed podaniem pogody. Zawiera opis bez daty, „tomorrow”, środę po polsku i rosyjsku oraz środę z dwugodzinnym spacerem. Raport zachowuje wszystkie odpowiedzi, także w razie błędu. Próba generuje ostrzeżenie w CI. Nie zastępuje obowiązkowego testu dwóch dat z pełną prognozą.
+Próba dodatkowa `replayDayInterpretationOnCpu` sprawdza samo rozpoznawanie dnia przed podaniem pogody. Zawiera opis bez daty, „tomorrow”, środę po polsku i rosyjsku oraz środę z dwugodzinnym spacerem. Dla prognozy na 14 i 15 grudnia 2026 r. oraz jednej godziny wpisanej w formularzu sprawdzamy też rozpoznanie słowa „dziś” z C05 i odpowiedź `OUTSIDE` na prośbę o środę. Te dwie próby dotyczą wyłącznie kalendarza. Raport zachowuje wszystkie odpowiedzi, także w razie błędu. Próba generuje ostrzeżenie w CI. Nie zastępuje obowiązkowego testu dwóch dat z pełną prognozą.
 
 Eksperyment `replayNightWalkOnCpu` powtarza próbę spaceru, zmieniając wyłącznie zapytanie z „walking” na „walking at night”. Oczekiwany jest ten sam łagodniejszy profil, tym razem poza godzinami 07–20. Skrypt zgłasza ostrzeżenie w przypadku nietrafnego wyboru w dodatkowej próbie nocnej.
 

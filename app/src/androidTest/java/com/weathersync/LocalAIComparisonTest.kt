@@ -311,8 +311,8 @@ class LocalAIComparisonTest {
         val errors = mutableListOf<String>()
         runBlocking {
             store.withTextEngine { engine ->
-                for ((request, expected) in cases) {
-                    val q = CalendarQuery(today, request, inferDuration = true)
+                suspend fun checkDay(dates: Set<LocalDate>, request: String, expected: String, inferDuration: Boolean) {
+                    val q = CalendarQuery(today, dates, request, inferDuration)
                     val started = SystemClock.elapsedRealtime()
                     val actual = with(ai) { engine.readCalendar(q) }
                     val ms = SystemClock.elapsedRealtime() - started
@@ -322,6 +322,14 @@ class LocalAIComparisonTest {
                     })
                     if (actual != expected) errors += line
                 }
+                val rollingWeek = (0L..7L).mapTo(linkedSetOf(), today::plusDays)
+                for ((request, expected) in cases) {
+                    checkDay(rollingWeek, request, expected, inferDuration = true)
+                }
+                // Reproduce the calendar input of C05 (one hour set in the form).
+                val twoDays = setOf(today, today.plusDays(1))
+                checkDay(twoDays, "Chcę dziś rysować kredą na chodniku.", "Monday_2026-12-14", inferDuration = false)
+                checkDay(twoDays, "Chcę w środę rysować kredą na chodniku.", "OUTSIDE", inferDuration = false)
             }
         }
         assertTrue(errors.joinToString("\n"), errors.isEmpty())

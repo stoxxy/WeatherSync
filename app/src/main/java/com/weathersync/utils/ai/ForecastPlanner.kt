@@ -501,7 +501,11 @@ internal class ForecastPlanner(
         // Consult the original horizon. Missing rows might leave a single usable
         // date even though the user asked for a different day.
         if (forecast.forecastDays == 1 || startDay != null) return this
-        val calendar = CalendarQuery(now.toLocalDate(), request, inferDuration = fixedHours == null)
+        // Use the remaining local interval starts, before weather and form filters.
+        // A blocked day must still be recognisable so we can report no matching window.
+        val forecastDates = times.indices.filter { observed[it] && times[it] >= now }
+            .mapTo(linkedSetOf()) { times[it].toLocalDate() }
+        val calendar = CalendarQuery(now.toLocalDate(), forecastDates, request, inferDuration = fixedHours == null)
         if (!fits(calendar.instructions + calendar.prompt, calendar.outputTokens)) throw ForecastTooDetailed()
         val day = calendar.startDate(resolveDay(calendar)) ?: return this
         currentCoroutineContext().ensureActive()
