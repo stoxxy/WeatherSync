@@ -1,17 +1,22 @@
 package com.weathersync.features.activityPlanning.presentation.ui
 
+import android.graphics.Bitmap
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.weathersync.R
 import com.weathersync.features.activityPlanning.data.ForecastUnits
 import com.weathersync.features.activityPlanning.data.Hourly
 import com.weathersync.features.activityPlanning.data.OpenMeteoForecast
@@ -20,12 +25,15 @@ import com.weathersync.features.activityPlanning.local.SavedForecast
 import com.weathersync.features.activityPlanning.presentation.ActivityPlanningUIState
 import com.weathersync.features.activityPlanning.presentation.PlannerOperation
 import com.weathersync.ui.theme.WeatherSyncTheme
+import java.io.File
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
 class ActivityPlanningScreenTest {
@@ -109,6 +117,44 @@ class ActivityPlanningScreenTest {
         ))
         compose.onNodeWithText("3.0 °C · 8.0 km/h · 5.0%").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Słaby wiatr sprzyja spacerowi.").performScrollTo().assertIsDisplayed()
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "pl-rPL-w412dp-h892dp-xxhdpi")
+    @Test fun freshnessWarningsAreCapturedForDocumentation() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val initial = ActivityPlanningUIState(
+            activity = "Spacer",
+            hasModel = true,
+            forecast = saved(),
+            stale = true
+        )
+        render(initial)
+
+        compose.onNodeWithText(context.getString(R.string.ap_stale)).assertIsDisplayed()
+        compose.onNodeWithTag("GeneratePlan").assertIsEnabled()
+        saveRootScreenshot("freshness-stale-after-6h.png")
+
+        compose.runOnIdle { state.value = initial.copy(stale = false, expired = true) }
+        compose.waitForIdle()
+        compose.onNodeWithText(context.getString(R.string.ap_expired)).assertIsDisplayed()
+        compose.onNodeWithTag("GeneratePlan").assertIsNotEnabled()
+        saveRootScreenshot("freshness-expired-after-24h.png")
+    }
+
+    private fun saveRootScreenshot(name: String) {
+        val root = System.getenv("GITHUB_WORKSPACE")?.let(::File)
+            ?: File(System.getProperty("user.dir"))
+        val file = File(root, "app/build/reports/tests/freshness-screens/$name")
+        val directory = requireNotNull(file.parentFile)
+        check(directory.isDirectory || directory.mkdirs()) { "Cannot create ${file.parent}" }
+        val bitmap = compose.onRoot(useUnmergedTree = true).captureToImage().asAndroidBitmap()
+        file.outputStream().use { output ->
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                "Cannot save ${file.absolutePath}"
+            }
+        }
+        assertTrue(file.isFile && file.length() > 0L)
     }
 
     private fun saved() = SavedForecast(
