@@ -62,9 +62,11 @@ internal class LocalWeatherAI(
         }
     }
 
-    internal suspend fun Engine.readCalendar(calendar: CalendarQuery): String =
-        answer(calendar.instructions, calendar.prompt, calendar.outputTokens,
+    internal suspend fun Engine.readCalendar(calendar: CalendarQuery): String {
+        val raw = answer(calendar.instructions, calendar.prompt, calendar.outputTokens,
             ResponseFormat.regex(calendar.pattern), allowEmpty = true)
+        return calendar.decode(raw)
+    }
 
     internal suspend fun Engine.answer(
         system: String, prompt: String, limit: Int, format: ResponseFormat? = null, allowEmpty: Boolean = false,

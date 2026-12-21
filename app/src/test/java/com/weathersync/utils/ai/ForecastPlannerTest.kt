@@ -38,14 +38,30 @@ class ForecastPlannerTest {
             assertEquals("Today is Monday_2026-12-14. Calendar: Monday_2026-12-14 Tuesday_2026-12-15",
                 q.prompt.substringBefore('\n'))
             val allowed = Regex(q.pattern)
-            assertTrue(allowed.matches("Monday_2026-12-14"))
-            assertTrue(allowed.matches("Tuesday_2026-12-15"))
-            assertFalse(allowed.matches("Wednesday_2026-12-16"))
-            assertFalse(allowed.matches("Monday_2026-12-21"))
-            "Monday_2026-12-14"
+            assertTrue(allowed.matches("Yes: Monday_2026-12-14"))
+            assertTrue(allowed.matches("Yes: Tuesday_2026-12-15"))
+            assertFalse(allowed.matches("Yes: Wednesday_2026-12-16"))
+            assertFalse(allowed.matches("Yes: Monday_2026-12-21"))
+            q.decode("Yes: Monday_2026-12-14")
         }
         assertEquals((0..23).toList(), resolved.batches().flatten())
         assertFailsWith<NoModelSuggestion> { p.forRequest { "Monday_2026-12-21" } }
+    }
+
+    @Test fun absentWeekdayIsOutsideAndMalformedAnswersNeverUnlockAllDates() = runTest {
+        val p = ForecastPlanner("W środę", Forecast(List(48) { row(it) }, 2, "Test"), start, PlanConstraints())
+        assertFailsWith<NoForecastWindow> {
+            p.forRequest { q ->
+                assertEquals("OUTSIDE", q.decode("Yes: Wednesday"))
+                assertEquals("OUTSIDE", q.decode("Yes: OUTSIDE"))
+                assertEquals("ANY", q.decode("No"))
+                assertEquals("Monday_2026-12-14/unspecified", q.decode("Yes: Monday_2026-12-14/unspecified"))
+                q.decode("Yes: Wednesday")
+            }
+        }
+        for (invalid in listOf("", "No extra", "Yes: ANY", "Yes: Monday", "Yes: Monday_2026-12-21/one_hour")) {
+            assertFailsWith<NoModelSuggestion> { p.forRequest { it.decode(invalid) } }
+        }
     }
 
     @Test fun rollingTwoDayCalendarIncludesThePartialThirdDay() = runTest {
@@ -55,9 +71,9 @@ class ForecastPlannerTest {
             assertEquals("Monday_2026-12-14 Tuesday_2026-12-15 Wednesday_2026-12-16",
                 q.prompt.substringAfter("Calendar: ").substringBefore('\n'))
             val allowed = Regex(q.pattern)
-            assertTrue(allowed.matches("Wednesday_2026-12-16/one_hour"))
-            assertFalse(allowed.matches("Thursday_2026-12-17/one_hour"))
-            "Wednesday_2026-12-16/one_hour"
+            assertTrue(allowed.matches("Yes: Wednesday_2026-12-16/one_hour"))
+            assertFalse(allowed.matches("Yes: Thursday_2026-12-17/one_hour"))
+            q.decode("Yes: Wednesday_2026-12-16/one_hour")
         }
         assertEquals((35..47).toList(), resolved.batches().flatten())
     }
@@ -69,12 +85,12 @@ class ForecastPlannerTest {
             p.forRequest { q ->
                 assertEquals("Today is Monday_2026-12-14. Calendar: Tuesday_2026-12-15",
                     q.prompt.substringBefore('\n'))
-                assertFalse(Regex(q.pattern).matches("Monday_2026-12-14/unspecified"))
-                assertTrue(Regex(q.pattern).matches("OUTSIDE"))
-                "OUTSIDE"
+                assertFalse(Regex(q.pattern).matches("Yes: Monday_2026-12-14/unspecified"))
+                assertTrue(Regex(q.pattern).matches("Yes: OUTSIDE"))
+                q.decode("Yes: OUTSIDE")
             }
         }
-        assertSame(p, p.forRequest { "ANY" })
+        assertSame(p, p.forRequest { it.decode("No") })
     }
 
     @Test fun midnightWeekOmitsMissingAndUnusableDaysAndTheClosingMidnight() = runTest {
@@ -85,7 +101,7 @@ class ForecastPlannerTest {
         p.forRequest { q ->
             assertEquals("Monday_2026-12-14 Thursday_2026-12-17 Friday_2026-12-18 " +
                 "Saturday_2026-12-19 Sunday_2026-12-20", q.prompt.substringAfter("Calendar: ").substringBefore('\n'))
-            assertFalse(Regex(q.pattern).matches("Monday_2026-12-21/unspecified"))
+            assertFalse(Regex(q.pattern).matches("Yes: Monday_2026-12-21/unspecified"))
             "Sunday_2026-12-20/unspecified"
         }
     }
@@ -102,7 +118,7 @@ class ForecastPlannerTest {
             assertTrue(q.prompt.contains("Monday_2026-12-21"))
             assertTrue(q.prompt.contains("this wednesday"))
             assertFalse(q.prompt.contains("Wrocław"))
-            assertTrue(Regex(q.pattern).matches("Wednesday_2026-12-16/unspecified"))
+            assertTrue(Regex(q.pattern).matches("Yes: Wednesday_2026-12-16/unspecified"))
             "Wednesday_2026-12-16/unspecified"
         }
         val wednesday = resolved.batches(true)
@@ -138,7 +154,7 @@ class ForecastPlannerTest {
             val p = weekly(limit)
             assertFailsWith<NoForecastWindow> {
                 p.forRequest { q ->
-                    assertTrue(Regex(q.pattern).matches("Wednesday_2026-12-16/unspecified"))
+                    assertTrue(Regex(q.pattern).matches("Yes: Wednesday_2026-12-16/unspecified"))
                     "Wednesday_2026-12-16/unspecified"
                 }
             }
@@ -178,9 +194,9 @@ class ForecastPlannerTest {
             newYearsEve, PlanConstraints(1))
         val resolved = p.forRequest { q ->
             assertEquals(7, q.prompt.substringAfter("Calendar: ").substringBefore('\n').split(' ').size)
-            assertFalse(Regex(q.pattern).matches("Thursday_2027-01-07"))
+            assertFalse(Regex(q.pattern).matches("Yes: Thursday_2027-01-07"))
             assertNull(q.startDate("ANY"))
-            "Friday_2027-01-01"
+            q.decode("Yes: Friday_2027-01-01")
         }
         assertEquals((24..47).toList(), resolved.batches().flatten())
     }
@@ -189,7 +205,7 @@ class ForecastPlannerTest {
         val p = planner(List(96) { row(it) }, text = "This Wednesday for two hours")
         assertFailsWith<ConfirmPlanDuration> {
             p.forRequest { q ->
-                assertTrue(Regex(q.pattern).matches("Wednesday_2026-12-16/multiple_hours"))
+                assertTrue(Regex(q.pattern).matches("Yes: Wednesday_2026-12-16/multiple_hours"))
                 "Wednesday_2026-12-16/multiple_hours"
             }
         }
@@ -197,12 +213,12 @@ class ForecastPlannerTest {
         val short = planner(List(12) { row(it) })
         assertFailsWith<NoForecastWindow> {
             short.forRequest { q ->
-                assertFalse(Regex(q.pattern).matches("Wednesday_2026-12-16/multiple_hours"))
-                "OUTSIDE"
+                assertFalse(Regex(q.pattern).matches("Yes: Wednesday_2026-12-16/multiple_hours"))
+                q.decode("Yes: OUTSIDE")
             }
         }
         val confirmed = planner(List(96) { row(it) }, PlanConstraints(2)).forRequest { q ->
-            assertFalse(Regex(q.pattern).matches("Wednesday_2026-12-16/one_hour"))
+            assertFalse(Regex(q.pattern).matches("Yes: Wednesday_2026-12-16/one_hour"))
             "Wednesday_2026-12-16"
         }
         assertEquals((48..71).toList(), confirmed.batches().flatten())

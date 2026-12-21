@@ -1,5 +1,6 @@
 package com.weathersync.utils.ai
 
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
@@ -11,24 +12,36 @@ internal class CalendarQuery(
     request: String,
     private val inferDuration: Boolean
 ) {
-    private fun dayKey(date: LocalDate): String {
-        val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-        return "${weekday}_$date"
-    }
+    private fun weekday(day: DayOfWeek) = day.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+    private fun dayKey(date: LocalDate) = "${weekday(date.dayOfWeek)}_$date"
 
     // The local date of the request can precede the first forecast interval.
     private val dates = forecastDates.associateBy(::dayKey)
-    val instructions = "Extract the start day stated by the user. Do not schedule the activity. " +
-        "If the request names no single day, return ANY. A duration, time of day or weather condition alone means ANY. " +
-        "Resolve relative days using today. If the requested weekday or date is missing from the calendar, " +
-        "return OUTSIDE. Never substitute another day. Otherwise copy the matching calendar key." +
+    // Let the decoder name an absent weekday without forcing it to pick a nearby date.
+    private val absentWeekdays = DayOfWeek.values().filter { day ->
+        forecastDates.none { it.dayOfWeek == day }
+    }.map(::weekday)
+    val instructions = "Check only the user's request for an explicit start day. " +
+        "Answer No for an activity without a day, even if it mentions a time, duration or weather. " +
+        "For a weekday, date or relative day, answer Yes: followed by the matching calendar key. " +
+        "For a missing weekday give its English name. For other dates outside the calendar give OUTSIDE." +
         if (inferDuration) " Only for a calendar key append /unspecified unless the user states a duration. " +
             "Use /one_hour for one hour or /multiple_hours for longer. A date is not a duration." else ""
     val prompt = "Today is ${dayKey(today)}. Calendar: ${dates.keys.joinToString(" ")}\n" +
-        "Request: $request\nDay in request (ANY if none, OUTSIDE if not in calendar):"
+        "Request: $request\nDoes the request explicitly specify a particular day or date?"
     private val suffix = if (inferDuration) "/(unspecified|one_hour|multiple_hours)" else ""
-    val pattern = "(ANY|OUTSIDE|${dates.keys.joinToString("|", "(", ")")}$suffix)"
+    private val listed = dates.keys.joinToString("|", "(", ")") + suffix
+    val pattern = "(No|Yes: ${(absentWeekdays + "OUTSIDE" + listed).joinToString("|", "(", ")")})"
     val outputTokens = 32
+
+    // Preserve the planner's ANY / OUTSIDE / calendar-key protocol in traces and replays.
+    fun decode(raw: String): String {
+        val answer = raw.trim()
+        if (!Regex(pattern).matches(answer)) return ""
+        if (answer == "No") return "ANY"
+        val key = answer.removePrefix("Yes: ")
+        return if (key in absentWeekdays) "OUTSIDE" else key
+    }
 
     // Only an explicit ANY can leave the set unrestricted.
     fun startDate(raw: String): LocalDate? {
