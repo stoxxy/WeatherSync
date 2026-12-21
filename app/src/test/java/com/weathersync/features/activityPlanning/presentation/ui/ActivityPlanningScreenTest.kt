@@ -1,17 +1,18 @@
 package com.weathersync.features.activityPlanning.presentation.ui
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -43,10 +44,13 @@ class ActivityPlanningScreenTest {
     private var requestedDays = 0
     private var generated = 0
     private var cancelled = false
+    private var renderedView: View? = null
 
     private fun render(initial: ActivityPlanningUIState) {
         state.value = initial
         compose.setContent {
+            val view = LocalView.current
+            SideEffect { renderedView = view }
             WeatherSyncTheme {
                 Surface {
                     ActivityPlanningScreenContent(
@@ -148,7 +152,13 @@ class ActivityPlanningScreenTest {
         val file = File(root, "app/build/reports/tests/freshness-screens/$name")
         val directory = requireNotNull(file.parentFile)
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create ${file.parent}" }
-        val bitmap = compose.onRoot(useUnmergedTree = true).captureToImage().asAndroidBitmap()
+        val bitmap = compose.runOnIdle {
+            val view = checkNotNull(renderedView) { "Compose view is not attached" }
+            check(view.width > 0 && view.height > 0) { "Compose view has no size" }
+            Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also {
+                view.draw(Canvas(it))
+            }
+        }
         file.outputStream().use { output ->
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
                 "Cannot save ${file.absolutePath}"
