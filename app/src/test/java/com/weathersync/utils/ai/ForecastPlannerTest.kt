@@ -37,6 +37,9 @@ class ForecastPlannerTest {
         val resolved = p.forRequest { q ->
             assertEquals("Today is Monday_2026-12-14. Calendar: Monday_2026-12-14 Tuesday_2026-12-15",
                 q.prompt.substringBefore('\n'))
+            assertTrue(q.prompt.contains("Tomorrow: Tuesday_2026-12-15\n"))
+            assertTrue(q.prompt.contains("Unavailable weekdays: Wednesday Thursday Friday Saturday Sunday\n"))
+            assertFalse(q.prompt.contains("2026-12-21"))
             val allowed = Regex(q.pattern)
             assertTrue(allowed.matches("Yes_Monday_2026-12-14"))
             assertTrue(allowed.matches("Yes_Tuesday_2026-12-15"))
@@ -101,6 +104,8 @@ class ForecastPlannerTest {
         p.forRequest { q ->
             assertEquals("Monday_2026-12-14 Thursday_2026-12-17 Friday_2026-12-18 " +
                 "Saturday_2026-12-19 Sunday_2026-12-20", q.prompt.substringAfter("Calendar: ").substringBefore('\n'))
+            assertTrue(q.prompt.contains("Tomorrow: OUTSIDE\n"))
+            assertFalse(q.prompt.contains("2026-12-15"))
             assertFalse(Regex(q.pattern).matches("Yes_Monday_2026-12-21/unspecified"))
             "Sunday_2026-12-20/unspecified"
         }
@@ -116,6 +121,7 @@ class ForecastPlannerTest {
             calls++
             assertTrue(q.prompt.contains("Monday_2026-12-14"))
             assertTrue(q.prompt.contains("Monday_2026-12-21"))
+            assertFalse(q.prompt.contains("Unavailable weekdays:"))
             assertTrue(q.prompt.contains("this wednesday"))
             assertFalse(q.prompt.contains("Wrocław"))
             assertTrue(Regex(q.pattern).matches("Yes_Wednesday_2026-12-16/unspecified"))
@@ -194,6 +200,7 @@ class ForecastPlannerTest {
             newYearsEve, PlanConstraints(1))
         val resolved = p.forRequest { q ->
             assertEquals(7, q.prompt.substringAfter("Calendar: ").substringBefore('\n').split(' ').size)
+            assertTrue(q.prompt.contains("Tomorrow: Friday_2027-01-01\n"))
             assertFalse(Regex(q.pattern).matches("Yes_Thursday_2027-01-07"))
             assertNull(q.startDate("ANY"))
             q.decode("Yes_Friday_2027-01-01")

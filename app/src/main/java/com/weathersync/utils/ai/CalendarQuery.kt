@@ -22,13 +22,20 @@ internal class CalendarQuery(
         forecastDates.none { it.dayOfWeek == day }
     }.map(::weekday)
     val instructions = "Check only the user's request for an explicit start day. " +
-        "An activity alone (e.g. swimming), a duration, time or weather condition does not specify a day. Answer No. " +
-        "For a weekday, date or relative day like today or tomorrow, answer Yes_ followed by the matching calendar key. " +
-        "For a missing weekday give its English name. For other dates outside the calendar give OUTSIDE." +
+        "Answer No for activities without a day, including durations, weather, morning or night alone. " +
+        "For a date, weekday or relative day answer Yes_ followed by its calendar key. " +
+        "For an unavailable weekday use Yes_ and its English name. For other unavailable dates use Yes_OUTSIDE." +
         if (inferDuration) " Only for a calendar key append /unspecified unless the user states a duration. " +
             "Use /one_hour for one hour or /multiple_hours for longer. A date is not a duration." else ""
-    val prompt = "Today is ${dayKey(today)}. Calendar: ${dates.keys.joinToString(" ")}\n" +
-        "Request: $request\nDoes the request explicitly specify a particular day or date?"
+    val prompt = buildString {
+        append("Today is ${dayKey(today)}. Calendar: ${dates.keys.joinToString(" ")}\n")
+        val tomorrow = dayKey(today.plusDays(1))
+        append("Tomorrow: ${if (tomorrow in dates) tomorrow else "OUTSIDE"}\n")
+        if (absentWeekdays.isNotEmpty()) {
+            append("Unavailable weekdays: ${absentWeekdays.joinToString(" ")}\n")
+        }
+        append("Request: $request\nDoes the request specify a particular day, even if unavailable?")
+    }
     private val suffix = if (inferDuration) "/(unspecified|one_hour|multiple_hours)" else ""
     private val listed = dates.keys.joinToString("|", "(", ")") + suffix
     val pattern = "(No|Yes_${(absentWeekdays + "OUTSIDE" + listed).joinToString("|", "(", ")")})"
