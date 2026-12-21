@@ -22,8 +22,8 @@ internal class CalendarQuery(
         forecastDates.none { it.dayOfWeek == day }
     }.map(::weekday)
     val instructions = "Check only the user's request for an explicit start day. " +
-        "Answer No for an activity without a day, even if it mentions a time, duration or weather. " +
-        "For a weekday, date or relative day, answer Yes: followed by the matching calendar key. " +
+        "An activity alone (e.g. swimming), a duration, time or weather condition does not specify a day. Answer No. " +
+        "For a weekday, date or relative day like today or tomorrow, answer Yes_ followed by the matching calendar key. " +
         "For a missing weekday give its English name. For other dates outside the calendar give OUTSIDE." +
         if (inferDuration) " Only for a calendar key append /unspecified unless the user states a duration. " +
             "Use /one_hour for one hour or /multiple_hours for longer. A date is not a duration." else ""
@@ -31,7 +31,7 @@ internal class CalendarQuery(
         "Request: $request\nDoes the request explicitly specify a particular day or date?"
     private val suffix = if (inferDuration) "/(unspecified|one_hour|multiple_hours)" else ""
     private val listed = dates.keys.joinToString("|", "(", ")") + suffix
-    val pattern = "(No|Yes: ${(absentWeekdays + "OUTSIDE" + listed).joinToString("|", "(", ")")})"
+    val pattern = "(No|Yes_${(absentWeekdays + "OUTSIDE" + listed).joinToString("|", "(", ")")})"
     val outputTokens = 32
 
     // Preserve the planner's ANY / OUTSIDE / calendar-key protocol in traces and replays.
@@ -39,7 +39,7 @@ internal class CalendarQuery(
         val answer = raw.trim()
         if (!Regex(pattern).matches(answer)) return ""
         if (answer == "No") return "ANY"
-        val key = answer.removePrefix("Yes: ")
+        val key = answer.removePrefix("Yes_")
         return if (key in absentWeekdays) "OUTSIDE" else key
     }
 

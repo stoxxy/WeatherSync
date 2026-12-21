@@ -117,9 +117,9 @@ class ForecastIntervalsTest {
         val resolved = planner.forRequest { q ->
             assertTrue(q.prompt.startsWith("Today is Saturday_2026-03-28. Calendar: Sunday_2026-03-29 "))
             val allowed = Regex(q.pattern)
-            assertFalse(allowed.matches("Yes: Saturday_2026-03-28"))
-            assertTrue(allowed.matches("Yes: Sunday_2026-04-05"))
-            q.decode("Yes: Sunday_2026-04-05")
+            assertFalse(allowed.matches("Yes_Saturday_2026-03-28"))
+            assertTrue(allowed.matches("Yes_Sunday_2026-04-05"))
+            q.decode("Yes_Sunday_2026-04-05")
         }
         assertEquals(listOf(week.forecast.lastIndex), resolved.batches().flatten())
     }
