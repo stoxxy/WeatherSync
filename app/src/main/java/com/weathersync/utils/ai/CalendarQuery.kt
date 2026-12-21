@@ -18,13 +18,14 @@ internal class CalendarQuery(
 
     // The local date of the request can precede the first forecast interval.
     private val dates = forecastDates.associateBy(::dayKey)
-    val instructions = "Extract the required start day from the request. " +
-        "Return ANY if no single day is specified. A duration or time of day alone means ANY. " +
-        "For a weekday or date return its calendar key. Return OUTSIDE for dates outside the calendar." +
+    val instructions = "Extract the start day stated by the user. Do not schedule the activity. " +
+        "If the request names no single day, return ANY. A duration, time of day or weather condition alone means ANY. " +
+        "Resolve relative days using today. If the requested weekday or date is missing from the calendar, " +
+        "return OUTSIDE. Never substitute another day. Otherwise copy the matching calendar key." +
         if (inferDuration) " Only for a calendar key append /unspecified unless the user states a duration. " +
             "Use /one_hour for one hour or /multiple_hours for longer. A date is not a duration." else ""
     val prompt = "Today is ${dayKey(today)}. Calendar: ${dates.keys.joinToString(" ")}\n" +
-        "Request: $request\nRequired day:"
+        "Request: $request\nDay in request (ANY if none, OUTSIDE if not in calendar):"
     private val suffix = if (inferDuration) "/(unspecified|one_hour|multiple_hours)" else ""
     val pattern = "(ANY|OUTSIDE|${dates.keys.joinToString("|", "(", ")")}$suffix)"
     val outputTokens = 32
