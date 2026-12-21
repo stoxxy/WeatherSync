@@ -115,11 +115,10 @@ class ForecastIntervalsTest {
         // change the final interval begins eight calendar dates after the request.
         val planner = ForecastPlanner("5 April", week, now, PlanConstraints(1))
         val resolved = planner.forRequest { q ->
-            assertTrue(q.prompt.startsWith("Today is Saturday_2026-03-28. Calendar: Sunday_2026-03-29 "))
-            val allowed = Regex(q.pattern)
-            assertFalse(allowed.matches("Yes_Saturday_2026-03-28"))
-            assertTrue(allowed.matches("Yes_Sunday_2026-04-05"))
-            q.decode("Yes_Sunday_2026-04-05")
+            assertEquals("OUTSIDE", q.decode("Today"))
+            assertEquals("Sunday_2026-03-29", q.decode("Sunday"))
+            assertEquals("Sunday_2026-04-05", q.decode("In_8_days"))
+            q.decode("04-05")
         }
         assertEquals(listOf(week.forecast.lastIndex), resolved.batches().flatten())
     }

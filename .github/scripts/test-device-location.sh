@@ -201,6 +201,22 @@ replay_model() {
         fi
         "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
     fi
+    # Optional paired comparison. Wrong predictions stay in the report. An incomplete run fails CI.
+    if [[ "$model_name" == gemma-4-e2b-it && "$(git log -1 --format=%s)" == *"[calendar-study]"* ]]; then
+        local pairs="$replay_dir/calendar-comparison.txt"
+        timeout --signal=TERM --kill-after=15s 720s "${adb[@]}" shell am instrument -w -e calendarStudy true \
+            -e class 'com.weathersync.CalendarComparisonTest#compareDaysOnCpu' \
+            com.weathersync.planner.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$pairs" || return 2
+        grep -Fxq 'OK (1 test)' "$pairs" || return 2
+        python3 - "$pairs" <<'PYTHON' || return 2
+import json, pathlib, sys
+lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+rows = [json.loads(line.split("CALPAIR ", 1)[1]) for line in lines if "CALPAIR " in line]
+assert len(rows) == len({row["id"] for row in rows}) == 30
+for key in ("old", "new"):
+    print("Calendar", key, sum(r[key] == r["expected"] for r in rows), "of", len(rows))
+PYTHON
+    fi
     # Opt-in thesis smoke test on synthetic data. Keep negative model results
     # in the report. An interrupted or unreadable experiment fails the job.
     if [[ "$model_name" == gemma-4-e2b-it && "$(git log -1 --format=%s)" == *"[pilot-pl]"* ]]; then
