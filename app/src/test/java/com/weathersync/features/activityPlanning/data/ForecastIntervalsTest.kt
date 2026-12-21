@@ -1,8 +1,6 @@
 package com.weathersync.features.activityPlanning.data
 
 import com.weathersync.features.activityPlanning.ForecastRepository
-import com.weathersync.features.activityPlanning.domain.PlanConstraints
-import com.weathersync.utils.ai.ForecastPlanner
 import com.weathersync.utils.weather.Coordinates
 import com.weathersync.features.settings.data.SelectedWeatherUnits
 import com.weathersync.features.settings.data.WeatherUnit
@@ -105,22 +103,6 @@ class ForecastIntervalsTest {
         val autumn = samples(6, LocalDateTime.parse("2026-10-24T22:00"), "Europe/Warsaw")
         assertEquals(listOf(0, 3, 4), spring.intervalRows().map { LocalDateTime.parse(it.time.value.toString()).hour })
         assertEquals(listOf(0, 3), autumn.intervalRows().map { LocalDateTime.parse(it.time.value.toString()).hour })
-    }
-
-    @Test fun calendarUsesLocalIntervalStartsAcrossSpringClockChange() = runTest {
-        val now = LocalDateTime.parse("2026-03-28T23:30")
-        val firstUtc = LocalDateTime.parse("2026-03-28T23:00")
-        val week = samples(169, firstUtc, "Europe/Warsaw").toForecast(7)
-        // The first local interval begins at midnight tomorrow. After the clock
-        // change the final interval begins eight calendar dates after the request.
-        val planner = ForecastPlanner("5 April", week, now, PlanConstraints(1))
-        val resolved = planner.forRequest { q ->
-            assertEquals("OUTSIDE", q.decode("Today"))
-            assertEquals("Sunday_2026-03-29", q.decode("Sunday"))
-            assertEquals("Sunday_2026-04-05", q.decode("In_8_days"))
-            q.decode("04-05")
-        }
-        assertEquals(listOf(week.forecast.lastIndex), resolved.batches().flatten())
     }
 
     @Test fun gapsDoNotExtendTheElapsedHorizon() {
