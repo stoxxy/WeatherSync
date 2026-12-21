@@ -128,7 +128,7 @@ class ActivityPlanningScreenTest {
     @Test fun freshnessWarningsAreCapturedForDocumentation() {
         val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
         val initial = ActivityPlanningUIState(
-            activity = "Spacer",
+            activity = "Walk",
             hasModel = true,
             forecast = saved(),
             stale = true
