@@ -24,6 +24,7 @@ import com.weathersync.features.activityPlanning.data.OpenMeteoForecast
 import com.weathersync.features.activityPlanning.domain.PlanProgress
 import com.weathersync.features.activityPlanning.local.SavedForecast
 import com.weathersync.features.activityPlanning.presentation.ActivityPlanningUIState
+import com.weathersync.features.activityPlanning.presentation.PlannerError
 import com.weathersync.features.activityPlanning.presentation.PlannerOperation
 import com.weathersync.ui.theme.WeatherSyncTheme
 import java.io.File
@@ -146,10 +147,49 @@ class ActivityPlanningScreenTest {
         saveRootScreenshot("freshness-expired-after-24h.png")
     }
 
-    private fun saveRootScreenshot(name: String) {
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "en-rUS-w412dp-h892dp-xxhdpi")
+    @Test fun durationRequestIsCapturedForDocumentation() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val durationState = ActivityPlanningUIState(
+            activity = "Walk around the Old Town this Wednesday for two hours",
+            hasModel = true,
+            forecast = saved(),
+            error = PlannerError.CONFIRM_DURATION
+        )
+        render(durationState, darkTheme = false)
+
+        compose.onNodeWithText(context.getString(R.string.ap_confirm)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("GeneratePlan").assertIsEnabled().assertIsDisplayed()
+        saveRootScreenshot("duration-required-after-model.png", "duration-screens")
+
+        compose.onNodeWithTag("PlannerLimits").performScrollTo().performClick()
+        compose.onNodeWithTag("PlannerDuration").performScrollTo().assertIsDisplayed()
+        saveRootScreenshot("duration-field-after-prompt.png", "duration-screens")
+
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "en-rUS-w412dp-h892dp-xxhdpi")
+    @Test fun groupProgressIsCapturedForDocumentation() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val progressState = ActivityPlanningUIState(
+            activity = "Choose the driest hour for drying a canvas tent",
+            hasModel = true,
+            forecast = saved(),
+            operation = PlannerOperation.GENERATE,
+            progress = PlanProgress(1, 11)
+        )
+        render(progressState, darkTheme = false)
+        compose.onNodeWithText(context.getString(R.string.ap_groups, 1, 11)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("CancelPlan").performScrollTo().assertIsDisplayed()
+        saveRootScreenshot("comparison-groups-1-of-11.png", "duration-screens")
+    }
+
+    private fun saveRootScreenshot(name: String, directoryName: String = "freshness-screens") {
         val root = System.getenv("GITHUB_WORKSPACE")?.let(::File)
             ?: File(System.getProperty("user.dir"))
-        val file = File(root, "app/build/reports/tests/freshness-screens/$name")
+        val file = File(root, "app/build/reports/tests/$directoryName/$name")
         val directory = requireNotNull(file.parentFile)
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create ${file.parent}" }
         val bitmap = compose.runOnIdle {
