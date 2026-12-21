@@ -46,12 +46,12 @@ class ActivityPlanningScreenTest {
     private var cancelled = false
     private var renderedView: View? = null
 
-    private fun render(initial: ActivityPlanningUIState) {
+    private fun render(initial: ActivityPlanningUIState, darkTheme: Boolean = true) {
         state.value = initial
         compose.setContent {
             val view = LocalView.current
             SideEffect { renderedView = view }
-            WeatherSyncTheme {
+            WeatherSyncTheme(darkTheme = darkTheme) {
                 Surface {
                     ActivityPlanningScreenContent(
                         state = state.value, denied = false,
@@ -133,7 +133,7 @@ class ActivityPlanningScreenTest {
             forecast = saved(),
             stale = true
         )
-        render(initial)
+        render(initial, darkTheme = false)
 
         compose.onNodeWithText(context.getString(R.string.ap_stale)).assertIsDisplayed()
         compose.onNodeWithTag("GeneratePlan").assertIsEnabled().assertIsDisplayed()
