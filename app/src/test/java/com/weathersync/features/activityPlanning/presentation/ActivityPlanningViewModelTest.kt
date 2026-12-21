@@ -10,6 +10,7 @@ import com.weathersync.features.activityPlanning.domain.PlanAnswer
 import com.weathersync.features.activityPlanning.domain.PlanConstraints
 import com.weathersync.features.activityPlanning.local.LocalPlannerStore
 import com.weathersync.features.activityPlanning.local.SavedForecast
+import com.weathersync.utils.ai.ConfirmPlanDuration
 import com.weathersync.utils.ai.LocalWeatherAI
 import com.weathersync.utils.ai.NoModelSuggestion
 import io.mockk.coEvery
@@ -179,5 +180,16 @@ class ActivityPlanningViewModelTest {
         testScheduler.runCurrent()
         assertNull(vm.uiState.value.result)
         assertEquals(PlannerError.NO_WINDOW, vm.uiState.value.error)
+    }
+
+    @Test fun durationRequestFromThePlannerIsExposedAsAFormInstruction() = runTest {
+        val vm = planner()
+        coEvery { ai.plan(any(), any(), any(), any(), null) } throws ConfirmPlanDuration()
+
+        vm.generate()
+        testScheduler.runCurrent()
+
+        assertEquals(PlannerError.CONFIRM_DURATION, vm.uiState.value.error)
+        assertTrue(vm.uiState.value.canGenerate)
     }
 }
