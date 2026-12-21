@@ -25,8 +25,12 @@ internal class CalendarQuery(
         "Answer No for activities without a day, including durations, weather, morning or night alone. " +
         "For a date, weekday or relative day answer Yes_ followed by its calendar key. " +
         "For an unavailable weekday use Yes_ and its English name. For other unavailable dates use Yes_OUTSIDE." +
-        if (inferDuration) " Only for a calendar key append /unspecified unless the user states a duration. " +
-            "Use /one_hour for one hour or /multiple_hours for longer. A date is not a duration." else ""
+        if (inferDuration) {
+            " Only for a calendar key append /unspecified unless the user states a duration. " +
+                "Use /one_hour for one hour or /multiple_hours for longer. A date is not a duration."
+        } else {
+            " The duration is already set. Identify only the day. Today and tomorrow in any language count as specific days."
+        }
     val prompt = buildString {
         append("Today is ${dayKey(today)}. Calendar: ${dates.keys.joinToString(" ")}\n")
         val tomorrow = dayKey(today.plusDays(1))
