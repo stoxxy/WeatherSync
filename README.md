@@ -1,33 +1,91 @@
-# WeatherSync · Activity Planning
+# WeatherSync — planer aktywności
 
-Wariant aplikacji na Androida z jednym ekranem. Model językowy na telefonie wybiera termin i uzasadnia propozycję na podstawie prognozy godzinowej. W tej gałęzi nie ma kont użytkowników, subskrypcji, reklam ani automatycznego generowania porad po uruchomieniu.
+WeatherSync pomaga wybrać porę na spacer, przejażdżkę rowerem czy zdjęcia w plenerze. Aplikacja sprawdza prognozę godzina po godzinie i odrzuca terminy, które nie spełniają warunków z formularza. Model Gemma porównuje pozostałe terminy na telefonie i uzasadnia swój wybór.
+
+Planer ma własny identyfikator pakietu (`com.weathersync.planner`), więc możesz go zainstalować obok pełnej wersji WeatherSync.
 
 ## Pierwsze uruchomienie
 
-1. Zainstaluj APK z zadania `WeatherSync-planner-debug` w [GitHub Actions](https://github.com/stoxxy/WeatherSync/actions/workflows/local-ai-check.yml?query=branch%3Athesis%2Factivity-planning-only) lub skompiluj aplikację. Identyfikator `com.weathersync.planner` pozwala zachować dotychczasową instalację WeatherSync i jej dane.
-2. Pobierz [gemma-4-E2B-it.litertlm](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm). Jest to wersja użyta w testach aplikacji: 2 588 147 712 bajtów, SHA-256 `181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c`. Wybierz na ekranie aplikacji opcję importu i wskaż ten plik. Na czas kopiowania potrzebne jest miejsce zarówno na plik źródłowy, jak i kopię prywatną. Plik nie wchodzi w skład APK.
-3. Pobierz prognozę na dwa lub siedem dni. Przyznaj dostęp do przybliżonej lokalizacji. Sprawdź miejscowość, strefę czasową i datę pobrania.
-4. Wpisz po polsku, na przykład „Chcę skończyć zdjęcia przed opadami śniegu”. Ważne ograniczenia liczbowe wpisz w rozwijanym formularzu. Dostępne są czas trwania, górna granica prędkości wiatru, dolna granica temperatury odczuwalnej i granice czasowe.
-5. Uruchom planowanie. Model działa na procesorze telefonu. Przy dłuższym porównaniu można śledzić postęp i anulować pracę.
+Potrzebujesz urządzenia z Androidem 9 lub nowszym (ARM64 lub x86_64). Model działa na CPU. Podczas importu na urządzeniu muszą się zmieścić pobrany plik i jego kopia w katalogu aplikacji.
 
-## Dane i ograniczenia
+1. Pobierz `WeatherSync-planner-debug` z [GitHub Actions](https://github.com/stoxxy/WeatherSync/actions?query=branch%3Athesis%2Factivity-planning-only) i zainstaluj plik APK z archiwum albo [zbuduj aplikację ze źródeł](#kompilacja).
+2. Pobierz [model Gemma 4 E2B IT w formacie LiteRT-LM](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm). W aplikacji wybierz **Importuj model** i wskaż plik `.litertlm`.
+3. Wybierz **2 dni** lub **7 dni** i zezwól na dostęp do przybliżonej lokalizacji. Sprawdź miejscowość i strefę czasową. Jeśli dziś jest poniedziałek, a wyjazd planujesz na piątek, pobierz prognozę na siedem dni.
+4. W polu **Co planujesz?** wpisz np. „Chcę pojeździć na rowerze, najlepiej rano”. Rozwiń **Czas i warunki pogodowe**. Wpisz 2 w polu czasu trwania i 10 w polu **Wiatr poniżej (km/h)**.
+5. Wybierz **Znajdź najlepszy termin**. W obu godzinach prędkość wiatru musi być niższa niż 10 km/h. Sprawdź, czy model uwzględnił też prośbę o poranek.
 
-Prognozę dostarcza [Open-Meteo](https://open-meteo.com/). Pobranie wymaga połączenia i wysłania współrzędnych. Te same współrzędne otrzymuje Android Geocoder, który zależnie od implementacji systemowej może korzystać z sieci. Kod WeatherSync nie wysyła opisu aktywności do usługi generatywnej. Po imporcie modelu i pobraniu prognozy samo planowanie nie wywołuje repozytorium pogodowego. Używa ostatniej zapisanej lokalizacji. Po zmianie miejsca trzeba odświeżyć prognozę. Po sześciu godzinach aplikacja oznacza starsze dane. Po upływie doby lub zmianie strefy czasowej wymaga odświeżenia.
+<details>
+<summary>Rozmiar i suma kontrolna modelu użytego w testach</summary>
 
-Model porównuje dostępne godziny i formułuje uzasadnienie. Aplikacja sprawdza ciągłość przedziału, jawne granice z formularza oraz zgodność wybranych identyfikatorów ze źródłem. Nagłówek wyniku zawiera pomiary z prognozy. Podany procent oznacza godzinowe prawdopodobieństwo opadów. Przy dłuższym przedziale zakres pokazuje najmniejszą i największą wartość godzinową. Ograniczenia podane wyłącznie w swobodnym tekście zależą od interpretacji modelu. Uzasadnienie może zawierać błędy.
+Plik `gemma-4-E2B-it.litertlm` ma 2 588 147 712 bajtów. Suma SHA-256 używana w [skrypcie testowym](.github/scripts/test-device-location.sh) to `181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c`.
 
-Przy prognozie obejmującej kilka dat model najpierw odczytuje z opisu, czy wymagany jest konkretny dzień rozpoczęcia. Otrzymuje kalendarz od dzisiaj do tego samego dnia tygodnia za tydzień, bez informacji o pogodzie. Jeśli wskaże datę, do porównania trafiają wyłącznie początki z tej daty. Brak odpowiedniej godziny nie powoduje przejścia na inny dzień. Aktywność może skończyć się po północy. Gdy opis wskazuje datę i nie podano długości w formularzu, model w tym samym kroku odczytuje czas trwania. Domyślny przedział trwa godzinę. Przy dłuższej aktywności aplikacja prosi o potwierdzenie liczby godzin w formularzu. Gdy opis nie wskazuje jednego dnia, dodatkowe krótkie wywołanie nie zmniejsza liczby porównań. Formy wieloznaczne i zakresy dat mogą wymagać użycia formularza.
+</details>
 
-Kontekst modelu ma 1024 tokeny. Aplikacja najpierw próbuje porównać wszystkie dopuszczalne terminy w jednym zapytaniu. Jeśli oszacowany tekst się nie mieści, dzieli terminy na grupy, wybiera zwycięzców grup i porównuje finalistów. To przybliżenie może pominąć najlepszą propozycję. Przy szerokim zakresie dat na słabszym urządzeniu warto ograniczyć porównanie do interesujących godzin.
+## Jak działa planer
+
+- **Termin.** W formularzu możesz też podać próg temperatury odczuwalnej, najwcześniejszy początek i najpóźniejszy koniec. Jeśli po sprawdzeniu warunków nie zostaje żaden termin, planer kończy wyszukiwanie bez uruchamiania modelu.
+- **Uzasadnienie.** Model może pomylić dzień albo źle porównać wartości. Sprawdź dane w nagłówku propozycji. Jeśli przy opadach widzisz np. 20–40%, są to najmniejsze i największe prawdopodobieństwa opadów w poszczególnych godzinach.
+- **Zakres porównania.** Jeśli terminy nie mieszczą się w kontekście modelu (1024 tokeny), planer porównuje je w grupach. Do kolejnej rundy przechodzą tylko wybrane propozycje. Najlepszy termin może odpaść wcześniej.
+
+## Lokalizacja i praca bez sieci
+
+Podczas odświeżania prognozy aplikacja wysyła przybliżone współrzędne do [Open-Meteo](https://open-meteo.com/). Jeśli Android udostępnia usługę Geocoder, aplikacja przekazuje jej te same współrzędne, żeby ustalić nazwę miejsca. Geocoder może korzystać z sieci. Opis zajęcia pozostaje na urządzeniu.
+
+Po imporcie modelu i pobraniu prognozy możesz planować bez internetu. Po zmianie miejscowości odśwież prognozę ręcznie. Po sześciu godzinach aplikacja ostrzega o wieku danych, a po 24 godzinach lub zmianie strefy czasowej wymaga odświeżenia.
 
 ## Kompilacja
 
-Wymagane są JDK 21, Android SDK 35 oraz urządzenie z Androidem 9 lub nowszym, ARM64 albo x86_64. Konfiguracja Firebase i klucze usług generatywnych są zbędne.
+Do kompilacji użyj JDK 21 i Android SDK 35. Polecenia uruchom w głównym katalogu projektu.
 
 ```bash
 bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
 bash gradlew :app:installDebug
-bash gradlew :app:assembleRelease
 ```
 
-[Procedura testowa i pomiary na urządzeniu](LOCAL_AI_VERIFICATION.md) · [Eksperyment z zakresem prognozy](PILOT.md)
+Wersję wydaniową zbudujesz poleceniem `bash gradlew :app:assembleRelease`.
+
+## Testy
+
+Testy jednostkowe sprawdzają m.in. filtrowanie godzin bez ładowania modelu. [Skrypt GitHub Actions](.github/workflows/local-ai-check.yml) uruchamia także [testy z modelami](app/src/androidTest/java/com/weathersync/LocalAIComparisonTest.kt). Korzystają one z przygotowanych prognoz i emulatorów z Androidem 15.
+
+Sprawdź raporty nawet po udanym uruchomieniu. Błędna odpowiedź w próbie pomocniczej nie przerywa całego zadania. Wyniki dla modelu Gemma 4 E2B IT znajdziesz w `native-model-reports`, a dla modelu Gemma 3 1B IT w `baseline-model-reports`.
+
+Do prób na urządzeniu potrzebujesz `adb`. Podłącz telefon z włączonym debugowaniem USB, zainstaluj oba pakiety i zaimportuj model w aplikacji.
+
+```bash
+bash gradlew :app:installDebug :app:installDebugAndroidTest
+```
+
+<details>
+<summary>Pomiar czasu i pamięci na telefonie</summary>
+
+Pobierz prognozę w aplikacji. Test powtarza zapytanie „walking” dla tych samych godzin. W każdym powtórzeniu porównuje podział na grupy stosowany w aplikacji z podziałem na grupy po najwyżej 12 terminów.
+
+```bash
+adb shell am instrument -w -e weatherBenchmark true -e repeats 3 \
+  -e class 'com.weathersync.LocalAIComparisonTest#replaySavedForecast' \
+  com.weathersync.planner.test/androidx.test.runner.AndroidJUnitRunner
+adb exec-out run-as com.weathersync.planner cat no_backup/local-ai-comparison.csv > local-ai-comparison.csv
+```
+
+Test dopisuje kolejne wyniki do pliku CSV na urządzeniu. Czas podaje w milisekundach, a zużycie pamięci (PSS) w KiB. Pomiar co 200 ms może pominąć krótki wzrost zużycia pamięci.
+
+</details>
+
+<details>
+<summary>Pilotaż na sztucznej prognozie</summary>
+
+[ThesisPilotTest](app/src/androidTest/java/com/weathersync/ThesisPilotTest.kt) porównuje dwa warianty tego samego zadania. Wariant `full` uwzględnia wszystkie dopuszczalne godziny rozpoczęcia, a `reduced` co drugą. Aplikacja nie stosuje tego skrótu. Do pilotażu wystarczy zaimportowany model.
+
+```bash
+adb shell am instrument -w -e thesisPilot "$(git rev-parse HEAD)" -e smokePL true \
+  -e class 'com.weathersync.ThesisPilotTest#pairedCpuReplay' \
+  com.weathersync.planner.test/androidx.test.runner.AndroidJUnitRunner
+adb shell run-as com.weathersync.planner ls no_backup
+```
+
+Polecenie uruchamia cztery pary po polsku (17, 21, 25 i 29). Zastąp `-e smokePL true` przez `-e pair 17`, żeby sprawdzić jedną parę, albo usuń tę opcję, żeby uruchomić wszystkie 16 par.
+
+W pliku `pilot-*.jsonl` sprawdź ostatni wpis dla każdej odpowiedzi. Status `accepted` oznacza, że aplikacja przyjęła odpowiedź. Trafność terminu i jakość uzasadnienia oceń osobno. Plik `*-blind.jsonl` zawiera odpowiedzi w losowej kolejności bez nazw wariantów.
+
+</details>
