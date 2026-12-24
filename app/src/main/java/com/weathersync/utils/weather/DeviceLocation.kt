@@ -43,7 +43,6 @@ internal class DeviceLocation(private val context: Context) {
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it == LocationManager.FUSED_PROVIDER)
     }
 
-    // Reuse a recent fix only during an explicit refresh.
     @SuppressLint("MissingPermission")
     private fun recentFix(): Location? {
         checkLocationAccess()
@@ -109,8 +108,7 @@ internal class DeviceLocation(private val context: Context) {
     }
 }
 
-// Provider availability can change between enumeration and registration. Older releases
-// also restrict some individual providers when the app holds only approximate permission.
+// A provider may disappear or require precise location by the time we register.
 private inline fun availableLocation(read: () -> Location?): Location? = try {
     read()
 } catch (_: SecurityException) {

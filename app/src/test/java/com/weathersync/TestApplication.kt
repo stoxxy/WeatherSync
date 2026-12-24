@@ -2,5 +2,5 @@ package com.weathersync
 
 import android.app.Application
 
-// needed to run tests containing koin since they default to the application defined in the manifest
+// Skip Koin initialization from the production Application in Robolectric tests.
 class TestApplication: Application()

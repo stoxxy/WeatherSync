@@ -34,8 +34,7 @@ class ForecastRepository(
                     "&timezone=GMT&hourly=temperature_2m,relative_humidity_2m,apparent_temperature," +
                     "wind_speed_10m,precipitation_probability,weather_code,visibility,pressure_msl"
         val forecast = httpClient.get(requestUrl).body<OpenMeteoForecast>()
-        // Never relabel an unexpected response as the requested unit. A value of
-        // 8 m/s interpreted as 8 km/h would pass a strict 10 km/h wind limit.
+        // Misreading 8 m/s as 8 km/h would put it below a 10 km/h limit.
         with(forecast.forecastUnits) {
             require(temp == fetchedUnits.temp.unitName && apparentTemp == temp &&
                 canonicalWindUnit(windSpeed) == fetchedUnits.windSpeed.unitName &&
@@ -66,8 +65,7 @@ class ForecastRepository(
         )
     }
 
-    // Keep metre-scale differences even in fog. Rounding to 0.1 km or 0.1 mi
-    // before inference used to turn many positive visibility readings into zero.
+    // Rounding to 0.1 km can turn low visibility in fog into zero.
     private fun convertVisibility(visibilityInMeters: Double, unit: WeatherUnit.Visibility): Double {
         return when (unit) {
             WeatherUnit.Visibility.Kilometers -> visibilityInMeters / 1000

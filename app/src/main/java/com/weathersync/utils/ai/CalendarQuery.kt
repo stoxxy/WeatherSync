@@ -4,8 +4,7 @@ import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
 
-/** Interpret the request without weather, start IDs or alternative clock times.
- * The next seven days plus today cover both ends of a rolling weekly forecast. */
+/** A rolling seven-day forecast can span eight calendar dates. */
 internal class CalendarQuery(today: LocalDate, request: String, private val inferDuration: Boolean) {
     private val dates = (0L..7L).map { today.plusDays(it) }.associateBy { date ->
         val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
@@ -22,7 +21,6 @@ internal class CalendarQuery(today: LocalDate, request: String, private val infe
     val pattern = "(ANY|OUTSIDE|${dates.keys.joinToString("|", "(", ")")}$suffix)"
     val outputTokens = 32
 
-    // Only an explicit ANY can leave the set unrestricted.
     fun startDate(raw: String): LocalDate? {
         val key = raw.trim()
         if (key == "ANY") return null

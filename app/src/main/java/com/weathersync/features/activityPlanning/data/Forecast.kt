@@ -23,9 +23,7 @@ data class SingleForecast(
     val weatherCode: ForecastValue,
     val visibility: ForecastValue,
     val pressure: ForecastValue,
-    // If rain obscured the initial sky condition, the first dry observation is at the end.
     val conditionAtEnd: Boolean = false,
-    // Preserve simultaneous sky/fog information when weatherCode describes precipitation.
     val startSkyCode: Int? = null
 )
 data class ForecastValue(
@@ -96,13 +94,9 @@ private val precipitationCodes = setOf(
 )
 
 /**
- * Open-Meteo's hourly precipitation probability and wet WMO codes describe the
- * preceding hour. Temperature, wind, cloud and fog describe the stated instant.
+ * Open-Meteo reports precipitation for the preceding hour. Read it at the end of the interval.
+ * The UI omits UTC offsets, so repeated local times would be ambiguous.
  * https://open-meteo.com/en/docs#hourly_parameter_definition
- *
- * Retain UTC samples in the cache. Build only complete intervals, never pairing
- * samples across a gap. The UI displays local wall times without a UTC offset,
- * so repeated or discontinuous local hours cannot be offered unambiguously.
  */
 internal fun OpenMeteoForecast.intervalRows(forecastDays: Int? = null): List<SingleForecast> {
     require(utcOffsetSeconds == 0) { "Expected UTC forecast timestamps" }
@@ -114,8 +108,7 @@ internal fun OpenMeteoForecast.intervalRows(forecastDays: Int? = null): List<Sin
     require(times.filterNotNull().zipWithNext().all { (a, b) -> a < b }) {
         "Forecast times must increase"
     }
-    // Missing data and clock changes remove intervals. Do not make up their count
-    // by including later starts outside the requested elapsed time.
+    // Missing hours shorten the forecast. They do not extend its end date.
     val horizonEnd = forecastDays?.let { days ->
         require(days > 0)
         val first = times.first() ?: return emptyList()

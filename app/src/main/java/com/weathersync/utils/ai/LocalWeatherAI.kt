@@ -25,8 +25,7 @@ import java.time.LocalDateTime
 internal class LocalWeatherAI(
     private val store: LocalPlannerStore,
     private val nowAtRequest: () -> LocalDateTime = LocalDateTime::now,
-    // The application uses adaptive batches. Tests can opt into the historical
-    // fixed-size variant only to reproduce benchmark results.
+    // Fixed batch sizes are for replaying the original benchmark.
     private val multipass: Boolean = false
 ) {
     suspend fun plan(

@@ -153,8 +153,7 @@ class ForecastPlannerTest {
             val rows = List(size) { i -> row(i, if (i in k..k + 1) 8.0 else 20.0) }
             val typed = planner(rows, PlanConstraints(2, 10.0))
             val all = planner(rows)
-            // Free text does not authorize deleting inconvenient hours. Model quality
-            // is measured independently. Here we only inspect its full candidate set.
+            // This test checks which starts reach the model, regardless of its choice.
             assertEquals((0 until size).toList(), all.batches().flatten())
             assertEquals((0 until size - 1).toList(), planner(rows, PlanConstraints(2)).batches().flatten())
             var calls = 0

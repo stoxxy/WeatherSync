@@ -27,12 +27,11 @@ import java.time.LocalDateTime
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
-/** Fixed synthetic inputs only. No account, GPS, Billing, weather provider or saved forecast. */
 @OptIn(ExperimentalApi::class)
 @RunWith(AndroidJUnit4::class)
 class ThesisPilotTest {
     private val languages = listOf("pl", "en", "ru", "es")
-    // Keep the original pair IDs so results can be joined to previous runs.
+    // Pair IDs match the original pilot data.
     private val scenarios = listOf("P1", "P2", "P3", "P4")
     private val plannerPairs = 17..32
     private val start = LocalDateTime.parse("2026-12-14T08:00")

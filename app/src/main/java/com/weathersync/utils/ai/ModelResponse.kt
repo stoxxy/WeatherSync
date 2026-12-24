@@ -7,8 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 
-/** The model decodes a single key. Weather, temporal relation and clock cannot
- * be selected from independent lists and subsequently contradict each other. */
 internal data class EventReference(val relation: String, val row: Int)
 
 private const val requestedDuration = "requested_duration"
@@ -21,8 +19,7 @@ internal fun planSchema(
     val labels = Json.encodeToString(starts.keys.toList())
     val start = """{"type":"string","enum":$labels}"""
     val reason = """{"type":"string"}"""
-    // Read the user's intent before generating a weather key. The requested
-    // duration belongs to the whole request, even when no start is returned.
+    // Duration applies to the whole request, even when the choices array is empty.
     val choice = if (classifyDuration) {
         """{"type":"object","properties":{"start":$start,"weather_benefit":$reason},"required":["start","weather_benefit"],"additionalProperties":false}"""
     } else {

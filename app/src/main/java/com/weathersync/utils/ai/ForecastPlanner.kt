@@ -44,8 +44,7 @@ internal data class PlanQuery(
 
 private fun ForecastValue.number() = (value as Number).toDouble().toString().removeSuffix(".0")
 
-// Do strict comparisons in decimal units. For example, 3.3 m/s is exactly
-// 11.88 km/h, while binary multiplication may produce 11.879999999999999.
+// 3.3 m/s equals 11.88 km/h. A rounding error here can admit a value at the strict limit.
 private fun SingleForecast.withinLimits(limits: PlanConstraints): Boolean {
     val windBound = limits.windBelowKmh
     if (windBound != null) {
@@ -68,8 +67,7 @@ private fun SingleForecast.withinLimits(limits: PlanConstraints): Boolean {
     }
 }
 
-/** The index is always the index in the original forecast, including after a split.
- * A batch owns its starts and also sees every hour through the end of each window. */
+/** Start IDs refer to the original forecast, even after splitting it into batches. */
 internal class ForecastPlanner(
     private val request: String,
     private val forecast: Forecast,
@@ -78,8 +76,6 @@ internal class ForecastPlanner(
     private val language: String = Locale.getDefault().toLanguageTag(),
     private val startDay: LocalDate? = null
 ) {
-    // When the app and instructions have the same language, preserve the
-    // request language. For translated output name the locale explicitly.
     private val outputLanguage = Locale.forLanguageTag(language).let { locale ->
         val name = locale.getDisplayLanguage(Locale.ENGLISH)
         val native = locale.getDisplayLanguage(locale)
@@ -103,14 +99,11 @@ internal class ForecastPlanner(
     init {
         require(request.isNotBlank())
         if (rows.isEmpty()) throw NoForecastWindow()
-        // The API normalizes clocks before this step. Never bridge a missing or repeated hour.
         require(times.zipWithNext().all { (a,b) -> a < b })
         val unit = rows.first()
         require(rows.all { it.temp.unit == unit.temp.unit && it.windSpeed.unit == unit.windSpeed.unit &&
             it.visibility.unit == unit.visibility.unit && it.apparentTemp.unit == unit.temp.unit &&
             it.precipProb.unit == unit.precipProb.unit && it.pressure.unit == unit.pressure.unit })
-        // An expression in prose can refer to a time to avoid, a deadline or a duration.
-        // Never exclude rows based on language-specific guesses about the request.
         starts = times.indices.filter { (startDay == null || times[it].toLocalDate() == startDay) && covered(it, hours) }
         if (starts.isEmpty()) throw NoForecastWindow()
         profiles = rows.mapIndexed { i, row ->
@@ -132,14 +125,10 @@ internal class ForecastPlanner(
                 valid[id + it] && times[id + it] == times[id].plusHours(it.toLong())
             }
 
-    // Only equal profiles are coalesced. The hour IDs keep their original order and
-    // date. For a varying two-hour window, exchanging the two values changes the input.
     private fun includedHours(ids: List<Int>, length: Int): Set<Int> =
         ids.flatMapTo(sortedSetOf()) { it until it + length }
 
-    // A window can end at a deadline or at the boundary of a ranking group.
-    // Show an adjacent change on the timeline even when that hour is not a
-    // selectable start. Never fill gaps intentionally left by a sparse trial.
+    // A neighbouring hour can show when the weather changes even if the activity cannot start there.
     private fun eventHours(ids: List<Int>, length: Int, grouped: Boolean): Set<Int> {
         val included = includedHours(ids, length)
         val context = included.toSortedSet()
@@ -155,8 +144,7 @@ internal class ForecastPlanner(
         return context
     }
 
-    // When a condition recurs, its compact row can straddle another event. Show
-    // short event sequences in time order as well. Never bridge omitted hours.
+    // A profile can recur. Show short sequences in time order so the model can distinguish before and after.
     private fun timeline(included: Set<Int>): String {
         if (included.none { profiles[it][4] != profiles[included.first()][4] }) return ""
         val runs = mutableListOf<IntRange>()
@@ -170,7 +158,7 @@ internal class ForecastPlanner(
                 runs += id..id
             }
         }
-        // Clock-only keys are unambiguous only inside one calendar day.
+        // A clock time alone would be ambiguous across dates.
         if (times[included.first()].toLocalDate() != times[included.last()].plusHours(1).toLocalDate()) return ""
         fun time(t: LocalDateTime) = t.toLocalTime().toString()
         return runs.joinToString(", ", prefix = "\nTimeline: ") {
@@ -180,9 +168,7 @@ internal class ForecastPlanner(
 
     private fun daytime(id: Int) = times[id].hour in 7..20
 
-    /** Describe the measured range in each time band. No absolute thresholds,
-     * activity names or preferred conditions enter this transformation. Even
-     * the extrema remain equally selectable, e.g. for precipitation photography. */
+    /** Precipitation labels are relative to the other starts in the same time band. */
     private fun periodKeys(ids: List<Int>): Map<Int, String> {
         val keys = mutableMapOf<Int, String>()
         for ((day, group) in ids.groupBy(::daytime)) {
@@ -215,7 +201,7 @@ internal class ForecastPlanner(
         return buildString {
             append("IDs are hourly. ")
             for (day in included.groupBy { times[it].toLocalDate() }.values) {
-                // Restart the mapping at every gap so offsets cannot cross a clock change.
+                // Restart the clock at each gap. Adjacent IDs can span more than one hour.
                 var previous = -2
                 for (id in day) {
                     if (id != previous + 1 || times[previous].plusHours(1) != times[id]) {
@@ -227,8 +213,6 @@ internal class ForecastPlanner(
             val columns = listOf("temp ${unit.temp.unit}", "feels ${unit.temp.unit}",
                 "wind ${unit.windSpeed.unit}", "precip %", "condition", "humidity %",
                 "visibility ${unit.visibility.unit}", "pressure ${unit.pressure.unit}")
-            // Across many distinct profiles avoid paying for constant values in every
-            // hourly row. No rounding, averaging, or selection by activity takes place.
             val first = byProfile.keys.first()
             val (fixed, variable) = columns.indices.partition { column ->
                 byProfile.size >= 4 && byProfile.keys.all { it[column] == first[column] }
@@ -236,8 +220,6 @@ internal class ForecastPlanner(
             if (fixed.isNotEmpty()) {
                 append("\nAll hours: ").append(fixed.joinToString(", ") { "${columns[it]}=${first[it]}" })
             }
-            // With a few recurring profiles the row-index lists can dwarf the
-            // weather values. Keep each measurement adjacent to its meaning.
             if (periodFirst || (describeProfiles && byProfile.size in 2..3 && included.size > byProfile.size)) {
                 for ((profile, occurrences) in byProfile) {
                     append("\n").append(profile[4]).append(": ")
@@ -247,8 +229,6 @@ internal class ForecastPlanner(
                     append(", humidity ").append(profile[5]).append("%, visibility ").append(profile[6]).append(unit.visibility.unit)
                     append(", pressure ").append(profile[7]).append(unit.pressure.unit)
                     if (periodFirst) {
-                        // Show the exact legal key prefixes beside the measurements.
-                        // Both periods are available. No condition is ranked here.
                         for ((prefix, group) in occurrences.groupBy { keys.getValue(it) }) {
                             append("\n  ").append(prefix).append(" IDs ").append(ranges(group))
                         }
@@ -259,8 +239,6 @@ internal class ForecastPlanner(
                 append("\nIDs: ").append(variable.joinToString(",") { columns[it] }).append('\n')
                 if (variable.size == 1 && byProfile.size == included.size &&
                     included.last() - included.first() + 1 == included.size) {
-                    // One value per successive ID. Keep ranges short enough for a reader
-                    // to reconstruct any start without depending on an implicit gap.
                     val column = variable.single()
                     included.chunked(8).forEach { group ->
                         append(ranges(group)).append(": ")
@@ -294,8 +272,6 @@ internal class ForecastPlanner(
             if (startDay == null) append("\nStart times: ").append(ids.joinToString(", ") { times[it].toLocalTime().toString() })
         }
         if (startDay != null) {
-            // A date makes the local start clock unambiguous. Expose it next
-            // to the row rather than asking the model to add an offset.
             append("\nStart times (HHmm=ID): ")
             append(ids.joinToString(", ") { "${times[it].format(keyTime)}=$it" })
         }
@@ -306,8 +282,6 @@ internal class ForecastPlanner(
         ids: List<Int>, length: Int, final: Boolean, events: String = "", context: Set<Int> = emptySet(),
         classifyDuration: Boolean = false
     ): PlanQuery {
-        // Preserve the weather name in intermediate comparisons as well. A
-        // standalone digit previously carried no information about its row.
         val varied = !final && ids.any { profiles[it][4] != profiles[ids.first()][4] }
         val candidates = ids.associateBy { id ->
             when {
@@ -325,13 +299,9 @@ internal class ForecastPlanner(
             context.associateWith { profiles[it][4].replace(labelSeparator, "_").trim('_') }
         val labels = linkedMapOf<String, Int>()
         if (!final) labels.putAll(candidates)
-        // Beyond the short forecast horizon use a compact table with the goal
-        // before the long date index. Only the presentation changes, never the rows.
         val compact = events.isEmpty() && ids.size > 2 * 24
         val mixedTimes = ids.any(::daytime) && !ids.all(::daytime)
-        // When weather alone cannot distinguish the two time bands, present
-        // the time band as the first choice in the same constrained response.
-        // Multi-hour starts need the full sequence instead of one profile.
+        // The same weather can occur by day and at night. A time prefix distinguishes those starts.
         val periodFirst = final && startDay == null && length == 1 && !compact && events.isEmpty() && mixedTimes &&
             ids.groupBy { profiles[it] }.let { groups ->
                 groups.size <= 3 && groups.values.any { it.any(::daytime) && !it.all(::daytime) }
@@ -343,11 +313,7 @@ internal class ForecastPlanner(
             val profile = profiles[id]
             val sky = profile[4].replace(labelSeparator, "_").trim('_')
             if (events.isNotEmpty()) {
-                // Bound the grammar by the number of weather transitions on the
-                // timeline. Never rank conditions, or infer the user's intended event.
                 val within = (id until id + length).map { conditions.getValue(it) }.toSet()
-                // For an already resolved date, let the model select the
-                // clock first, then only relations supported at that clock.
                 fun eventKey(condition: String, relation: String) = if (startDay == null)
                     "${condition}_${relation}_$clock" else "${clock}_${relation}_$condition"
                 for (condition in within) labels[eventKey(condition, "during")] = id
@@ -371,12 +337,9 @@ internal class ForecastPlanner(
             } else if (periodFirst) {
                 labels["${keys.getValue(id)}_${clock}_id$id"] = id
             } else {
-                // Emit the observed condition first. Its continuation in the JSON grammar
-                // contains only times at which that condition actually occurs.
                 val temp = profile[0].replace('.', 'p') + rows[id].temp.unit.last()
                 val chance = profile[3].replace('.', 'p')
-                // Let the model select a broad clock range before decoding a
-                // four-digit time. The bands are civil hours, not sunrise estimates.
+                // These bands use local clock time, regardless of sunrise or sunset.
                 val band = when {
                     !mixedTimes -> ""
                     daytime(id) -> "daytime_"
@@ -387,9 +350,6 @@ internal class ForecastPlanner(
         }
         val goal = "Compare complete windows. Respect the request, place and time. " +
             "For flexible outdoor plans prefer 07:00 to 20:00 with the lowest precipitation risk unless requested otherwise. "
-        // Unconstrained groups compared one-hour starts. The final model only
-        // needs to distinguish an explicit longer request, never invent a count
-        // from the IDs of the finalists.
         val durationHint = if (classifyDuration)
             "First read the user's request alone. Set requested_duration to unspecified if absent, " +
                 "one_hour for one hour, multiple_hours for longer than one hour. " +
@@ -436,8 +396,7 @@ internal class ForecastPlanner(
             labels, length.takeIf { fixedHours != null || it > 1 }, 1, events.isNotEmpty(), conditions, references, classifyDuration)
     }
 
-    /** LiteRT 0.16 exposes counts after prefill. Estimate before calling it, reserving
-     * room for the conversation template and answer. The engine is the final bound. */
+    // LiteRT reports token counts after prefill. Reserve space for the template and reply up front.
     private fun fits(q: PlanQuery) = fits(q.instructions + q.prompt, q.outputTokens)
 
     private fun fits(text: String, outputTokens: Int): Boolean {
@@ -461,8 +420,7 @@ internal class ForecastPlanner(
         return cost + outputTokens + 112 <= LocalPlannerStore.MODEL_CONTEXT_TOKENS
     }
 
-    // One ranked result keeps the explanation and its evidence in one context.
-    // The optional timeline cannot force an extra call or remove a start.
+    // If the timeline does not fit, drop it and keep every candidate.
     private fun finalQuery(ids: List<Int>, length: Int, grouped: Boolean = false): PlanQuery? {
         val classifyDuration = grouped && fixedHours == null && length == 1
         val compact = query(ids, length, true, classifyDuration = classifyDuration).takeIf(::fits) ?: return null
@@ -472,8 +430,6 @@ internal class ForecastPlanner(
         return query(ids, length, true, events, context, classifyDuration).takeIf(::fits) ?: compact
     }
 
-    // Find a fitting prefix. More than one call is needed only for a long input or
-    // when the comparison benchmark explicitly forces small batches.
     private fun split(pool: List<Int>, length: Int, cap: Int, grouped: Boolean = false): List<List<Int>> {
         val batches = mutableListOf<List<Int>>()
         var from = 0
@@ -489,24 +445,20 @@ internal class ForecastPlanner(
             batches += pool.subList(from, lo)
             from = lo
         }
-        // A round of singletons cannot compare any two starts. Ask for a narrower
-        // range before loading the model rather than calling it once per start.
+        // With one start per batch the next round would have the same size.
         if (batches.size > 1 && batches.size == pool.size) throw ForecastTooDetailed()
         return batches
     }
 
-    /** Bind the requested start date before any group can eliminate its hours.
-     * Keep source IDs and the entire forecast for windows crossing midnight. */
+    /** Restrict start dates only. A window may end after midnight. */
     suspend fun forRequest(resolveDay: suspend (CalendarQuery) -> String): ForecastPlanner {
-        // Consult the original horizon. Missing rows might leave a single usable
-        // date even though the user asked for a different day.
+        // Gaps can leave a single usable date in a multi-day forecast.
         if (forecast.forecastDays == 1 || startDay != null) return this
         val calendar = CalendarQuery(now.toLocalDate(), request, inferDuration = fixedHours == null)
         if (!fits(calendar.instructions + calendar.prompt, calendar.outputTokens)) throw ForecastTooDetailed()
         val day = calendar.startDate(resolveDay(calendar)) ?: return this
         currentCoroutineContext().ensureActive()
-        // The dated response already resolved the duration. Never ask the
-        // weather comparison to infer it again from alternative clock times.
+        // The calendar step resolved the duration. Alternative start times do not imply a longer activity.
         val resolved = if (fixedHours == null) limits.copy(durationHours = 1) else limits
         return ForecastPlanner(request, forecast, now, resolved, language, day)
     }
@@ -533,8 +485,6 @@ internal class ForecastPlanner(
                 return@mapNotNull null
             }
             val reason = line.substringAfter(": ", "").trim()
-            // The model cites an event. Verify that every intervening hour
-            // was shown and that there is no discontinuity in local time.
             if (pair.size == 3) {
                 val event = pair[2].substringAfter('@', "").toIntOrNull() ?: return@mapNotNull null
                 val path = when (pair[2].substringBefore('@')) {
@@ -573,9 +523,7 @@ internal class ForecastPlanner(
                 val events = timeline(context)
                 val selection = if (events.isEmpty()) query(batch, length, false) else
                     query(batch, length, false, events, context).takeIf(::fits) ?: query(batch, length, false)
-                // A group sees only part of the forecast. Its only authority is to
-                // nominate one of its own starts. A missing or unrecognised key
-                // cannot reject the request or discard another group's choice.
+                // An unknown ID disqualifies this batch only.
                 val key = answer(selection).trim()
                 val id = selection.labels[key] ?: continue
                 if (covered(id, length)) finalists += id
@@ -593,8 +541,7 @@ internal class ForecastPlanner(
         val current = clock()
         val accepted = readFinal(raw, comparison, length).filter { times[it.id] >= current }
         if (accepted.isEmpty()) throw NoModelSuggestion()
-        // With no explicit duration the groups only compared one-hour windows.
-        // Do not present an inferred longer interval until it can be checked in full.
+        // Without a duration, earlier rounds compared only the first hour of each window.
         if (initial.size > 1 && fixedHours == null && accepted.any { it.length > 1 }) throw ConfirmPlanDuration()
         val formatter = DateTimeFormatter.ofPattern(if (use24h) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd hh:mm a")
         val text = accepted.joinToString("\n\n") { choice ->

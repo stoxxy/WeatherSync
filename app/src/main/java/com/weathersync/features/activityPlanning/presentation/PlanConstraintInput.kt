@@ -4,7 +4,7 @@ import com.weathersync.features.activityPlanning.domain.PlanConstraints
 import kotlinx.serialization.Serializable
 import java.time.LocalDateTime
 
-/** Blank fields leave interpretation to the model. The two pickers store ISO local times. */
+/** Empty fields add no limits. The pickers store local dates and times in ISO format. */
 @Serializable
 data class PlanConstraintInput(
     val duration: String = "",

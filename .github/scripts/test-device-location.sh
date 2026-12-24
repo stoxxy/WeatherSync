@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# GitHub-hosted Linux runner. All adb commands target the AVD created by this job.
 set -euo pipefail
 
 sdk=${ANDROID_HOME:?}
@@ -37,8 +36,7 @@ path = pathlib.Path(sys.argv[1])
 lines = [line for line in path.read_text().splitlines() if not line.startswith("disk.dataPartition.size=")]
 path.write_text("\n".join(lines) + "\ndisk.dataPartition.size=8G\n")
 PY
-# The emulator looks up names via .ini files, including on SDK versions where
-# avdmanager and the emulator use different default directories.
+# avdmanager and the emulator can use different AVD directories.
 if [[ ! -s "$ANDROID_AVD_HOME/$name.ini" ]]; then
     printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd_dir" > "$ANDROID_AVD_HOME/$name.ini"
 fi
@@ -61,7 +59,6 @@ done
 "${adb[@]}" install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 "${adb[@]}" shell pm grant com.weathersync.planner android.permission.ACCESS_COARSE_LOCATION
 
-# Inspect the actual launcher without a preinstalled model, account or stored weather.
 "${adb[@]}" shell am start -W -n com.weathersync.planner/com.weathersync.MainActivity
 sleep 3
 "${adb[@]}" shell pidof com.weathersync.planner
@@ -83,8 +80,7 @@ check_location() {
 check_location reportsDisabledSystemLocation
 "${adb[@]}" shell cmd location set-location-enabled true
 
-# Send exactly one fix before launch, as with a single press of Set Location in Android Studio.
-# Kraków is deliberately different from both Wrocław and the AVD's default position.
+# A fix in Kraków is easy to distinguish from Wrocław and the default emulator location.
 latitude=50.0647
 longitude=19.9450
 "${adb[@]}" emu geo fix "$longitude" "$latitude"
@@ -102,17 +98,13 @@ check_model_case() {
     timeout --signal=TERM --kill-after=15s "$budget" "${adb[@]}" shell am instrument -w -e "$flag" true \
         -e class "com.weathersync.LocalAIComparisonTest#$method" \
         com.weathersync.planner.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee -a "$output" || failed=$?
-    # Keep model timing and memory counters, excluding other SDK logs and app data.
     "${adb[@]}" logcat -d -s WeatherSyncAI:I '*:S' | \
         grep -E 'CPU initMs=|preflightMs=|firstTokenSec=|requestMs=' | tee -a "$output" || true
     if grep -Fq 'Process crashed' "$output"; then
-        # The disposable emulator contains only synthetic data. Keep native diagnostics
-        # narrowly scoped to the signal, abort reason and LiteRT frames.
         "${adb[@]}" logcat -b crash -d -t 200 | grep -E 'signal [0-9]+|Abort message:|liblitert|libLiteRt|Fatal signal' | cut -c1-400 | tee -a "$output" || true
     fi
     [[ "$("${adb[@]}" get-state)" == device ]] || return 2
-    # A timed-out model is an experimental failure. Other command failures indicate
-    # a broken test transport or report pipeline and must fail the baseline too.
+    # A timeout counts as a failed trial. A broken test runner must fail the job.
     (( failed == 0 || failed == 124 || failed == 137 )) || return 2
     (( failed == 0 )) || return 1
     grep -Fxq 'OK (1 test)' "$output"
@@ -136,7 +128,6 @@ replay_model() {
     local planner_status=0
     local split_status=0
 
-    # These are published model exports. Model weights stay on the disposable runner.
     echo "Downloading model: $model_name"
     if ! curl --fail --location --silent --show-error --retry 3 --retry-delay 5 \
         --connect-timeout 30 --max-time 600 "$model_url" --output "$model"; then
@@ -158,7 +149,7 @@ replay_model() {
         "$model_name" "$expected_bytes" "$expected_sha" "$emulator_memory_mb" | tee "$replay_dir/$model_name-model.txt" || return 2
 
     "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
-    # Stream into the CI app's private fixture. Avoid a second 2.6 GB copy on the AVD.
+    # Streaming avoids a second 2.6 GB copy on the emulator.
     "${adb[@]}" exec-in run-as com.weathersync.planner sh -c 'cat > no_backup/planner.litertlm' < "$model" || return 2
     local device_sha
     device_sha=$("${adb[@]}" shell run-as com.weathersync.planner sha256sum no_backup/planner.litertlm | awk '{print $1}')
@@ -201,8 +192,7 @@ replay_model() {
         fi
         "${adb[@]}" shell am force-stop com.weathersync.planner || return 2
     fi
-    # Opt-in thesis smoke test on synthetic data. Keep negative model results
-    # in the report. An interrupted or unreadable experiment fails the job.
+    # A failed prediction is still a result. An incomplete report fails the job.
     if [[ "$model_name" == gemma-4-e2b-it && "$(git log -1 --format=%s)" == *"[pilot-pl]"* ]]; then
         local pilot_output="$replay_dir/pilot-instrumentation.txt"
         timeout 390s "${adb[@]}" shell am instrument -w -e thesisPilot "$GITHUB_SHA" -e smokePL true \

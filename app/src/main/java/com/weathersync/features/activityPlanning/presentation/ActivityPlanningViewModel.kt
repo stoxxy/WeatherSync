@@ -115,7 +115,7 @@ internal class ActivityPlanningViewModel(
         )
     }
 
-    // Keep an overlong paste editable. Truncating the request could drop a qualification.
+    // Truncating a pasted request could silently remove a constraint.
     fun input(value: String) {
         if (value == uiState.value.activity) return
         cancel()
@@ -149,7 +149,6 @@ internal class ActivityPlanningViewModel(
         val saved = request.forecast ?: return
         val limits = request.constraints.parse(saved.days) ?: return
         runOperation(PlannerOperation.GENERATE) {
-            // The locality on the API payload is transient, the snapshot retains its display name.
             val forecast = saved.data.copy(locality = saved.locality).toForecast(saved.days)
             val progress = PlanProgressObserver { value ->
                 currentCoroutineContext().ensureActive()

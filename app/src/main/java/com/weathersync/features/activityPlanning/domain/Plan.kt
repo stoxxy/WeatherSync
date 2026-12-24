@@ -2,16 +2,14 @@ package com.weathersync.features.activityPlanning.domain
 
 import java.time.LocalDateTime
 
-/** The earliest included start, independent of display order, locale and 12/24-hour formatting. */
 data class PlanAnswer(
     val text: String,
     val firstStart: LocalDateTime,
-    // Source row IDs in model order, including selections displayed after the earliest one.
+    // IDs refer to rows in the original forecast.
     val selectedIds: List<Int> = emptyList()
 )
 
-/** Explicit form limits apply independently of any start day identified by the model.
- * Times are local to the forecast. An activity may end exactly at finishBy. */
+/** Times are local to the forecast. An activity may end exactly at finishBy. */
 data class PlanConstraints(
     val durationHours: Int? = null,
     val windBelowKmh: Double? = null,

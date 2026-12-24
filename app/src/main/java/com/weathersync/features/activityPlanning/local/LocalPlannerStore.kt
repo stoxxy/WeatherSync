@@ -80,8 +80,7 @@ internal class InsufficientMemoryException(
     val requiredMb: Long
 ) : Exception()
 
-// Two imports may have the same size and timestamp. Atomic replacement gives the new
-// file a different inode. Include ctime to invalidate the receipt on in-place writes.
+// The inode changes on replacement. ctime also catches edits to the same file.
 private fun modelStamp(file: File): String? = runCatching {
     val stat = Os.stat(file.absolutePath)
     if (stat.st_ino == 0L) null else with(stat) {
@@ -89,7 +88,7 @@ private fun modelStamp(file: File): String? = runCatching {
     }
 }.getOrNull()
 
-/** The model and receipt live in the app's private no-backup directory. Caller holds the engine lock. */
+/** Callers hold the engine lock while checking or replacing the model. */
 internal class VerifiedModelFile(
     private val file: File,
     private val expectedSize: Long = 2_588_147_712L,
@@ -105,8 +104,7 @@ internal class VerifiedModelFile(
             recognized = candidate.length() == expectedSize && digest.matches()
             validate(candidate, recognized)
         }
-        // Only publish after successful validation and rename. An interrupted or failed
-        // cache write costs one rehash on the next request, never a failed model import.
+        // A missing receipt just means rehashing the file on the next request.
         if (recognized) {
             stamp(file)?.let(::remember)
         } else {
@@ -119,7 +117,6 @@ internal class VerifiedModelFile(
         val identity = stamp(file)
         if (identity != null && matchesReceipt(identity)) return true
 
-        // Legacy imports and externally provisioned test fixtures have no receipt.
         val digest = MessageDigest.getInstance("SHA-256")
         val context = currentCoroutineContext()
         file.inputStream().use { input ->
@@ -242,8 +239,7 @@ internal class LocalPlannerStore(private val context: Context) {
         manager.getMemoryInfo(info)
         if (com.weathersync.BuildConfig.DEBUG) android.util.Log.i("WeatherSyncAI",
             "preflightMs=${SystemClock.elapsedRealtime() - started} availableMiB=${info.availMem / MEBIBYTE}")
-        // The standard E2B mobile package maps embeddings and loads multimedia towers on demand.
-        // Its disk size is not a text-only resident-memory estimate. Keep OS headroom.
+        // Text inference loads only part of the E2B package. Leave room for the system as well.
         val estimatedPeak = if (recognized) {
             1_733_000_000L + info.threshold
         } else {
@@ -258,7 +254,6 @@ internal class LocalPlannerStore(private val context: Context) {
     }
 
     private fun modelCacheDirectory(file: File): File {
-        // The inode survives validation's atomic rename, but changes on model replacement.
         val inode = runCatching { Os.stat(file.absolutePath).st_ino }.getOrDefault(0L)
         val directory = File(
             context.cacheDir,

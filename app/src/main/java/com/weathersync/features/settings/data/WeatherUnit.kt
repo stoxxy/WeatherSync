@@ -1,7 +1,6 @@
 package com.weathersync.features.settings.data
 
 sealed class WeatherUnit(val unitName: String) {
-    // weatherApiUnitName is used to make requests to Open-Meteo
     sealed class Temperature(unitName: String, val weatherApiUnitName: String): WeatherUnit(unitName) {
         data object Celsius: Temperature("°C", "celsius")
         data object Fahrenheit: Temperature("°F", "fahrenheit")

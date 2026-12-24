@@ -38,7 +38,6 @@ class LocalAIComparisonTest {
         Json.parseToJsonElement(message.substringAfter("JSON:\n")).jsonObject.getValue("choices").jsonArray
             .map {
                 val reason = it.jsonObject.getValue("weather_benefit").jsonPrimitive.content.trim()
-                // The display parser can append only final punctuation to a closed JSON string.
                 if (reason.lastOrNull()?.isLetter() == true) "$reason." else reason
             }
 
@@ -97,7 +96,6 @@ class LocalAIComparisonTest {
         })
         assertEquals("Do not invent a date", listOf("ANY"), dates)
         assertEquals("The two recurring weather profiles should fit in one weather comparison", 1, calls)
-        // The prompt changes. The weather, possible starts, and decoding settings stay identical.
         val allowed = rows.filter { row ->
             (LocalDateTime.parse(row.time.value.toString()).hour in 7..20) == daytime &&
                 row.temp.value == (if (snow) 1.0 else 3.0) && row.precipProb.value == (if (snow) 43.0 else 25.0)
@@ -118,7 +116,7 @@ class LocalAIComparisonTest {
         }
     }
 
-    /** A single-batch replay cannot exercise the native numeric selector. */
+    // A single batch skips the first round of candidate selection.
     @Test fun replaySplitForecastOnCpu() {
         assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("splitReplay") == "true")
         val now = LocalDateTime.of(2026, 12, 14, 6, 30)
@@ -175,7 +173,6 @@ class LocalAIComparisonTest {
         return Forecast(rows, (rows.size + 23) / 24, "Poznań, Poland")
     }
 
-    /** Expected indices stay entirely in test code. The planner receives the full forecast. */
     private fun replayGoals(
         start: LocalDateTime, forecast: Forecast, goals: Map<String, IntRange>,
         constraints: PlanConstraints = PlanConstraints(durationHours = 1),
@@ -232,7 +229,6 @@ class LocalAIComparisonTest {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                // Preserve both sides of the comparison even if the first request failed.
                 failures.add("$request -> $e")
             } finally {
                 report("Request elapsedMs=${SystemClock.elapsedRealtime() - started}")
@@ -257,7 +253,7 @@ class LocalAIComparisonTest {
         ))
     }
 
-    /** A compressible week tests horizon coverage, not worst-case memory or latency. */
+    // Repeated profiles make this week unusually cheap to encode.
     @Test fun replayWeekOnCpu() {
         assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("weekReplay") == "true")
         val start = LocalDateTime.of(2027, 5, 10, 0, 0)
@@ -271,7 +267,6 @@ class LocalAIComparisonTest {
         replayGoals(start, forecast, mapOf("I need a cloudless sky for landscape photography." to 156..159))
     }
 
-    /** The same 168 hours include a clear Sunday. Only the requested weekday changes. */
     @Test fun replayCalendarOnCpu() {
         assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("calendarReplay") == "true")
         val now = LocalDateTime.of(2026, 12, 14, 12, 23)
@@ -293,7 +288,6 @@ class LocalAIComparisonTest {
         ), constraints = PlanConstraints(), now = now, expectCalendar = true)
     }
 
-    /** Isolate day interpretation from ranking. Keep all outcomes, including failures. */
     @OptIn(com.google.ai.edge.litertlm.ExperimentalApi::class)
     @Test fun replayDayInterpretationOnCpu() {
         assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("dayReplay") == "true")
@@ -327,14 +321,12 @@ class LocalAIComparisonTest {
         assertTrue(errors.joinToString("\n"), errors.isEmpty())
     }
 
-    /** Vary all weather fields so the model has to rank across groups of different hours. */
     @Test fun replayChangingForecastOnCpu() {
         assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("changingReplay") == "true")
         val start = LocalDateTime.of(2027, 5, 10, 0, 0)
         replayGoals(start, changingForecast(start), mapOf("I want to take photos while it is foggy." to 30..32))
     }
 
-    /** Exercise the default form path with a typo and an abbreviation, not a one-batch forecast. */
     @Test fun replayInformalActivityOnCpu() {
         assumeTrue("Requires an imported model", InstrumentationRegistry.getArguments().getString("informalReplay") == "true")
         val start = LocalDateTime.of(2027, 5, 10, 12, 0)

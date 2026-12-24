@@ -28,7 +28,7 @@ class LocationClient internal constructor(
 ) : WeatherLocation {
     override suspend fun getCoordinates(): Coordinates {
         val fix = currentFix()
-        // The forecast needs the coordinates. Reverse geocoding only supplies a display label.
+        // A missing place name should not prevent a forecast.
         val locality = try {
             withTimeoutOrNull(1_500L) { lookupLocality(fix) }
         } catch (e: CancellationException) {
@@ -54,8 +54,7 @@ class LocationClient internal constructor(
     }
 }
 
-// Older Android releases only expose blocking reverse geocoding. A busy service must not
-// block another forecast or accumulate workers if it fails to respond to interruption.
+// On older devices the blocking geocoder can outlive a timeout. Limit the worker count.
 private val legacyGeocoder = ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, SynchronousQueue())
 
 @Suppress("DEPRECATION")

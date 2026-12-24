@@ -16,8 +16,7 @@ private val explanationInstructions = setOf(
 internal fun normalizedExplanation(text: String): String =
     explanationSeparators.replace(text.lowercase(Locale.ROOT), " ").trim()
 
-// This rejects incomplete output and metadata echoes. The model still has to explain
-// the relationship between the supplied weather and the activity in its instructions.
+// This checks the form of the explanation. It cannot verify the weather claim.
 internal fun isCompletePlannerExplanation(reason: String, activity: String): Boolean {
     val sentence = reason.trim().trimEnd('"', '\'', '”', '»')
     if ('\n' in sentence || '_' in sentence || sentence.any(Char::isDigit)) return false
