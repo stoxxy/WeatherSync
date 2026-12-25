@@ -1,33 +1,25 @@
-# WeatherSync · Activity Planning
+# WeatherSync — galeria wyników planera
 
-Wariant aplikacji na Androida z jednym ekranem. Model językowy na telefonie wybiera termin i uzasadnia propozycję na podstawie prognozy godzinowej. W tej gałęzi nie ma kont użytkowników, subskrypcji, reklam ani automatycznego generowania porad po uruchomieniu.
+W [galerii z GitHub Actions](https://github.com/stoxxy/WeatherSync/actions/runs/51645704123) każdy scenariusz ma osobny zrzut ekranu z wynikiem albo komunikatem o błędzie. To osobna sesja z jednym wykonaniem każdego zadania. Wyniki pomiarów z 14 grudnia mogą się różnić.
 
-## Pierwsze uruchomienie
+## Jak znaleźć konkretny ekran
 
-1. Zainstaluj APK z zadania `WeatherSync-planner-debug` w [GitHub Actions](https://github.com/stoxxy/WeatherSync/actions/workflows/local-ai-check.yml?query=branch%3Athesis%2Factivity-planning-only) lub skompiluj aplikację. Identyfikator `com.weathersync.planner` pozwala zachować dotychczasową instalację WeatherSync i jej dane.
-2. Pobierz [gemma-4-E2B-it.litertlm](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm). Jest to wersja użyta w testach aplikacji: 2 588 147 712 bajtów, SHA-256 `181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c`. Wybierz na ekranie aplikacji opcję importu i wskaż ten plik. Na czas kopiowania potrzebne jest miejsce zarówno na plik źródłowy, jak i kopię prywatną. Plik nie wchodzi w skład APK.
-3. Pobierz prognozę na dwa lub siedem dni. Przyznaj dostęp do przybliżonej lokalizacji. Sprawdź miejscowość, strefę czasową i datę pobrania.
-4. Wpisz po polsku, na przykład „Chcę skończyć zdjęcia przed opadami śniegu”. Ważne ograniczenia liczbowe wpisz w rozwijanym formularzu. Dostępne są czas trwania, górna granica prędkości wiatru, dolna granica temperatury odczuwalnej i granice czasowe.
-5. Uruchom planowanie. Model działa na procesorze telefonu. Przy dłuższym porównaniu można śledzić postęp i anulować pracę.
+W archiwum `activity-planning-screenshot-gallery` otwórz `index.csv` i wyszukaj kod zadania w kolumnie `id`. Nazwę pliku PNG znajdziesz w `result_screenshot`. Jeżeli obliczenia trwały jeszcze podczas wykonywania zrzutu postępu, kolumna `generating_screenshot` zawiera nazwę drugiego pliku.
 
-## Dane i ograniczenia
+Galeria obejmuje 49 scenariuszy. W pliku [planner-study.json](app/src/androidTest/assets/planner-study.json) są 42 zadania podstawowe. Plik [planner-horizon.json](app/src/androidTest/assets/planner-horizon.json) zawiera sześć prób suszenia namiotu (H01–H06) i dodatkowe pytanie o powrót z biura w środę (R01).
 
-Prognozę dostarcza [Open-Meteo](https://open-meteo.com/). Pobranie wymaga połączenia i wysłania współrzędnych. Te same współrzędne otrzymuje Android Geocoder, który zależnie od implementacji systemowej może korzystać z sieci. Kod WeatherSync nie wysyła opisu aktywności do usługi generatywnej. Po imporcie modelu i pobraniu prognozy samo planowanie nie wywołuje repozytorium pogodowego. Używa ostatniej zapisanej lokalizacji. Po zmianie miejsca trzeba odświeżyć prognozę. Po sześciu godzinach aplikacja oznacza starsze dane. Po upływie doby lub zmianie strefy czasowej wymaga odświeżenia.
+## Jak powstaje galeria
 
-Model porównuje dostępne godziny i formułuje uzasadnienie. Aplikacja sprawdza ciągłość przedziału, jawne granice z formularza oraz zgodność wybranych identyfikatorów ze źródłem. Nagłówek wyniku zawiera pomiary z prognozy. Podany procent oznacza godzinowe prawdopodobieństwo opadów. Przy dłuższym przedziale zakres pokazuje najmniejszą i największą wartość godzinową. Ograniczenia podane wyłącznie w swobodnym tekście zależą od interpretacji modelu. Uzasadnienie może zawierać błędy.
+[Test w Compose](app/src/androidTest/java/com/weathersync/PlannerScreenshotStudyTest.kt) przekazuje przygotowaną prognozę do planera. Jeśli filtr pozostawi dopuszczalne terminy, porównuje je model [Gemma 4 E2B IT](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm). Test wyświetla wynik bezpośrednio w `ActivityPlanningScreenContent` w jasnym motywie. Pomija ViewModel, pobieranie lokalizacji i odczyt prognozy z pamięci urządzenia.
 
-Przy prognozie obejmującej kilka dat model najpierw odczytuje z opisu, czy wymagany jest konkretny dzień rozpoczęcia. Otrzymuje kalendarz od dzisiaj do tego samego dnia tygodnia za tydzień, bez informacji o pogodzie. Jeśli wskaże datę, do porównania trafiają wyłącznie początki z tej daty. Brak odpowiedniej godziny nie powoduje przejścia na inny dzień. Aktywność może skończyć się po północy. Gdy opis wskazuje datę i nie podano długości w formularzu, model w tym samym kroku odczytuje czas trwania. Domyślny przedział trwa godzinę. Przy dłuższej aktywności aplikacja prosi o potwierdzenie liczby godzin w formularzu. Gdy opis nie wskazuje jednego dnia, dodatkowe krótkie wywołanie nie zmniejsza liczby porównań. Formy wieloznaczne i zakresy dat mogą wymagać użycia formularza.
-
-Kontekst modelu ma 1024 tokeny. Aplikacja najpierw próbuje porównać wszystkie dopuszczalne terminy w jednym zapytaniu. Jeśli oszacowany tekst się nie mieści, dzieli terminy na grupy, wybiera zwycięzców grup i porównuje finalistów. To przybliżenie może pominąć najlepszą propozycję. Przy szerokim zakresie dat na słabszym urządzeniu warto ograniczyć porównanie do interesujących godzin.
+[Konfiguracja GitHub Actions](.github/workflows/activity-planning-screenshots.yml) dzieli główny zestaw na trzy części. Czwarty emulator obsługuje przypadki H01–H06 i R01. [Skrypt uruchomieniowy](.github/scripts/capture-planner-study.sh) przygotowuje emulatory z Androidem 15 i sprawdza sumę kontrolną modelu. Po zakończeniu testów GitHub Actions zbiera pliki i tworzy indeks galerii.
 
 ## Kompilacja
 
-Wymagane są JDK 21, Android SDK 35 oraz urządzenie z Androidem 9 lub nowszym, ARM64 albo x86_64. Konfiguracja Firebase i klucze usług generatywnych są zbędne.
+Wymagane są JDK 21 i Android SDK 35. Polecenie buduje oba pakiety APK i uruchamia testy jednostkowe. Test z modelem uruchamia się osobno na urządzeniu lub emulatorze.
 
 ```bash
 bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
-bash gradlew :app:installDebug
-bash gradlew :app:assembleRelease
 ```
 
-[Procedura testowa i pomiary na urządzeniu](LOCAL_AI_VERIFICATION.md) · [Eksperyment z zakresem prognozy](PILOT.md)
+[Instalacja planera](https://github.com/stoxxy/WeatherSync/tree/thesis/activity-planning-only#uruchomienie) · [Pomiary na telefonie](https://github.com/stoxxy/WeatherSync/blob/8e5f51a73b5993930dffd668881e47844beea186/LOCAL_AI_VERIFICATION.md) · [Opis pilotażu](https://github.com/stoxxy/WeatherSync/blob/8e5f51a73b5993930dffd668881e47844beea186/PILOT.md)
