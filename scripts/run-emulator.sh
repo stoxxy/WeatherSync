@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 if [[ $# -gt 1 ]]; then
-    echo "Usage: bash scripts/emulator-screenshots.sh [emulator-5554]" >&2
+    echo "Usage: bash scripts/run-emulator.sh [emulator-5554]" >&2
     exit 2
 fi
 
@@ -29,4 +29,4 @@ fi
 bash gradlew :app:assembleDebug
 "${target[@]}" install -r app/build/outputs/apk/debug/app-debug.apk
 "${target[@]}" shell am start -S -n com.weathersync.planner/com.weathersync.MainActivity
-echo "WeatherSync is using Android location on $serial."
+echo "Started WeatherSync on $serial."
