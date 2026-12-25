@@ -1,37 +1,36 @@
-# WeatherSync — planer aktywności
+# WeatherSync — planer aktywności na Androida
 
-WeatherSync pomaga wybrać porę na spacer, przejażdżkę rowerem czy zdjęcia w plenerze. Aplikacja sprawdza prognozę godzina po godzinie i odrzuca terminy, które nie spełniają warunków z formularza. Model Gemma porównuje pozostałe terminy na telefonie i uzasadnia swój wybór.
+WeatherSync szuka w prognozie godzinowej terminu na wybrane zajęcie. [Planer](app/src/main/java/com/weathersync/utils/ai/ForecastPlanner.kt) sprawdza warunki z formularza. Jeśli żaden termin ich nie spełnia, kończy wyszukiwanie bez wywołania modelu. Dostępne terminy porównuje lokalny model Gemma.
 
-Planer ma własny identyfikator pakietu (`com.weathersync.planner`), więc możesz go zainstalować obok pełnej wersji WeatherSync.
+## Uruchomienie
 
-## Pierwsze uruchomienie
+Planer wymaga Androida 9 lub nowszego (ARM64 lub x86_64). Pakiet `com.weathersync.planner` można zainstalować obok pełnej wersji WeatherSync.
 
-Potrzebujesz urządzenia z Androidem 9 lub nowszym (ARM64 lub x86_64). Model działa na CPU. Podczas importu na urządzeniu muszą się zmieścić pobrany plik i jego kopia w katalogu aplikacji.
-
-1. Pobierz `WeatherSync-planner-debug` z [GitHub Actions](https://github.com/stoxxy/WeatherSync/actions?query=branch%3Athesis%2Factivity-planning-only) i zainstaluj plik APK z archiwum albo [zbuduj aplikację ze źródeł](#kompilacja).
-2. Pobierz [model Gemma 4 E2B IT w formacie LiteRT-LM](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm). W aplikacji wybierz **Importuj model** i wskaż plik `.litertlm`.
-3. Wybierz **2 dni** lub **7 dni** i zezwól na dostęp do przybliżonej lokalizacji. Sprawdź miejscowość i strefę czasową. Jeśli dziś jest poniedziałek, a wyjazd planujesz na piątek, pobierz prognozę na siedem dni.
-4. W polu **Co planujesz?** wpisz np. „Chcę pojeździć na rowerze, najlepiej rano”. Rozwiń **Czas i warunki pogodowe**. Wpisz 2 w polu czasu trwania i 10 w polu **Wiatr poniżej (km/h)**.
-5. Wybierz **Znajdź najlepszy termin**. W obu godzinach prędkość wiatru musi być niższa niż 10 km/h. Sprawdź, czy model uwzględnił też prośbę o poranek.
+1. W [GitHub Actions](https://github.com/stoxxy/WeatherSync/actions?query=branch%3Athesis%2Factivity-planning-only) otwórz udany przebieg, pobierz archiwum `WeatherSync-planner-debug` i zainstaluj zawarty w nim APK. Możesz też [zbudować aplikację ze źródeł](#kompilacja).
+2. Pobierz model [Gemma 4 E2B IT](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm). Wybierz **Importuj model** i wskaż plik `.litertlm`. Podczas importu potrzebujesz miejsca na pobrany plik i jego kopię w aplikacji.
+3. Wybierz **2 dni** lub **7 dni**, zezwól na dostęp do przybliżonej lokalizacji i sprawdź miejscowość oraz strefę czasową.
+4. W polu **Co planujesz?** wpisz np. „Chcę pojeździć na rowerze, najlepiej rano”. W sekcji **Czas i warunki pogodowe** ustaw czas trwania na 2 godziny i wpisz 10 w polu **Wiatr poniżej (km/h)**. Wybierz **Znajdź najlepszy termin**.
 
 <details>
-<summary>Rozmiar i suma kontrolna modelu użytego w testach</summary>
+<summary>Plik modelu użyty w testach</summary>
 
-Plik `gemma-4-E2B-it.litertlm` ma 2 588 147 712 bajtów. Suma SHA-256 używana w [skrypcie testowym](.github/scripts/test-device-location.sh) to `181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c`.
+[Skrypt testowy](.github/scripts/test-device-location.sh) sprawdza rozmiar pliku `gemma-4-E2B-it.litertlm` (2 588 147 712 bajtów) i sumę SHA-256 `181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c`.
 
 </details>
 
-## Jak działa planer
+## Jak odczytać wynik
 
-- **Termin.** W formularzu możesz też podać próg temperatury odczuwalnej, najwcześniejszy początek i najpóźniejszy koniec. Jeśli po sprawdzeniu warunków nie zostaje żaden termin, planer kończy wyszukiwanie bez uruchamiania modelu.
-- **Uzasadnienie.** Model może pomylić dzień albo źle porównać wartości. Sprawdź dane w nagłówku propozycji. Jeśli przy opadach widzisz np. 20–40%, są to najmniejsze i największe prawdopodobieństwa opadów w poszczególnych godzinach.
-- **Zakres porównania.** Jeśli terminy nie mieszczą się w kontekście modelu (1024 tokeny), planer porównuje je w grupach. Do kolejnej rundy przechodzą tylko wybrane propozycje. Najlepszy termin może odpaść wcześniej.
+W przykładzie z rowerem wiatr w obu godzinach musi być słabszy niż 10 km/h. Prośbę o poranek interpretuje model i może ją pominąć. Jeśli musisz wrócić do południa, ustaw **Koniec najpóźniej** na 12.00 wybranego dnia.
+
+Gemma działa na CPU. Gdy planer szacuje, że zapytanie i odpowiedź przekroczą łącznie 1024 tokeny, dzieli terminy na grupy. Do kolejnej rundy trafiają tylko propozycje wybrane przez model, więc dobry termin może odpaść wcześniej.
+
+Sprawdź dzień i pogodę w nagłówku propozycji. Model może pomylić datę lub błędnie porównać wartości. Zakres opadów 20–40% oznacza, że w poszczególnych godzinach prawdopodobieństwo opadów wynosi od 20 do 40%.
 
 ## Lokalizacja i praca bez sieci
 
-Podczas odświeżania prognozy aplikacja wysyła przybliżone współrzędne do [Open-Meteo](https://open-meteo.com/). Jeśli Android udostępnia usługę Geocoder, aplikacja przekazuje jej te same współrzędne, żeby ustalić nazwę miejsca. Geocoder może korzystać z sieci. Opis zajęcia pozostaje na urządzeniu.
+Przy pobieraniu prognozy aplikacja przekazuje przybliżone współrzędne do [Open-Meteo](https://open-meteo.com/) oraz do usługi Geocoder, jeśli jest dostępna. Geocoder może korzystać z sieci, żeby ustalić nazwę miejsca. Opis zajęcia zostaje na urządzeniu.
 
-Po imporcie modelu i pobraniu prognozy możesz planować bez internetu. Po zmianie miejscowości odśwież prognozę ręcznie. Po sześciu godzinach aplikacja ostrzega o wieku danych, a po 24 godzinach lub zmianie strefy czasowej wymaga odświeżenia.
+Po imporcie modelu i pobraniu prognozy możesz planować bez internetu. Po zmianie miejscowości odśwież prognozę ręcznie. Po 6 godzinach pojawia się ostrzeżenie, a po 24 godzinach lub zmianie strefy czasowej aplikacja wymaga nowej prognozy.
 
 ## Kompilacja
 
@@ -42,15 +41,17 @@ bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnit
 bash gradlew :app:installDebug
 ```
 
-Wersję wydaniową zbudujesz poleceniem `bash gradlew :app:assembleRelease`.
+Po uruchomieniu emulatora z usługami Google Play polecenie [`bash scripts/run-emulator.sh`](scripts/run-emulator.sh) zbuduje, zainstaluje i otworzy aplikację. Wersję wydaniową zbudujesz poleceniem `bash gradlew :app:assembleRelease`.
 
 ## Testy
 
-Testy jednostkowe sprawdzają m.in. filtrowanie godzin bez ładowania modelu. [Skrypt GitHub Actions](.github/workflows/local-ai-check.yml) uruchamia także [testy z modelami](app/src/androidTest/java/com/weathersync/LocalAIComparisonTest.kt). Korzystają one z przygotowanych prognoz i emulatorów z Androidem 15.
+Testy jednostkowe sprawdzają m.in. filtrowanie godzin bez ładowania modelu. [GitHub Actions](.github/workflows/local-ai-check.yml) uruchamia też [testy z modelami](app/src/androidTest/java/com/weathersync/LocalAIComparisonTest.kt) na emulatorach z Androidem 15. Błędna odpowiedź w próbie pomocniczej nie przerywa całego zadania. Raporty znajdziesz w `native-model-reports` (Gemma 4 E2B IT) i `baseline-model-reports` (Gemma 3 1B IT).
 
-Sprawdź raporty nawet po udanym uruchomieniu. Błędna odpowiedź w próbie pomocniczej nie przerywa całego zadania. Wyniki dla modelu Gemma 4 E2B IT znajdziesz w `native-model-reports`, a dla modelu Gemma 3 1B IT w `baseline-model-reports`.
+[Badanie trafności wyboru terminu](https://github.com/stoxxy/WeatherSync/blob/9ebf2c2d069a44a00b3a5b71018d84893ec8970a/app/src/androidTest/PLANNER-STUDY.md) korzysta z osobnych danych. Zestaw [42 zadań](https://github.com/stoxxy/WeatherSync/blob/9ebf2c2d069a44a00b3a5b71018d84893ec8970a/app/src/androidTest/assets/planner-study.json) obejmuje cztery próby bez dopuszczalnego terminu. W [sześciu dodatkowych próbach](https://github.com/stoxxy/WeatherSync/blob/9ebf2c2d069a44a00b3a5b71018d84893ec8970a/app/src/androidTest/assets/planner-horizon.json) porównano prognozy na dwa i siedem dni dla tego samego zadania.
 
-Do prób na urządzeniu potrzebujesz `adb`. Podłącz telefon z włączonym debugowaniem USB, zainstaluj oba pakiety i zaimportuj model w aplikacji.
+### Testy na telefonie
+
+Włącz debugowanie USB i podłącz telefon. Zainstaluj oba pakiety poniższym poleceniem, a następnie zaimportuj model w aplikacji.
 
 ```bash
 bash gradlew :app:installDebug :app:installDebugAndroidTest
@@ -59,7 +60,7 @@ bash gradlew :app:installDebug :app:installDebugAndroidTest
 <details>
 <summary>Pomiar czasu i pamięci na telefonie</summary>
 
-Pobierz prognozę w aplikacji. Test powtarza zapytanie „walking” dla tych samych godzin. W każdym powtórzeniu porównuje podział na grupy stosowany w aplikacji z podziałem na grupy po najwyżej 12 terminów.
+Pobierz prognozę w aplikacji. Dla zapytania „walking” test porówna dwa sposoby grupowania tych samych godzin. Wariant `adaptive` dobiera rozmiar grup jak w aplikacji, a `batches12` ogranicza pierwszą rundę do 12 terminów w grupie.
 
 ```bash
 adb shell am instrument -w -e weatherBenchmark true -e repeats 3 \
@@ -86,6 +87,6 @@ adb shell run-as com.weathersync.planner ls no_backup
 
 Polecenie uruchamia cztery pary po polsku (17, 21, 25 i 29). Zastąp `-e smokePL true` przez `-e pair 17`, żeby sprawdzić jedną parę, albo usuń tę opcję, żeby uruchomić wszystkie 16 par.
 
-W pliku `pilot-*.jsonl` sprawdź ostatni wpis dla każdej odpowiedzi. Status `accepted` oznacza, że aplikacja przyjęła odpowiedź. Trafność terminu i jakość uzasadnienia oceń osobno. Plik `*-blind.jsonl` zawiera odpowiedzi w losowej kolejności bez nazw wariantów.
+W pliku `pilot-<numer>.jsonl` odczytaj ostatni wpis dla każdej próby. Status `accepted` oznacza, że aplikacja przyjęła odpowiedź. Trafność terminu i jakość uzasadnienia oceń osobno. Plik `*-blind.jsonl` zawiera odpowiedzi w losowej kolejności bez nazw wariantów.
 
 </details>
