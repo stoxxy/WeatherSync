@@ -1,33 +1,26 @@
-# WeatherSync · Activity Planning
+# WeatherSync — zrzuty ekranu planera w testach Compose
 
-Wariant aplikacji na Androida z jednym ekranem. Model językowy na telefonie wybiera termin i uzasadnia propozycję na podstawie prognozy godzinowej. W tej gałęzi nie ma kont użytkowników, subskrypcji, reklam ani automatycznego generowania porad po uruchomieniu.
+[ActivityPlanningScreenTest](app/src/test/java/com/weathersync/features/activityPlanning/presentation/ui/ActivityPlanningScreenTest.kt) zapisuje pięć obrazów PNG. Testy korzystają z Robolectric (API 34), jasnego motywu i angielskich napisów. Stan ekranu jest ustawiany bezpośrednio, więc do wygenerowania obrazów nie potrzeba modelu ani pobranej prognozy.
 
-## Pierwsze uruchomienie
+## Jak odtworzyć zrzuty
 
-1. Zainstaluj APK z zadania `WeatherSync-planner-debug` w [GitHub Actions](https://github.com/stoxxy/WeatherSync/actions/workflows/local-ai-check.yml?query=branch%3Athesis%2Factivity-planning-only) lub skompiluj aplikację. Identyfikator `com.weathersync.planner` pozwala zachować dotychczasową instalację WeatherSync i jej dane.
-2. Pobierz [gemma-4-E2B-it.litertlm](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm). Jest to wersja użyta w testach aplikacji: 2 588 147 712 bajtów, SHA-256 `181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c`. Wybierz na ekranie aplikacji opcję importu i wskaż ten plik. Na czas kopiowania potrzebne jest miejsce zarówno na plik źródłowy, jak i kopię prywatną. Plik nie wchodzi w skład APK.
-3. Pobierz prognozę na dwa lub siedem dni. Przyznaj dostęp do przybliżonej lokalizacji. Sprawdź miejscowość, strefę czasową i datę pobrania.
-4. Wpisz po polsku, na przykład „Chcę skończyć zdjęcia przed opadami śniegu”. Ważne ograniczenia liczbowe wpisz w rozwijanym formularzu. Dostępne są czas trwania, górna granica prędkości wiatru, dolna granica temperatury odczuwalnej i granice czasowe.
-5. Uruchom planowanie. Model działa na procesorze telefonu. Przy dłuższym porównaniu można śledzić postęp i anulować pracę.
-
-## Dane i ograniczenia
-
-Prognozę dostarcza [Open-Meteo](https://open-meteo.com/). Pobranie wymaga połączenia i wysłania współrzędnych. Te same współrzędne otrzymuje Android Geocoder, który zależnie od implementacji systemowej może korzystać z sieci. Kod WeatherSync nie wysyła opisu aktywności do usługi generatywnej. Po imporcie modelu i pobraniu prognozy samo planowanie nie wywołuje repozytorium pogodowego. Używa ostatniej zapisanej lokalizacji. Po zmianie miejsca trzeba odświeżyć prognozę. Po sześciu godzinach aplikacja oznacza starsze dane. Po upływie doby lub zmianie strefy czasowej wymaga odświeżenia.
-
-Model porównuje dostępne godziny i formułuje uzasadnienie. Aplikacja sprawdza ciągłość przedziału, jawne granice z formularza oraz zgodność wybranych identyfikatorów ze źródłem. Nagłówek wyniku zawiera pomiary z prognozy. Podany procent oznacza godzinowe prawdopodobieństwo opadów. Przy dłuższym przedziale zakres pokazuje najmniejszą i największą wartość godzinową. Ograniczenia podane wyłącznie w swobodnym tekście zależą od interpretacji modelu. Uzasadnienie może zawierać błędy.
-
-Przy prognozie obejmującej kilka dat model najpierw odczytuje z opisu, czy wymagany jest konkretny dzień rozpoczęcia. Otrzymuje kalendarz od dzisiaj do tego samego dnia tygodnia za tydzień, bez informacji o pogodzie. Jeśli wskaże datę, do porównania trafiają wyłącznie początki z tej daty. Brak odpowiedniej godziny nie powoduje przejścia na inny dzień. Aktywność może skończyć się po północy. Gdy opis wskazuje datę i nie podano długości w formularzu, model w tym samym kroku odczytuje czas trwania. Domyślny przedział trwa godzinę. Przy dłuższej aktywności aplikacja prosi o potwierdzenie liczby godzin w formularzu. Gdy opis nie wskazuje jednego dnia, dodatkowe krótkie wywołanie nie zmniejsza liczby porównań. Formy wieloznaczne i zakresy dat mogą wymagać użycia formularza.
-
-Kontekst modelu ma 1024 tokeny. Aplikacja najpierw próbuje porównać wszystkie dopuszczalne terminy w jednym zapytaniu. Jeśli oszacowany tekst się nie mieści, dzieli terminy na grupy, wybiera zwycięzców grup i porównuje finalistów. To przybliżenie może pominąć najlepszą propozycję. Przy szerokim zakresie dat na słabszym urządzeniu warto ograniczyć porównanie do interesujących godzin.
-
-## Kompilacja
-
-Wymagane są JDK 21, Android SDK 35 oraz urządzenie z Androidem 9 lub nowszym, ARM64 albo x86_64. Konfiguracja Firebase i klucze usług generatywnych są zbędne.
+W katalogu głównym projektu uruchom poniższe polecenie z JDK 21 i Android SDK 35.
 
 ```bash
-bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
-bash gradlew :app:installDebug
-bash gradlew :app:assembleRelease
+GITHUB_WORKSPACE="$PWD" bash gradlew :app:testDebugUnitTest \
+  --tests '*ActivityPlanningScreenTest.*CapturedForDocumentation' --rerun-tasks
 ```
 
-[Procedura testowa i pomiary na urządzeniu](LOCAL_AI_VERIFICATION.md) · [Eksperyment z zakresem prognozy](PILOT.md)
+Pliki znajdziesz w `app/build/reports/tests/`.
+
+| Katalog | Plik | Widoczny stan |
+| --- | --- | --- |
+| `freshness-screens` | `freshness-stale-after-6h.png` | Ostrzeżenie o wieku prognozy. Planowanie jest dostępne. |
+| `freshness-screens` | `freshness-expired-after-24h.png` | Prognoza wymaga odświeżenia. Przycisk planowania jest nieaktywny. |
+| `duration-screens` | `duration-required-after-model.png` | Prośba o podanie czasu trwania zajęcia. |
+| `duration-screens` | `duration-field-after-prompt.png` | Pole czasu trwania po rozwinięciu formularza. |
+| `duration-screens` | `comparison-groups-1-of-11.png` | Porównywanie pierwszej z jedenastu grup godzin. |
+
+Testy ekranu sprawdzają widoczność komunikatów i dostępność przycisków. Wpływ wieku prognozy i zmiany strefy czasowej na planowanie sprawdza osobno [ActivityPlanningViewModelTest](app/src/test/java/com/weathersync/features/activityPlanning/presentation/ActivityPlanningViewModelTest.kt).
+
+[Instalacja planera](https://github.com/stoxxy/WeatherSync/tree/thesis/activity-planning-only#uruchomienie) · [Pomiary na telefonie](https://github.com/stoxxy/WeatherSync/blob/cb2c71411c1008e3229b43ad6eb2d6f13daca145/LOCAL_AI_VERIFICATION.md) · [Opis pilotażu](https://github.com/stoxxy/WeatherSync/blob/cb2c71411c1008e3229b43ad6eb2d6f13daca145/PILOT.md)
